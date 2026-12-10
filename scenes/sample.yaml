@@ -1,0 +1,74 @@
+# Sample scene: 10 s, two actors (Nine left facing right, Ferrum right facing left).
+
+meta:
+  fps: 24
+  resolution: [1920, 1080]
+  aspect: "16:9"
+
+cast:
+  - id: nine
+    rig_ref: skull_mk3
+    setup_id: left_station
+    facing: right
+    mirror: false
+  - id: ferrum
+    rig_ref: adept_v3
+    setup_id: right_station
+    facing: left
+    mirror: false
+
+setups:
+  - id: left_station
+    set_ref: reliquary_table_left
+    camera_pos: [-2.0, 0.0, 1.6]
+    camera_rotation: [0.0, 0.0, 0.0]
+    framing: medium
+  - id: right_station
+    set_ref: reliquary_table_right
+    camera_pos: [2.0, 0.0, 1.6]
+    camera_rotation: [0.0, 0.0, 0.0]
+    framing: medium
+
+beats:
+  - id: nine_intro
+    t_start: 0.0
+    t_end: 4.0
+    actor_id: nine
+    actions:
+      emotion: ominous
+      gesture: staff_point
+      look_at: ferrum
+  - id: ferrum_response
+    t_start: 4.0
+    t_end: 8.0
+    actor_id: ferrum
+    actions:
+      emotion: curious
+      gesture: candle_raise
+      look_at: nine
+  - id: nine_close
+    t_start: 8.0
+    t_end: 10.0
+    actor_id: nine
+    actions:
+      emotion: curious
+      pose: lean_forward
+
+camera_moves:
+  - id: slow_push
+    setup_id: left_station
+    target_setup_id: right_station
+    t_start: 2.0
+    t_end: 8.0
+
+fx:
+  - id: candles
+    kind: candle_flicker
+    t_start: 0.0
+    t_end: 10.0
+    intensity: 0.8
+
+audio:
+  stems:
+    - audio/stems/episode01.wav
+  cues_ref: audio/cues.json

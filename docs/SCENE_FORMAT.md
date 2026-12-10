@@ -1,0 +1,107 @@
+# Scene Format (`scene.yaml`)
+
+Scene files are YAML documents validated against [`schema/scene.schema.json`](../schema/scene.schema.json)
+and the Pydantic models in `slate_stage/schema.py`. Every field below is required unless noted
+with a default.
+
+## Top level
+
+| Field | Type | Description |
+|---|---|---|
+| `meta` | object | Scene timing and output format (required) |
+| `cast` | array | Actor entries (required, min 1) |
+| `setups` | array | Camera stations / set locations (required, min 1) |
+| `beats` | array | Timed acting beats (required) |
+| `camera_moves` | array | Camera movements (default: empty) |
+| `fx` | array | Visual effects (default: empty) |
+| `audio` | object | Audio stems and cue reference (required) |
+
+## `meta`
+
+| Field | Type | Description |
+|---|---|---|
+| `fps` | integer 1..120 | Frames per second |
+| `resolution` | [int, int] | Width, height in pixels |
+| `aspect` | `"16:9"` or `"9:16"` | Landscape or portrait (Shorts) |
+
+## `cast[]` — actor entries
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string | Unique actor identifier (e.g., `nine`, `ferrum`) |
+| `rig_ref` | string | Rig/asset reference (`skull_mk3`, `adept_v3`, …) |
+| `setup_id` | string | Which setup/station the actor occupies |
+| `facing` | `left` \| `right` \| `up` \| `down` | Facing direction |
+| `mirror` | boolean (default `false`) | True only for symmetric rigs; **asymmetric rigs must never be mirrored** |
+
+Blocking rules: Nine left facing right, Ferrum right facing left. See PLAN.md.
+
+## `setups[]` — camera stations
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string | Unique setup identifier |
+| `set_ref` | string | Set geometry reference (`reliquary_table`, …) |
+| `camera_pos` | [float, float, float] | Camera position (x, y, z); 1 unit = 1 m |
+| `camera_rotation` | [float, float, float] (default `[0,0,0]`) | Euler rotation in degrees |
+| `framing` | `wide` \| `medium` \| `closeup` (default `medium`) | Framing style |
+
+## `beats[]` — timed acting
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string | Unique beat identifier |
+| `t_start` | number ≥ 0 | Start time in seconds |
+| `t_end` | number ≥ 0 | End time in seconds (must be > `t_start`) |
+| `actor_id` | string | Actor performing this beat (must exist in `cast`) |
+| `actions` | object | See below |
+| `cue_ref` | string \| null (default null) | Audio cue reference |
+
+`actions` fields (all optional):
+
+| Field | Type | Description |
+|---|---|---|
+| `pose` | string \| null | Pose library reference |
+| `emotion` | string \| null | Emotion tag (`curious`, `ominous`, …) |
+| `look_at` | string \| null | Actor id to look at (must exist) |
+| `move_to` | [float, float, float] \| null | Target position (x, y, z) |
+| `gesture` | string \| null | Gesture library reference |
+
+## `camera_moves[]`
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string | Unique identifier |
+| `setup_id` | string | Starting setup |
+| `target_setup_id` | string \| null | Ending setup (null = stationary) |
+| `t_start`, `t_end` | number ≥ 0 | Move duration (`t_end > t_start`) |
+
+## `fx[]`
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string | Unique identifier |
+| `kind` | `candle_flicker` \| `smoke` \| `shake` | FX type |
+| `t_start`, `t_end` | number ≥ 0 | Duration (`t_end > t_start`) |
+| `intensity` | number 0..5 (default 1) | Intensity multiplier |
+
+## `audio`
+
+| Field | Type | Description |
+|---|---|---|
+| `stems` | array of strings | Audio stem paths (relative to scene file or absolute) |
+| `cues_ref` | string | Path to `cues.json` (lip-sync timings) |
+
+## Semantic validation
+
+The CLI `python -m slate_stage.validate scenes/sample.yaml` performs these checks beyond the
+JSON Schema:
+
+- Every beat's `actor_id` exists in `cast`.
+- Every actor's `setup_id` and every camera move's setups exist in `setups`.
+- No overlapping beats for the same actor.
+- No beat ends after the audio duration (derived from `cues.json`).
+- No mirrored asymmetric rigs.
+- `look_at` references an existing actor.
+
+Exit code 0 on success, 1 with readable errors otherwise.

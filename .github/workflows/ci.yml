@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    name: Ruff + pytest + validator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Ruff check
+        run: uv run ruff check .
+
+      - name: Pytest
+        run: uv run pytest -q
+
+      - name: Validator on sample scene
+        run: uv run python -m slate_stage.validate scenes/sample.yaml
+
+  blender-smoke:
+    name: Headless Blender (pinned tarball)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Blender runtime libraries
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgl1 libx11-6
+
+      - name: Cache Blender tarball
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: /tmp/blender
+          key: blender-5.3.1-linux-x64
+
+      - name: Download pinned Blender (5.3.1, per PLAN.md)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/blender
+          curl -sL https://download.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz \
+            | tar -xJ -C /tmp/blender --strip-components=1
+
+      - name: Install package
+        run: uv sync
+
+      - name: Run director stub (Workbench, tiny res)
+        run: |
+          mkdir -p out
+          # Blender embeds its own Python; install runtime deps for that interpreter.
+          BLENDER_PY=/tmp/blender/5.3/python/bin/python3.13
+          "$BLENDER_PY" -m pip install -q --target /tmp/slate-deps pydantic PyYAML
+          SLATE_SITE_PACKAGES=/tmp/slate-deps \
+          /tmp/blender/blender -b --factory-startup -P blender/director.py -- \
+            scenes/sample.yaml out --frames 2 --fast --resolution 320x180
+          ls -la out/
+          test -f out/scene.glb
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-preview
+          path: |
+            out/preview*.png
+            out/scene.glb
