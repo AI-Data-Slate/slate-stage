@@ -1,0 +1,17 @@
+{
+  "host": "colab-t4",
+  "gpu": "T4",
+  "profile": "cycles_64",
+  "frames": 12,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 360.148,
+  "frames_rendered": 6,
+  "sec_per_frame": 59.617,
+  "backend": "OPTIX",
+  "device": "Tesla T4 (NVIDIA OptiX)",
+  "blender": "5.3.1",
+  "commit": "6b0624a1bcd3b676742fbd3218605f544d995160",
+  "status": "timed_out_at_6_frames",
+  "note": "Per-profile timeout hit after 6 frames; sec_per_frame derived from frame timestamps (frame0001 at 61.2s, frame0006 at 353.7s). Fallback: L4 and G4 allocation returned HTTP 503 (capacity)."
+}

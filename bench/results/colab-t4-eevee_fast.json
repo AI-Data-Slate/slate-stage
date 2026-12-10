@@ -1,0 +1,15 @@
+{
+  "host": "colab-t4",
+  "gpu": "T4",
+  "profile": "eevee_fast",
+  "frames": 12,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 215.286,
+  "sec_per_frame": 17.9405,
+  "backend": "OPENGL",
+  "device": "NVIDIA Corporation / Tesla T4 (via Xvfb + NVIDIA GLX)",
+  "blender": "5.3.1",
+  "commit": "6b0624a1bcd3b676742fbd3218605f544d995160",
+  "note": "Fallback: L4 and G4 allocation returned HTTP 503 (capacity); T4 used per colab-operator fallback rule. 12-frame spike instead of 48."
+}
