@@ -17,3 +17,19 @@ From the worktree, run `~/lab/bin/media-run run --target mbp --dir "$PWD" --sync
 On Windows 11, `~/lab/bin/media-run run --target gaming --free-gpu --dir "$PWD" --sync bench -- python bench/batch.py gaming` **worked over plain SSH**. The portable binary is `%USERPROFILE%\tools\blender-5.3\blender.exe`. Blender reported the RTX 3080 through Vulkan for EEVEE and OptiX for Cycles. No interactive scheduled task was necessary or tested. `tools/hosts/gaming_run.ps1` wraps the same batch. `--free-gpu` paused Bonsai and unloaded Ollama; free-up left 44 MiB used. After restore, both llama-server processes were present and VRAM usage was back to about 10 GiB.
 
 Frames and hardware-encoded MP4s (NVENC or VideoToolbox) stay in `bench/out/<host>/`; only the downscaled QA sheets, source thumbnails and JSON are versioned. For a clean rerun, use a fresh output directory. All three contact sheets showed intact silhouettes, visible haze and subtle light variation. EEVEE reported shadow-buffer overflow; missing shadow detail is possible even though the sheets showed no obvious clipping. These measurements describe this scene, not a guarantee for finished sets.
+
+## Colab burst lane (spike 2026-12-10)
+
+**L4 and G4 were unavailable**: both returned HTTP 503 on allocation (capacity). Per the colab-operator fallback rule, the spike ran on **T4** instead. Results are in `bench/results/colab-t4-*.json`; capacity errors in `colab-g4-capacity-error.json` and `colab-l4-capacity-error.json`.
+
+| GPU | EEVEE fast (s/frame) | EEVEE full (s/frame) | Cycles 64 (s/frame) |
+|---|---:|---:|---:|
+| T4 (Colab, Xvfb + NVIDIA GLX) | 17.94 | 6.38 | ~59.6 (6 frames only) |
+
+Blender 5.3.1 Linux tarball, 1920×1080, 12 frames per profile (not 48; spike budget). EEVEE needed `xvfb-run -a -s '-screen 0 1920x1080x24'` plus `__GLX_VENDOR_LIBRARY_NAME=nvidia`; plain EGL fell back to Mesa llvmpipe software renderer. Cycles used OptiX.
+
+**CU cost**: 0.44 CU total for the whole spike (balance 3521.99 → 3521.55), far below the 40 CU spike cap and 300 CU/month program cap. Startup overhead (tarball download ~3 s, extract ~33 s, repo clone ~1 s) is not billed as GPU time but adds ~37 s wall clock per session.
+
+**Recommendation**: Colab T4 is **slower than every local host** for this scene (gaming EEVEE fast 1.24 s/frame, mbp 2.17 s/frame). Do not burst to Colab T4 for EEVEE or Cycles. Revisit when L4/G4 capacity allows a rerun; those GPUs may change the calculus for Cycles hero shots, but the measured T4 numbers justify keeping local hosts as the default. For now, use Colab only for exceptional long-running episodes that exceed local VRAM/RAM, and only after re-measuring on the actual accelerator.
+
+To reproduce: `colab run --gpu L4 --timeout 0 tools/colab_render.py` (falls back to T4 on 503). The script downloads a pinned Blender tarball, verifies SHA256, clones the repo at commit `6b0624a`, patches `bench_scene.py` for Linux GPU detection, and prints `SUMMARY_JSON` with per-profile results.

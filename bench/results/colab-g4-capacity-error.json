@@ -1,0 +1,7 @@
+{
+  "gpu": "G4",
+  "status": "capacity_error",
+  "error": "HTTP 503 while allocating G4",
+  "attempted_at": "2026-12-10T13:56:00Z",
+  "note": "colab run --gpu G4 --timeout 0 returned HTTP 503 immediately. Could not measure G4."
+}

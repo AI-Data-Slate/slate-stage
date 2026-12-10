@@ -1,0 +1,7 @@
+{
+  "gpu": "L4",
+  "status": "capacity_error",
+  "error": "HTTP 503 while allocating L4",
+  "attempted_at": "2026-12-10T13:56:00Z",
+  "note": "colab run --gpu L4 --timeout 0 returned HTTP 503 immediately. Multiple retries failed. T4 used as fallback."
+}
