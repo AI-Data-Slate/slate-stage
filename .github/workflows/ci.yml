@@ -59,6 +59,10 @@ jobs:
       - name: Run director stub (Workbench, tiny res)
         run: |
           mkdir -p out
+          # Blender embeds its own Python; install runtime deps for that interpreter.
+          BLENDER_PY=/tmp/blender/5.3/python/bin/python3.13
+          "$BLENDER_PY" -m pip install -q --target /tmp/slate-deps pydantic PyYAML
+          SLATE_SITE_PACKAGES=/tmp/slate-deps \
           /tmp/blender/blender -b --factory-startup -P blender/director.py -- \
             scenes/sample.yaml out --frames 2 --fast --resolution 320x180
           ls -la out/
