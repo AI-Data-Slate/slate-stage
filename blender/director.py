@@ -125,6 +125,11 @@ def main():
     parser.add_argument("scene", type=Path, help="Path to scene.yaml")
     parser.add_argument("out_dir", type=Path, help="Output directory for renders and GLB")
     parser.add_argument("--frames", type=int, default=3, help="Number of preview frames to render")
+    parser.add_argument(
+        "--qa",
+        action="store_true",
+        help="Also write blocking.png, bbox_overlay*.png and contact_sheet.png",
+    )
     parser.add_argument("--fast", action="store_true", help="Use Workbench instead of EEVEE")
     parser.add_argument(
         "--resolution",
@@ -203,6 +208,15 @@ def main():
 
     # Export GLB
     export_glb(out_dir)
+
+    if args.qa:
+        from slate_stage.qa.blocking import build_bbox_overlays, build_blocking_image
+        from slate_stage.qa.contact_sheet import build_contact_sheet
+
+        build_blocking_image(scene, out_dir / "blocking.png")
+        build_bbox_overlays(scene, out_dir)
+        build_contact_sheet(scene, out_dir, out_dir / "contact_sheet.png")
+        print(f"QA artifacts written to {out_dir}")
 
     print(f"Director complete: outputs in {out_dir}")
 

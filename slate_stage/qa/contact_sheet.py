@@ -1,0 +1,142 @@
+"""Contact sheet: labeled grid of keyframes from preview renders.
+
+CLI: python -m slate_stage.contact_sheet scene.yaml render_dir
+     [--out contact_sheet.png] [--cols 3] [--cell-width 480]
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+from slate_stage.schema import Scene
+
+STRIP_H = 56
+_FRAME_RE = re.compile(r"preview.*?(\d+)\.png$")
+
+
+@dataclass(frozen=True)
+class Keyframe:
+    t: float
+    beat_id: str
+    setup_id: str
+
+
+def _active_beat(scene: Scene, t: float):
+    for b in scene.beats:
+        if b.t_start <= t < b.t_end:
+            return b
+    # t == scene end belongs to the last beat that ends there
+    for b in scene.beats:
+        if abs(b.t_end - t) < 1e-9:
+            return b
+    return None
+
+
+def _setup_at(scene: Scene, t: float, beat) -> str:
+    for m in scene.camera_moves:
+        if m.t_start <= t <= m.t_end:
+            if m.target_setup_id and t > (m.t_start + m.t_end) / 2:
+                return m.target_setup_id
+            return m.setup_id
+    if beat is not None:
+        for a in scene.cast:
+            if a.id == beat.actor_id:
+                return a.setup_id
+    return scene.setups[0].id if scene.setups else "—"
+
+
+def select_keyframes(scene: Scene) -> list[Keyframe]:
+    """Start, end, every beat start, every camera-move midpoint; sorted, deduped."""
+    ends = [b.t_end for b in scene.beats] + [m.t_end for m in scene.camera_moves]
+    times = {0.0, max(ends, default=0.0)}
+    times.update(b.t_start for b in scene.beats)
+    times.update((m.t_start + m.t_end) / 2 for m in scene.camera_moves)
+    out = []
+    for t in sorted(times):
+        beat = _active_beat(scene, t)
+        out.append(Keyframe(t, beat.id if beat else "—", _setup_at(scene, t, beat)))
+    return out
+
+
+def find_frames(render_dir: Path) -> dict[int, Path]:
+    frames = {}
+    for p in sorted(Path(render_dir).glob("preview*.png")):
+        m = _FRAME_RE.search(p.name)
+        if m:
+            frames[int(m.group(1))] = p
+    return frames
+
+
+def pick_frame(frames: dict[int, Path], t: float, fps: int) -> Path:
+    want = round(t * fps) + 1
+    return frames[min(frames, key=lambda i: (abs(i - want), i))]
+
+
+def build_contact_sheet(
+    scene: Scene,
+    render_dir: Path,
+    out_path: Path,
+    cols: int = 3,
+    cell_width: int = 480,
+) -> Path:
+    frames = find_frames(render_dir)
+    if not frames:
+        raise FileNotFoundError(f"no preview*.png frames in {render_dir}")
+    kfs = select_keyframes(scene)
+    w, h = scene.meta.resolution
+    thumb_h = round(cell_width * h / w)
+    cell_h = thumb_h + STRIP_H
+    rows = -(-len(kfs) // cols)
+    sheet = Image.new("RGB", (cols * cell_width, rows * cell_h), (20, 20, 24))
+    draw = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.load_default(size=18)
+    except TypeError:  # old Pillow
+        font = ImageFont.load_default()
+    for i, kf in enumerate(kfs):
+        cx, cy = (i % cols) * cell_width, (i // cols) * cell_h
+        src = Image.open(pick_frame(frames, kf.t, scene.meta.fps)).convert("RGB")
+        sheet.paste(src.resize((cell_width, thumb_h)), (cx, cy))
+        draw.rectangle([cx, cy + thumb_h, cx + cell_width - 1, cy + cell_h - 1], fill=(0, 0, 0))
+        draw.text((cx + 8, cy + thumb_h + 6), f"t={kf.t:.2f}s", fill=(255, 255, 255), font=font)
+        draw.text(
+            (cx + 8, cy + thumb_h + 30),
+            f"beat: {kf.beat_id}  setup: {kf.setup_id}",
+            fill=(255, 220, 120),
+            font=font,
+        )
+        draw.rectangle([cx, cy, cx + cell_width - 1, cy + cell_h - 1], outline=(60, 60, 70))
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path)
+    return out_path
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description="Build a QA contact sheet")
+    p.add_argument("scene", type=Path)
+    p.add_argument("render_dir", type=Path)
+    p.add_argument("--out", type=Path, default=None)
+    p.add_argument("--cols", type=int, default=3)
+    p.add_argument("--cell-width", type=int, default=480)
+    args = p.parse_args(argv)
+
+    from slate_stage.validate import load_scene
+
+    scene, errors = load_scene(args.scene)
+    if errors or scene is None:
+        print("\n".join(errors), file=sys.stderr)
+        return 2
+    out = args.out or args.render_dir / "contact_sheet.png"
+    print(build_contact_sheet(scene, args.render_dir, out, args.cols, args.cell_width))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
