@@ -1,0 +1,165 @@
+"""Scene validator CLI: semantic checks beyond schema validation.
+
+Usage: python -m slate_stage.validate scenes/sample.yaml
+Exit 0 if valid, 1 with readable errors otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import yaml
+from pydantic import ValidationError
+
+from .schema import Scene
+
+
+def load_scene(path: Path) -> tuple[Scene | None, list[str]]:
+    """Load a scene from YAML. Returns (scene, errors)."""
+    errors: list[str] = []
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, [f"Scene file not found: {path}"]
+    except yaml.YAMLError as exc:
+        return None, [f"Invalid YAML in {path}: {exc}"]
+
+    if not isinstance(raw, dict):
+        return None, [f"Scene root must be a mapping, got {type(raw).__name__}"]
+
+    try:
+        scene = Scene.model_validate(raw)
+    except ValidationError as exc:
+        for err in exc.errors():
+            loc = ".".join(str(part) for part in err["loc"])
+            errors.append(f"{loc}: {err['msg']}")
+        return None, errors
+    return scene, errors
+
+
+def validate_semantics(scene: Scene, scene_path: Path) -> list[str]:
+    """Run semantic checks on a parsed scene. Returns error messages."""
+    errors: list[str] = []
+
+    actor_ids = {c.id for c in scene.cast}
+    setup_ids = {s.id for s in scene.setups}
+
+    # Unknown actor in beats
+    for beat in scene.beats:
+        if beat.actor_id not in actor_ids:
+            errors.append(f"Beat '{beat.id}' references unknown actor '{beat.actor_id}'")
+
+    # Unknown setup in cast and camera moves
+    for actor in scene.cast:
+        if actor.setup_id not in setup_ids:
+            errors.append(f"Actor '{actor.id}' references unknown setup '{actor.setup_id}'")
+    for move in scene.camera_moves:
+        if move.setup_id not in setup_ids:
+            errors.append(f"Camera move '{move.id}' references unknown setup '{move.setup_id}'")
+        if move.target_setup_id and move.target_setup_id not in setup_ids:
+            errors.append(
+                f"Camera move '{move.id}' references unknown target setup '{move.target_setup_id}'"
+            )
+
+    # Overlapping beats for the same actor
+    by_actor: dict[str, list] = {}
+    for beat in scene.beats:
+        by_actor.setdefault(beat.actor_id, []).append(beat)
+    for actor_id, beats in by_actor.items():
+        ordered = sorted(beats, key=lambda b: b.t_start)
+        for prev, curr in zip(ordered, ordered[1:], strict=False):
+            if curr.t_start < prev.t_end:
+                errors.append(
+                    f"Overlapping beats for actor '{actor_id}': "
+                    f"'{prev.id}' ends at {prev.t_end}s but '{curr.id}' starts at {curr.t_start}s"
+                )
+
+    # Beats past audio end (from cues.json if present and readable)
+    audio_end = _read_audio_end(scene, scene_path)
+    if audio_end is not None:
+        for beat in scene.beats:
+            if beat.t_end > audio_end + 0.001:
+                errors.append(
+                    f"Beat '{beat.id}' ends at {beat.t_end}s, past audio end {audio_end}s"
+                )
+
+    # Mirrored asymmetric actors
+    for actor in scene.cast:
+        if actor.mirror and actor.rig_ref not in ("symmetric_placeholder",):
+            errors.append(
+                f"Actor '{actor.id}' has mirror=true but rig '{actor.rig_ref}' is asymmetric"
+            )
+
+    # Also check look_at references
+    for beat in scene.beats:
+        if beat.actions.look_at and beat.actions.look_at not in actor_ids:
+            errors.append(
+                f"Beat '{beat.id}' look_at references unknown actor '{beat.actions.look_at}'"
+            )
+
+    return errors
+
+
+def _read_audio_end(scene: Scene, scene_path: Path) -> float | None:
+    """Try to derive audio duration from cues.json. Returns None if unavailable."""
+    cues_ref = scene.audio.cues_ref
+    cue_path = Path(cues_ref)
+    if not cue_path.is_absolute():
+        cue_path = scene_path.parent / cue_path
+    if not cue_path.exists():
+        return None
+    try:
+        data = json.loads(cue_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    # Accept common cue formats: {"duration": N} or {"cues": [{"end": N}]}
+    if isinstance(data, dict) and "duration" in data:
+        try:
+            return float(data["duration"])
+        except (TypeError, ValueError):
+            return None
+    cues = data.get("cues") if isinstance(data, dict) else data
+    if isinstance(cues, list):
+        ends = []
+        for cue in cues:
+            if isinstance(cue, dict) and "end" in cue:
+                try:
+                    ends.append(float(cue["end"]))
+                except (TypeError, ValueError):
+                    continue
+        if ends:
+            return max(ends)
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Validate a Slate Stage scene.yaml")
+    parser.add_argument("scene", type=Path, help="Path to scene.yaml")
+    args = parser.parse_args(argv)
+
+    scene_path = args.scene
+    scene, errors = load_scene(scene_path)
+    if errors:
+        return _report(errors)
+
+    assert scene is not None
+    errors = validate_semantics(scene, scene_path)
+    if errors:
+        return _report(errors)
+
+    print(f"OK: {scene_path} ({len(scene.beats)} beats, {len(scene.cast)} actors)")
+    return 0
+
+
+def _report(errors: list[str]) -> int:
+    print(f"ERROR: {len(errors)} problem(s) found:", file=sys.stderr)
+    for err in errors:
+        print(f"  - {err}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,249 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Slate Stage Scene",
+  "description": "A scriptable scene for AI Data Slate: cast, setups, beats, camera, FX, audio.",
+  "type": "object",
+  "required": ["meta", "cast", "setups", "beats", "audio"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["fps", "resolution", "aspect"],
+      "properties": {
+        "fps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "description": "Frames per second"
+        },
+        "resolution": {
+          "type": "array",
+          "items": {"type": "integer", "minimum": 1},
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Width, height in pixels"
+        },
+        "aspect": {
+          "type": "string",
+          "enum": ["16:9", "9:16"],
+          "description": "Aspect ratio: landscape or portrait (Shorts)"
+        }
+      }
+    },
+    "cast": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "rig_ref", "setup_id", "facing"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique actor identifier"
+          },
+          "rig_ref": {
+            "type": "string",
+            "description": "Reference to the rig/asset (e.g., 'adept_v3', 'skull_mk3')"
+          },
+          "setup_id": {
+            "type": "string",
+            "description": "Which setup/station this actor occupies"
+          },
+          "facing": {
+            "type": "string",
+            "enum": ["left", "right", "up", "down"],
+            "description": "Facing direction; blocking rules kept (never mirror asymmetric)"
+          },
+          "mirror": {
+            "type": "boolean",
+            "default": false,
+            "description": "True only if the rig is symmetric; forbidden for asymmetric rigs"
+          }
+        }
+      }
+    },
+    "setups": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "set_ref", "camera_pos"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique setup identifier"
+          },
+          "set_ref": {
+            "type": "string",
+            "description": "Reference to set geometry (e.g., 'reliquary_table')"
+          },
+          "camera_pos": {
+            "type": "array",
+            "items": {"type": "number"},
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "Camera position (x, y, z)"
+          },
+          "camera_rotation": {
+            "type": "array",
+            "items": {"type": "number"},
+            "minItems": 3,
+            "maxItems": 3,
+            "default": [0, 0, 0],
+            "description": "Camera Euler rotation in degrees"
+          },
+          "framing": {
+            "type": "string",
+            "enum": ["wide", "medium", "closeup"],
+            "default": "medium",
+            "description": "Framing style for the setup"
+          }
+        }
+      }
+    },
+    "beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "t_start", "t_end", "actor_id", "actions"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique beat identifier"
+          },
+          "t_start": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Start time in seconds"
+          },
+          "t_end": {
+            "type": "number",
+            "minimum": 0,
+            "description": "End time in seconds"
+          },
+          "actor_id": {
+            "type": "string",
+            "description": "Which actor performs actions in this beat"
+          },
+          "actions": {
+            "type": "object",
+            "properties": {
+              "pose": {
+                "type": ["string", "null"],
+                "description": "Pose library reference"
+              },
+              "emotion": {
+                "type": ["string", "null"],
+                "description": "Emotion tag (e.g., 'curious', 'ominous')"
+              },
+              "look_at": {
+                "type": ["string", "null"],
+                "description": "Actor id to look at"
+              },
+              "move_to": {
+                "type": ["array", "null"],
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Target position (x, y, z)"
+              },
+              "gesture": {
+                "type": ["string", "null"],
+                "description": "Gesture library reference"
+              }
+            }
+          },
+          "cue_ref": {
+            "type": ["string", "null"],
+            "description": "Optional audio cue reference"
+          }
+        }
+      }
+    },
+    "camera_moves": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "setup_id", "t_start", "t_end"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique camera move identifier"
+          },
+          "setup_id": {
+            "type": "string",
+            "description": "Starting setup"
+          },
+          "target_setup_id": {
+            "type": ["string", "null"],
+            "description": "Ending setup (null = stationary camera)"
+          },
+          "t_start": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Start time in seconds"
+          },
+          "t_end": {
+            "type": "number",
+            "minimum": 0,
+            "description": "End time in seconds"
+          }
+        }
+      }
+    },
+    "fx": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "t_start", "t_end"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique FX identifier"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["candle_flicker", "smoke", "shake"],
+            "description": "FX type"
+          },
+          "t_start": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Start time in seconds"
+          },
+          "t_end": {
+            "type": "number",
+            "minimum": 0,
+            "description": "End time in seconds"
+          },
+          "intensity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5,
+            "default": 1,
+            "description": "FX intensity multiplier"
+          }
+        }
+      }
+    },
+    "audio": {
+      "type": "object",
+      "required": ["stems", "cues_ref"],
+      "properties": {
+        "stems": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Audio stem paths (relative to scene file or absolute)"
+        },
+        "cues_ref": {
+          "type": "string",
+          "description": "Path to cues.json (lip sync timings)"
+        }
+      }
+    }
+  }
+}

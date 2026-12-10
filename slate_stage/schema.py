@@ -1,0 +1,154 @@
+"""Pydantic models for the scene.yaml format.
+
+Every field is documented in docs/SCENE_FORMAT.md.
+Keep this module free of Blender/bpy imports.
+"""
+
+from __future__ import annotations
+
+import enum
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+
+class Aspect(enum.Enum):
+    """Allowed aspect ratios for the scene."""
+
+    LANDSCAPE_16_9 = "16:9"
+    PORTRAIT_9_16 = "9:16"
+
+
+class Meta(BaseModel):
+    """Scene metadata: timing, resolution, aspect ratio."""
+
+    fps: int = Field(ge=1, le=120, description="Frames per second")
+    resolution: tuple[int, int] = Field(description="Width, height in pixels")
+    aspect: Aspect = Field(description="Aspect ratio: 16:9 or 9:16")
+
+
+class CastEntry(BaseModel):
+    """One actor on the stage."""
+
+    id: str = Field(min_length=1, description="Unique actor identifier")
+    rig_ref: str = Field(description="Reference to the rig/asset (e.g., 'adept_v3')")
+    setup_id: str = Field(description="Which setup/station this actor occupies")
+    facing: Literal["left", "right", "up", "down"] = Field(
+        description="Facing direction; never mirrored for asymmetric rigs"
+    )
+    mirror: bool = Field(
+        default=False,
+        description="True only if symmetric; forbidden for asymmetric rigs",
+    )
+
+    @model_validator(mode="after")
+    def check_mirroring(self) -> CastEntry:
+        # Placeholder: later cards will check against a rig manifest for asymmetry
+        if self.mirror and self.rig_ref not in ("symmetric_placeholder",):
+            raise ValueError(f"Cannot mirror asymmetric rig '{self.rig_ref}' (actor {self.id})")
+        return self
+
+
+class Setup(BaseModel):
+    """Camera station or set location."""
+
+    id: str = Field(min_length=1, description="Unique setup identifier")
+    set_ref: str = Field(description="Reference to set geometry (e.g., 'reliquary_table')")
+    camera_pos: tuple[float, float, float] = Field(description="Camera position (x, y, z)")
+    camera_rotation: tuple[float, float, float] = Field(
+        default=(0.0, 0.0, 0.0), description="Camera Euler rotation in degrees"
+    )
+    framing: Literal["wide", "medium", "closeup"] = Field(
+        default="medium", description="Framing style for the setup"
+    )
+
+
+class ActorAction(BaseModel):
+    """What an actor does in a beat."""
+
+    pose: str | None = Field(default=None, description="Pose library reference")
+    emotion: str | None = Field(
+        default=None, description="Emotion tag (e.g., 'curious', 'ominous')"
+    )
+    look_at: str | None = Field(default=None, description="Actor id to look at")
+    move_to: tuple[float, float, float] | None = Field(
+        default=None, description="Target position (x, y, z)"
+    )
+    gesture: str | None = Field(default=None, description="Gesture library reference")
+
+
+class Beat(BaseModel):
+    """A timed beat with actor actions."""
+
+    id: str = Field(min_length=1, description="Unique beat identifier")
+    t_start: float = Field(ge=0, description="Start time in seconds")
+    t_end: float = Field(ge=0, description="End time in seconds")
+    actor_id: str = Field(description="Which actor performs actions in this beat")
+    actions: ActorAction = Field(description="Actor actions during the beat")
+    cue_ref: str | None = Field(default=None, description="Optional audio cue reference")
+
+    @model_validator(mode="after")
+    def check_duration(self) -> Beat:
+        if self.t_end <= self.t_start:
+            raise ValueError(f"Beat '{self.id}': t_end must be > t_start")
+        return self
+
+
+class CameraMove(BaseModel):
+    """Camera movement during the scene."""
+
+    id: str = Field(min_length=1, description="Unique camera move identifier")
+    setup_id: str = Field(description="Starting setup")
+    target_setup_id: str | None = Field(
+        default=None, description="Ending setup (None = stationary)"
+    )
+    t_start: float = Field(ge=0, description="Start time in seconds")
+    t_end: float = Field(ge=0, description="End time in seconds")
+
+    @model_validator(mode="after")
+    def check_duration(self) -> CameraMove:
+        if self.t_end <= self.t_start:
+            raise ValueError(f"Camera move '{self.id}': t_end must be > t_start")
+        return self
+
+
+class FX(BaseModel):
+    """Visual effects (candle flicker, smoke, shake)."""
+
+    id: str = Field(min_length=1, description="Unique FX identifier")
+    kind: Literal["candle_flicker", "smoke", "shake"] = Field(description="FX type")
+    t_start: float = Field(ge=0, description="Start time in seconds")
+    t_end: float = Field(ge=0, description="End time in seconds")
+    intensity: float = Field(default=1.0, ge=0.0, le=5.0, description="FX intensity multiplier")
+
+    @model_validator(mode="after")
+    def check_duration(self) -> FX:
+        if self.t_end <= self.t_start:
+            raise ValueError(f"FX '{self.id}': t_end must be > t_start")
+        return self
+
+
+class Audio(BaseModel):
+    """Audio stems and cue references."""
+
+    stems: list[str] = Field(description="Audio stem paths (relative to scene or absolute)")
+    cues_ref: str = Field(description="Path to cues.json (lip sync data)")
+
+
+class Scene(BaseModel):
+    """Top-level scene structure."""
+
+    meta: Meta
+    cast: list[CastEntry]
+    setups: list[Setup]
+    beats: list[Beat]
+    camera_moves: list[CameraMove] = Field(default_factory=list)
+    fx: list[FX] = Field(default_factory=list)
+    audio: Audio
+
+    @model_validator(mode="after")
+    def check_cast_unique(self) -> Scene:
+        ids = [c.id for c in self.cast]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Cast entries must have unique ids")
+        return self
