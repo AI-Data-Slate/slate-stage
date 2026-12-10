@@ -1,0 +1,13 @@
+{
+  "host": "mbp",
+  "profile": "eevee_fast",
+  "frames": 48,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 104.201,
+  "sec_per_frame": 2.1708,
+  "backend": "METAL",
+  "device": "Apple M4 Max / Metal API",
+  "blender": "5.3.1",
+  "process_peak_rss_kb": 590446592
+}

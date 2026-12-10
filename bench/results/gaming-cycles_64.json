@@ -1,0 +1,12 @@
+{
+  "host": "gaming",
+  "profile": "cycles_64",
+  "frames": 48,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 621.609,
+  "sec_per_frame": 12.9502,
+  "backend": "OPTIX",
+  "device": "NVIDIA GeForce RTX 3080",
+  "blender": "5.3.1"
+}

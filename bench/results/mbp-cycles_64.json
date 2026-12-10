@@ -1,0 +1,13 @@
+{
+  "host": "mbp",
+  "profile": "cycles_64",
+  "frames": 48,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 428.311,
+  "sec_per_frame": 8.9231,
+  "backend": "METAL",
+  "device": "Apple M4 Max (GPU - 32 cores)",
+  "blender": "5.3.1",
+  "process_peak_rss_kb": 3887611904
+}
