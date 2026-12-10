@@ -1,0 +1,16 @@
+.worktrees/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+# build outputs
+renders/
+out/
+cache/
+*.blend1
+*.exr
+*.mp4
+*.mov
+budget/*.jsonl
+.env*
