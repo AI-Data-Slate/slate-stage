@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from slate_stage.schema import Scene
 
-STRIP_H = 56
+STRIP_H = 72
 _FRAME_RE = re.compile(r"preview.*?(\d+)\.png$")
 
 
@@ -96,9 +96,23 @@ def build_contact_sheet(
     sheet = Image.new("RGB", (cols * cell_width, rows * cell_h), (20, 20, 24))
     draw = ImageDraw.Draw(sheet)
     try:
-        font = ImageFont.load_default(size=18)
+        font = ImageFont.load_default(size=24)
     except TypeError:  # old Pillow
         font = ImageFont.load_default()
+    for i in range(len(kfs), rows * cols):
+        cx, cy = (i % cols) * cell_width, (i // cols) * cell_h
+        draw.rectangle(
+            [cx, cy, cx + cell_width - 1, cy + cell_h - 1],
+            fill=(12, 12, 14),
+            outline=(110, 110, 118),
+        )
+        draw.text(
+            (cx + cell_width // 2, cy + cell_h // 2),
+            "no frame",
+            fill=(170, 170, 178),
+            font=font,
+            anchor="mm",
+        )
     for i, kf in enumerate(kfs):
         cx, cy = (i % cols) * cell_width, (i // cols) * cell_h
         src = Image.open(pick_frame(frames, kf.t, scene.meta.fps)).convert("RGB")
@@ -106,7 +120,7 @@ def build_contact_sheet(
         draw.rectangle([cx, cy + thumb_h, cx + cell_width - 1, cy + cell_h - 1], fill=(0, 0, 0))
         draw.text((cx + 8, cy + thumb_h + 6), f"t={kf.t:.2f}s", fill=(255, 255, 255), font=font)
         draw.text(
-            (cx + 8, cy + thumb_h + 30),
+            (cx + 8, cy + thumb_h + 38),
             f"beat: {kf.beat_id}  setup: {kf.setup_id}",
             fill=(255, 220, 120),
             font=font,
