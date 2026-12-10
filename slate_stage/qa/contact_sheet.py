@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from slate_stage.schema import Scene
 
-STRIP_H = 72
+STRIP_H = 104
 _FRAME_RE = re.compile(r"preview.*?(\d+)\.png$")
 
 
@@ -118,13 +118,10 @@ def build_contact_sheet(
         src = Image.open(pick_frame(frames, kf.t, scene.meta.fps)).convert("RGB")
         sheet.paste(src.resize((cell_width, thumb_h)), (cx, cy))
         draw.rectangle([cx, cy + thumb_h, cx + cell_width - 1, cy + cell_h - 1], fill=(0, 0, 0))
-        draw.text((cx + 8, cy + thumb_h + 4), f"t={kf.t:.2f}s", fill=(255, 255, 255), font=font)
-        draw.text(
-            (cx + 8, cy + thumb_h + 40),
-            f"beat: {kf.beat_id}  setup: {kf.setup_id}",
-            fill=(255, 220, 120),
-            font=font,
-        )
+        ty = cy + thumb_h
+        draw.text((cx + 8, ty + 4), f"t={kf.t:.2f}s", fill=(255, 255, 255), font=font)
+        draw.text((cx + 8, ty + 38), f"beat: {kf.beat_id}", fill=(255, 220, 120), font=font)
+        draw.text((cx + 8, ty + 72), f"setup: {kf.setup_id}", fill=(150, 200, 255), font=font)
         draw.rectangle([cx, cy, cx + cell_width - 1, cy + cell_h - 1], outline=(60, 60, 70))
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)

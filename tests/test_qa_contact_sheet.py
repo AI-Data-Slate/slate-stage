@@ -22,4 +22,4 @@ def test_contact_sheet_size(tmp_path):
     out = build_contact_sheet(scene, tmp_path, tmp_path / "contact_sheet.png")
     im = Image.open(out)
     # 5 keyframes, 2 cols -> 3 rows; cell 360 x (202 + 72 strip)
-    assert im.size == (720, 3 * (round(360 * 180 / 320) + 72))
+    assert im.size == (720, 3 * (round(360 * 180 / 320) + 104))

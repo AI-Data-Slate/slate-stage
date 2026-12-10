@@ -12,7 +12,7 @@ Workflow for agents iterating on a scene before any full render.
    `blocking.png` (top-down stations, facing arrows, camera frustum), `contact_sheet.png`.
    Contact sheet keyframes: t=0, scene end, each beat start, each camera-move midpoint; each
    `round(t*fps)+1`, nearest available if missing. The sheet is a 720px-wide 2-column grid
-   (360px cells, 28px captions) sized for phone viewing.
+   (360px cells, three 28px caption lines: time / beat / setup) sized for phone viewing.
    `round(t*fps)+1`, nearest available if missing.
 
    Rebuild just the sheet (pure Python): `uv run python -m slate_stage.contact_sheet scenes/sample.yaml out`
