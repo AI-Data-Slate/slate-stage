@@ -1,0 +1,108 @@
+"""Stage geometry shared by blocking view and bbox overlay (pure Python, no bpy).
+
+Mirrors blender/director.py: actors stand on cards (1 m) at x=-2 (facing right) or
+x=+2 (otherwise); the camera comes from the first setup (stub convention: zero
+rotation -> (0,-8,1.6) looking at the origin).
+"""
+
+from __future__ import annotations
+
+import math
+
+from slate_stage.qa.gates import Box
+from slate_stage.schema import Scene
+
+CARD_SIZE = 1.0
+SENSOR_MM = 36.0
+FOCAL_MM = 50.0
+
+
+def actor_x(facing: str) -> float:
+    return -2.0 if facing == "right" else 2.0
+
+
+def camera_pose(scene: Scene) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Return (position, rotation_deg) as the director would place the camera."""
+    if not scene.setups:
+        return (0.0, -8.0, 1.6), (0.0, 0.0, 0.0)
+    s = scene.setups[0]
+    if all(abs(r) < 1e-3 for r in s.camera_rotation):
+        return (0.0, -8.0, 1.6), (0.0, 0.0, 0.0)
+    return s.camera_pos, s.camera_rotation
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _dot(a, b):
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def _norm(a):
+    n = math.sqrt(_dot(a, a)) or 1.0
+    return (a[0] / n, a[1] / n, a[2] / n)
+
+
+def _cross(a, b):
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def camera_basis(pos, rot_deg):
+    """(right, up, forward) unit vectors. Zero rotation -> look at origin."""
+    if all(abs(r) < 1e-3 for r in rot_deg):
+        fwd = _norm(_sub((0.0, 0.0, 0.0), pos))
+        right = _norm(_cross(fwd, (0.0, 0.0, 1.0)))
+        return right, _cross(right, fwd), fwd
+    rx, ry, rz = (math.radians(r) for r in rot_deg)
+    cx, sx, cy, sy = math.cos(rx), math.sin(rx), math.cos(ry), math.sin(ry)
+    cz, sz = math.cos(rz), math.sin(rz)
+    # Blender XYZ euler: R = Rz * Ry * Rx; columns are local axes in world space.
+    m = [
+        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+        [-sy, cy * sx, cy * cx],
+    ]
+    col = lambda j: (m[0][j], m[1][j], m[2][j])  # noqa: E731
+    fwd = tuple(-v for v in col(2))
+    return col(0), col(1), fwd
+
+
+def hfov_deg() -> float:
+    return math.degrees(2 * math.atan(SENSOR_MM / (2 * FOCAL_MM)))
+
+
+def project(point, pos, basis, width: int, height: int):
+    """Project a world point to pixels; None if behind camera."""
+    right, up, fwd = basis
+    d = _sub(point, pos)
+    z = _dot(d, fwd)
+    if z <= 1e-6:
+        return None
+    f = FOCAL_MM / SENSOR_MM * width  # focal length in pixels (sensor fit: width)
+    return width / 2 + f * _dot(d, right) / z, height / 2 - f * _dot(d, up) / z
+
+
+def actor_boxes(scene: Scene, width: int, height: int) -> list[Box]:
+    """Screen-space bounding boxes of each actor's placeholder card."""
+    pos, rot = camera_pose(scene)
+    basis = camera_basis(pos, rot)
+    h = CARD_SIZE / 2
+    boxes = []
+    for a in scene.cast:
+        x = actor_x(a.facing)
+        pts = [
+            project((x + dx, 0.0, dz), pos, basis, width, height)
+            for dx in (-h, h)
+            for dz in (-h, h)
+        ]
+        pts = [p for p in pts if p is not None]
+        if not pts:
+            continue
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        boxes.append(Box(min(xs), min(ys), max(xs), max(ys), a.id))
+    return boxes
