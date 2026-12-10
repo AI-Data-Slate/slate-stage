@@ -1,7 +1,7 @@
 """Contact sheet: labeled grid of keyframes from preview renders.
 
 CLI: python -m slate_stage.contact_sheet scene.yaml render_dir
-     [--out contact_sheet.png] [--cols 3] [--cell-width 480]
+     [--out contact_sheet.png] [--cols 2] [--cell-width 360]
 """
 
 from __future__ import annotations
@@ -82,8 +82,8 @@ def build_contact_sheet(
     scene: Scene,
     render_dir: Path,
     out_path: Path,
-    cols: int = 3,
-    cell_width: int = 480,
+    cols: int = 2,
+    cell_width: int = 360,
 ) -> Path:
     frames = find_frames(render_dir)
     if not frames:
@@ -96,7 +96,7 @@ def build_contact_sheet(
     sheet = Image.new("RGB", (cols * cell_width, rows * cell_h), (20, 20, 24))
     draw = ImageDraw.Draw(sheet)
     try:
-        font = ImageFont.load_default(size=24)
+        font = ImageFont.load_default(size=28)
     except TypeError:  # old Pillow
         font = ImageFont.load_default()
     for i in range(len(kfs), rows * cols):
@@ -118,9 +118,9 @@ def build_contact_sheet(
         src = Image.open(pick_frame(frames, kf.t, scene.meta.fps)).convert("RGB")
         sheet.paste(src.resize((cell_width, thumb_h)), (cx, cy))
         draw.rectangle([cx, cy + thumb_h, cx + cell_width - 1, cy + cell_h - 1], fill=(0, 0, 0))
-        draw.text((cx + 8, cy + thumb_h + 6), f"t={kf.t:.2f}s", fill=(255, 255, 255), font=font)
+        draw.text((cx + 8, cy + thumb_h + 4), f"t={kf.t:.2f}s", fill=(255, 255, 255), font=font)
         draw.text(
-            (cx + 8, cy + thumb_h + 38),
+            (cx + 8, cy + thumb_h + 40),
             f"beat: {kf.beat_id}  setup: {kf.setup_id}",
             fill=(255, 220, 120),
             font=font,
@@ -137,8 +137,8 @@ def main(argv=None) -> int:
     p.add_argument("scene", type=Path)
     p.add_argument("render_dir", type=Path)
     p.add_argument("--out", type=Path, default=None)
-    p.add_argument("--cols", type=int, default=3)
-    p.add_argument("--cell-width", type=int, default=480)
+    p.add_argument("--cols", type=int, default=2)
+    p.add_argument("--cell-width", type=int, default=360)
     args = p.parse_args(argv)
 
     from slate_stage.validate import load_scene

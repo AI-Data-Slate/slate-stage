@@ -21,5 +21,5 @@ def test_contact_sheet_size(tmp_path):
         Image.new("RGB", (320, 180), (40 * i, 80, 120)).save(tmp_path / f"preview{i:04d}.png")
     out = build_contact_sheet(scene, tmp_path, tmp_path / "contact_sheet.png")
     im = Image.open(out)
-    # 5 keyframes, 3 cols -> 2 rows; cell 480 x (270 + 72 strip)
-    assert im.size == (1440, 2 * (270 + 72))
+    # 5 keyframes, 2 cols -> 3 rows; cell 360 x (202 + 72 strip)
+    assert im.size == (720, 3 * (round(360 * 180 / 320) + 72))

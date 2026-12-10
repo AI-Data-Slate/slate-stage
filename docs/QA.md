@@ -11,7 +11,8 @@ Workflow for agents iterating on a scene before any full render.
    Artifacts in `out/`: `preview*.png`, `bbox_overlay*.png` (actor boxes drawn on each frame),
    `blocking.png` (top-down stations, facing arrows, camera frustum), `contact_sheet.png`.
    Contact sheet keyframes: t=0, scene end, each beat start, each camera-move midpoint; each
-   cell is labeled with time, beat id and setup id. Frames are matched by index
+   `round(t*fps)+1`, nearest available if missing. The sheet is a 720px-wide 2-column grid
+   (360px cells, 28px captions) sized for phone viewing.
    `round(t*fps)+1`, nearest available if missing.
 
    Rebuild just the sheet (pure Python): `uv run python -m slate_stage.contact_sheet scenes/sample.yaml out`
