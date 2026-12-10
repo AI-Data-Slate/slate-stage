@@ -1,7 +1,7 @@
 """Self-contained remote Colab benchmark script.
 
 Runs on a fresh Google Colab VM via `colab run --gpu L4 --timeout 0 tools/colab_render.py`.
-Downloads Blender 5.3.1 Linux tarball, fetches repo at pinned commit, runs EEVEE (via xvfb + NVIDIA GL)
+Downloads Blender 5.3.1 Linux tarball, fetches repo at pinned commit, runs EEVEE (xvfb + NVIDIA GL)
 and Cycles (OptiX) benchmark profiles, outputs JSON timing results with device verification.
 """
 import hashlib
@@ -40,10 +40,16 @@ def main():
     progress(f"START {REPO_COMMIT[:7]}")
 
     tarball = WORKDIR / BLENDER_TAR
-    run(["curl", "-sSL", "--retry", "3", "-o", str(tarball), BLENDER_BASE + BLENDER_TAR], timeout=600)
+    run(
+        ["curl", "-sSL", "--retry", "3", "-o", str(tarball), BLENDER_BASE + BLENDER_TAR],
+        timeout=600,
+    )
 
     sha_file = WORKDIR / "checksums.txt"
-    run(["curl", "-sSL", "-o", str(sha_file), BLENDER_BASE + f"blender-{BLENDER_VERSION}.sha256"], timeout=60)
+    run(
+        ["curl", "-sSL", "-o", str(sha_file), BLENDER_BASE + f"blender-{BLENDER_VERSION}.sha256"],
+        timeout=60,
+    )
     expected = next((line.split()[0] for line in sha_file.read_text().splitlines()
                      if BLENDER_TAR in line), None)
     if not expected:
@@ -69,11 +75,23 @@ def main():
         'backend = "OPTIX" if sys.platform in ("win32", "linux") else "METAL"',
     )
     # Linux: EEVEE uses OpenGL via NVIDIA GLX under Xvfb; accept NVIDIA vendor
+    linux_check = (
+        'if sys.platform == "linux":\n'
+        '            if "llvmpipe" in device.lower() or "software" in device.lower():\n'
+        '                raise RuntimeError(f"Software renderer: {vendor} / {device}")\n'
+        '            if "nvidia" not in vendor.lower() and "nvidia" not in device.lower():\n'
+        '                raise RuntimeError(f"Unexpected EEVEE vendor: {vendor} / {device}")\n'
+        '        elif sys.platform == "win32":\n'
+        '            if "rtx 3080" not in device.lower():'
+    )
     src = src.replace(
         'if sys.platform == "win32":\n            if "rtx 3080" not in device.lower():',
-        'if sys.platform == "linux":\n            if "llvmpipe" in device.lower() or "software" in device.lower():\n                raise RuntimeError(f"Software renderer: {vendor} / {device}")\n            if "nvidia" not in vendor.lower() and "nvidia" not in device.lower():\n                raise RuntimeError(f"Unexpected EEVEE vendor: {vendor} / {device}")\n        elif sys.platform == "win32":\n            if "rtx 3080" not in device.lower():',
+        linux_check,
     )
-    src = src.replace('s.frame_start, s.frame_end = 1, 48', f's.frame_start, s.frame_end = 1, {FRAMES}')
+    src = src.replace(
+        "s.frame_start, s.frame_end = 1, 48",
+        f"s.frame_start, s.frame_end = 1, {FRAMES}",
+    )
     src = src.replace(
         'elif backend != "METAL" or "apple" not in vendor.lower():',
         'elif sys.platform == "darwin" and (backend != "METAL" or "apple" not in vendor.lower()):',
@@ -81,9 +99,9 @@ def main():
     scene_py.write_text(src)
 
     run_bench_py = repo / "bench" / "run_bench.py"
-    run_bench_py.write_text(run_bench_py.read_text().replace('FRAMES = 48', f'FRAMES = {FRAMES}'))
+    run_bench_py.write_text(run_bench_py.read_text().replace("FRAMES = 48", f"FRAMES = {FRAMES}"))
 
-    progress("Patched bench scripts for Linux + %d frames" % FRAMES)
+    progress(f"Patched bench scripts for Linux + {FRAMES} frames")
 
     results = {}
     out = WORKDIR / "bench_out"
@@ -94,8 +112,22 @@ def main():
         start = time.time()
         log_file = WORKDIR / f"bench_{profile}.log"
         try:
-            cmd = [str(blender), "-b", "--factory-startup", "--python-exit-code", "1",
-                   "-P", str(run_bench_py), "--", "--host", "colab", "--profile", profile, "--out", str(out)]
+            cmd = [
+                str(blender),
+                "-b",
+                "--factory-startup",
+                "--python-exit-code",
+                "1",
+                "-P",
+                str(run_bench_py),
+                "--",
+                "--host",
+                "colab",
+                "--profile",
+                profile,
+                "--out",
+                str(out),
+            ]
             env = dict(os.environ)
             if profile.startswith("eevee"):
                 # EEVEE on headless Linux needs Xvfb + NVIDIA GLX
@@ -104,7 +136,9 @@ def main():
             full_env = dict(os.environ)
             full_env.update(env)
             with log_file.open("w") as log:
-                result = subprocess.run(cmd, env=full_env, timeout=360, stdout=log, stderr=subprocess.STDOUT)
+                result = subprocess.run(
+                    cmd, env=full_env, timeout=360, stdout=log, stderr=subprocess.STDOUT
+                )
             elapsed = time.time() - start
             if result.returncode:
                 tail = "\n".join(log_file.read_text().splitlines()[-30:])
@@ -115,7 +149,12 @@ def main():
         except Exception as e:
             elapsed = time.time() - start
             tail = "\n".join(log_file.read_text().splitlines()[-20:]) if log_file.exists() else ""
-            results[profile] = {"status": "error", "wall_s": round(elapsed, 3), "error": str(e), "log_tail": tail}
+            results[profile] = {
+                "status": "error",
+                "wall_s": round(elapsed, 3),
+                "error": str(e),
+                "log_tail": tail,
+            }
             progress(f"{profile}: ERROR after {elapsed:.1f}s: {e}")
 
     summary = {
