@@ -1,0 +1,13 @@
+{
+  "host": "felix",
+  "profile": "eevee_full",
+  "frames": 48,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 730.107,
+  "sec_per_frame": 15.2106,
+  "backend": "METAL",
+  "device": "Apple M4 / Metal API",
+  "blender": "5.3.1",
+  "process_peak_rss_kb": 583139328
+}
