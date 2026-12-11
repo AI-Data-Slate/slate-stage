@@ -79,20 +79,48 @@ Per-character performance map (lip sync where there is a mouth, acting elsewhere
 Godot-ready rules from day 1: Principled BSDF materials, textured cards not live Grease Pencil,
 baked actions/shape keys, 1 m = 1 unit, `-col`/`-loop` naming, glTF export smoke test in CI.
 
-## 4. Compute & routing
-- omarchy: control plane only (validate, orchestrate, QA, kanban). No Blender renders here.
-- gaming (RTX 3080 12 GB, Windows): primary EEVEE/Cycles renderer. Blender not installed; no winget.
-  EEVEE needs a desktop GPU context: SSH Session 0 may fail -> spike decides between an
-  interactive scheduled-task runner, Cycles-OptiX (no GL context needed), or WSL.
-- mbp (M4 Max 14C/36 GB): Blender 5.3.0 already installed. Preview + render node.
-- felix (M4 10C/24 GB): install Blender 5.3 (brew cask). Render node.
-- skavenblight: Rhubarb, Whisper, captions, schema/unit tests (skrun). No video renders (owner rule).
-- squig: excluded (LLM host) unless Ian opts in for an overnight job.
-- Colab (balance 3,522 CU today): burst lane for long episodes / Cycles hero shots via
-  `colab run --gpu L4|G4`, headless Linux EEVEE via EGL — spike-verified first; monthly cap TBD.
-- Azure: not used (pay-as-you-go). Revisit only if credits appear.
-Render times quoted earlier were estimates; E0 measures real sec/frame per host and the plan is
-re-sized from those numbers.
+## 4. Compute & routing (measured, SS-KICK 2026-12-10)
+Blender 5.3.1 on gaming, mbp, felix; 1920x1080, 48-frame bench scene (`bench/`, raw JSON in
+`bench/results/`, details in `docs/HOSTS.md`). Seconds per frame, lower is better:
+
+| Host | EEVEE fast | EEVEE full | Cycles 64 | Role |
+|---|---:|---:|---:|---|
+| gaming RTX 3080 12 GB (Vulkan / OptiX), over plain SSH | 1.245 | **1.529** | 12.95 | primary EEVEE finals |
+| mbp M4 Max 36 GB (Metal) | 2.171 | 2.336 | **8.92** | second EEVEE finals lane, Cycles hero stills, previews |
+| felix M4 24 GB (Metal) | 13.04 | 15.21 | 21.31 | previews / QA sheets / Rhubarb only until re-measured |
+| Colab T4 (Xvfb + NVIDIA GLX / OptiX), 12 frames | 17.94 | 6.38 | ~59.6 | not used; L4/G4 returned 503 |
+
+Kill-line verdict: **tripped on the untuned baseline** (best 0.65 fps EEVEE full, 0.80 fps fast; target
+>= 1 fps). Not a stop: the bench left EEVEE at factory defaults (64 TAA samples, shadow jitter on six
+lights with shadow-pool overflow, default raytracing, PNG writes in the timed loop). Per Ian's direction
+the program continues on EEVEE and the kill line is re-armed as SS-SET1 ticket 1: a tuned `show` profile
+must reach <= 1.0 s/frame on gaming (goal <= 0.5) with SSIM >= 0.97 vs a 64-sample reference, else stop
+and bring Ian Cycles-only / 540p-upscale / Godot options.
+
+Routing (until SS-SET1 ticket 1 replaces these numbers):
+- omarchy: control plane only (validate, orchestrate, QA, kanban). No Blender.
+- gaming: EEVEE `show` finals. `media-run run --target gaming --free-gpu ...` (pauses Bonsai, unloads
+  Ollama, restores both after). Headless EEVEE works over plain SSH (Vulkan context); no scheduled-task
+  runner or WSL needed. Portable binary `%USERPROFILE%\tools\blender-5.3\blender.exe`.
+- mbp: EEVEE `show` finals in parallel with gaming, Cycles `hero` stills (fastest Cycles host), previews.
+  Needs an active console login (logged-out operation untested).
+- Pool split: by shot (setup segment), never inside one shot, so Vulkan vs Metal differences fall on
+  cuts. Assign by measured rate: about 60 % of frames to gaming, 40 % to mbp (0.65 vs 0.43 fps), longest
+  shots to gaming first. Untuned pool = 1.08 fps (a 38 s excerpt = 1152 frames takes about 18 min).
+- felix: Workbench/EEVEE `preview` contact sheets, Rhubarb, glTF export checks. Its EEVEE is ~6x slower
+  than mbp, more than the GPU core ratio explains; SS-SET1 ticket 1 re-measures before any finals use.
+- skavenblight: Rhubarb 1.14.0, faster-whisper words, cues/performance builds, unit tests via `skrun`.
+  No video renders (owner rule).
+- squig: excluded unless Ian opts in for an overnight job.
+- Colab: **no default use.** The T4 was slower than gaming and mbp on every profile (and slower than
+  felix for Cycles); L4/G4 were unavailable (503). Spike cost 0.44 CU for about 11 GPU-minutes
+  (~0.04 CU/min). Burst only when both hold: (a) an L4/G4 run of the `show` profile beats mbp, measured
+  once capacity returns, and (b) a job's local queue estimate exceeds ~8 h or a deadline. Log every
+  session in `budget/colab.jsonl`, cap 300 CU/month, stop VMs in `finally`.
+- Azure: not used.
+- Time parity (PLAN §1) is not met yet: the PIL compositor built EP09 scene_02 (71.1 s) in about 9 min
+  (~0.26 s/frame, file mtimes). Matching that needs ~3.9 fps pooled. SS-SLICE reports the real ratio and
+  GQ decides whether time parity is hard or moves to SS-PIPE.
 
 ## 5. Hermes / profile / tooling updates
 - New skill `blender-stage` (procedures, pitfalls, host matrix) shared to media-builder,
