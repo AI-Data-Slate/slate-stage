@@ -21,6 +21,49 @@ except ImportError:  # pytest / non-Blender import
     HAS_BPY = False
 
 
+def card_quad(
+    height_m: float,
+    origin_pct: tuple[float, float],
+    uv_crop: tuple[float, float, float, float] | None = None,
+    width_px: int = 1,
+    height_px: int = 1,
+) -> tuple[float, float, float, float, tuple[tuple[float, float], ...]]:
+    """Pure geometry for an alpha card: (left, right, bottom, top, uvs).
+
+    No bpy or Pillow required, so pivot/crop math is unit-testable. The pivot
+    is ``origin_pct`` of the *full* cut-out (rig-percent y measured downward).
+    Coordinates are local to the pivot: a top-edge pivot (y=0) hangs the card
+    below it, a feet pivot (y=100) stands it above. Child region cards share
+    that one coordinate frame via ``uv_crop``.
+    """
+    if height_px <= 0 or width_px <= 0:
+        raise ValueError(f"invalid pixel size {width_px}x{height_px}")
+    if height_m <= 0:
+        raise ValueError(f"height_m must be positive, got {height_m}")
+    width_m = height_m * width_px / height_px
+
+    x0, y0, x1, y1 = uv_crop or (0.0, 0.0, 100.0, 100.0)
+    if not (0 <= x0 < x1 <= 100 and 0 <= y0 < y1 <= 100):
+        raise ValueError(f"uv_crop must be within 0..100 and ordered: {(x0, y0, x1, y1)}")
+
+    px = origin_pct[0] / 100.0
+    # Rig y grows downward, Blender z upward: subtract the pivot's y from the
+    # region's y. y0 is the crop's top edge (largest z) in the full frame.
+    top = (origin_pct[1] - y0) / 100.0 * height_m
+    bottom = top - (y1 - y0) / 100.0 * height_m
+    left = (x0 / 100.0 - px) * width_m
+    right = left + (x1 - x0) / 100.0 * width_m
+
+    # Mesh vertex order: bottom-left, bottom-right, top-right, top-left.
+    uvs = (
+        (x0 / 100.0, 1 - y1 / 100.0),
+        (x1 / 100.0, 1 - y1 / 100.0),
+        (x1 / 100.0, 1 - y0 / 100.0),
+        (x0 / 100.0, 1 - y0 / 100.0),
+    )
+    return left, right, bottom, top, uvs
+
+
 def _image_size(png_path: Path) -> tuple[int, int]:
     from PIL import Image
 
@@ -47,24 +90,9 @@ def build_card(
         return None
     png_path = Path(png_path)
     width_px, height_px = _image_size(png_path)
-    if height_px <= 0 or width_px <= 0:
-        raise ValueError(f"{png_path}: invalid pixel size {width_px}x{height_px}")
-    width_m = height_m * width_px / height_px
-
-    x0, y0, x1, y1 = uv_crop or (0.0, 0.0, 100.0, 100.0)
-    if not (0 <= x0 < x1 <= 100 and 0 <= y0 < y1 <= 100):
-        raise ValueError(f"uv_crop must be within 0..100 and ordered: {(x0, y0, x1, y1)}")
-    crop_w = (x1 - x0) / 100.0
-    crop_h = (y1 - y0) / 100.0
-
-    # Build a quad in local coordinates with the pivot at origin_pct of the
-    # *full* cut-out, so child cards share one coordinate frame.
-    px = origin_pct[0] / 100.0
-    py = (100.0 - origin_pct[1]) / 100.0
-    left = -px * width_m + (x0 / 100.0) * width_m
-    right = left + crop_w * width_m
-    top = py * height_m - (y0 / 100.0) * height_m
-    bottom = top - crop_h * height_m
+    left, right, bottom, top, uvs = card_quad(
+        height_m, origin_pct, uv_crop, width_px, height_px
+    )
 
     mesh = bpy.data.meshes.new(f"{name}_mesh")
     mesh.from_pydata(
@@ -74,8 +102,6 @@ def build_card(
     )
     # UVs: Blender's v axis runs upward; rig y runs downward.
     mesh.uv_layers.new(name="UVMap")
-    uvs = ((x0 / 100.0, 1 - y1 / 100.0), (x1 / 100.0, 1 - y1 / 100.0),
-           (x1 / 100.0, 1 - y0 / 100.0), (x0 / 100.0, 1 - y0 / 100.0))
     for loop in mesh.loops:
         mesh.uv_layers.active.data[loop.index].uv = uvs[loop.vertex_index]
     mesh.update()

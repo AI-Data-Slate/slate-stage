@@ -49,13 +49,11 @@ def test_verify_accepts_matching_source_files():
     assert verify(manifest, SOURCE) == []
 
 
-def test_verify_reports_hash_mismatch_and_missing_file():
+def test_verify_reports_hash_mismatch_and_missing_file(tmp_path: Path):
     from slate_stage.rigs.manifest import load_manifest, verify
 
     manifest = load_manifest(MANIFEST)
-    broken = SOURCE.parent / "broken"
-    if broken.exists():
-        shutil.rmtree(broken)
+    broken = tmp_path / "broken"
     broken.mkdir()
     shutil.copy(SOURCE / "rig.json", broken / "rig.json")
     (broken / "tiny.png").write_bytes(b"not the fixture png")
@@ -108,9 +106,7 @@ def test_stage_cli_copies_files_and_verify_only_does_not_write(tmp_path: Path):
 
 
 def test_stage_cli_exits_one_on_hash_mismatch(tmp_path: Path):
-    broken = SOURCE.parent / "broken_for_cli"
-    if broken.exists():
-        shutil.rmtree(broken)
+    broken = tmp_path / "broken_for_cli"
     broken.mkdir()
     shutil.copy(SOURCE / "rig.json", broken / "rig.json")
     (broken / "tiny.png").write_bytes(b"not the fixture png")
@@ -153,3 +149,31 @@ def test_yaml_fixture_shape_is_plain_mapping():
     """Guard the test fixture itself against accidental binary/JSON drift."""
     raw = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
     assert raw["rig_ref"] == "_test_card"
+
+
+def test_manifest_rejects_duplicate_staged_basenames():
+    """Staging flattens to basename: collisions would overwrite verified art."""
+    from pydantic import ValidationError
+
+    from slate_stage.rigs.manifest import RigManifest
+
+    raw = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    raw["files"].append({
+        "path": "nested/tiny.png",
+        "sha256": raw["files"][0]["sha256"],
+        "width": 2,
+        "height": 4,
+    })
+    with pytest.raises(ValidationError, match="basename"):
+        RigManifest.model_validate(raw)
+
+
+def test_manifest_rejects_unsafe_rig_ref():
+    from pydantic import ValidationError
+
+    from slate_stage.rigs.manifest import RigManifest
+
+    raw = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    raw["rig_ref"] = "../escape"
+    with pytest.raises(ValidationError):
+        RigManifest.model_validate(raw)

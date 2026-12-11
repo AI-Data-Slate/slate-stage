@@ -16,6 +16,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 Facing = str  # "left" | "right" | "up" | "down" (kept loose for YAML friendliness)
 
 
+def mirror_allowed(rig_ref: str) -> bool:
+    """Only explicitly symmetric placeholder rigs may be mirrored.
+
+    Production rule shared by the scene validator and the Blender registry:
+    asymmetric cast rigs (every manifest-backed rig) keep scale.x > 0.
+    """
+    return rig_ref == "symmetric_placeholder"
+
+
 class SourceFile(BaseModel):
     """One source file referenced by a rig manifest."""
 
@@ -52,7 +61,7 @@ class Emitter(BaseModel):
 class RigManifest(BaseModel):
     """Manifest for one rig_ref under ``assets/rigs/<rig_ref>/manifest.yaml``."""
 
-    rig_ref: str = Field(min_length=1)
+    rig_ref: str = Field(min_length=1, pattern=r"^[a-z0-9_]+$")
     description: str = ""
     native_facing: Facing
     height_m: float = Field(gt=0, description="World height of the full cut-out (1 m = 1 unit)")
@@ -77,6 +86,14 @@ class RigManifest(BaseModel):
     @model_validator(mode="after")
     def _known_sources(self) -> RigManifest:
         paths = {source.path for source in self.files}
+        # Staging flattens every source to <dest>/<rig_ref>/<basename>; two
+        # paths sharing a basename would overwrite each other silently.
+        basenames: set[str] = set()
+        for source in self.files:
+            name = Path(source.path).name
+            if name in basenames:
+                raise ValueError(f"duplicate staged basename {name!r} in files")
+            basenames.add(name)
         for name, variant in self.variants.items():
             for label, path in (("png", variant.png), ("rig_json", variant.rig_json)):
                 if path not in paths:

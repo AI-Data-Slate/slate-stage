@@ -35,7 +35,11 @@ uv run python -m slate_stage.tools.rig_assets verify  # check only, writes nothi
 Both verify sha256 **and** pixel size for every file, and exit 1 on any
 mismatch before copying anything. Staged files land in gitignored
 `cache/rig_art/<rig_ref>/`; render hosts receive them via
-`media-run run --sync cache/rig_art`.
+`media-run run --sync cache/rig_art`. Staging flattens to basenames, so
+manifests reject duplicate basenames, and `rig_ref` allows only
+`[a-z0-9_]+`. All files are verified, including rig/view JSON that ticket 2/3
+read. A host without Pillow falls back to placeholders with one log line
+instead of crashing (`verify` needs Pillow only for pixel-size checks).
 
 ## Rig module contract
 
@@ -47,7 +51,10 @@ A rig module lives at `blender/rigs/<name>.py` and exposes:
   `build_card(name, png_path, height_m, origin_pct, uv_crop=None, location=...)`:
   an upright alpha-textured plane with Principled BSDF, aspect derived from the
   pixel size, pivot at a rig-percent point, and optional sub-rect UV crop for
-  region cards. `scale.x` stays positive.
+  region cards. `scale.x` stays positive. The pivot is the quad's local origin:
+  rig y grows downward while Blender z grows upward, so a top-edge pivot
+  (y=0%) hangs the card below the origin and a feet pivot (y=100%) stands it
+  above; `uv_crop=(x0, y0, x1, y1)` keeps that same pivot frame.
 - `bake(root_obj, plan, start_frame) -> None` — insert baked keyframes from
   `plan` (`{channel: [(video_frame, value), ...]}`) for transforms and emission.
   Map frames with `render_frame = video_frame - start_frame + 1`. No drivers,
