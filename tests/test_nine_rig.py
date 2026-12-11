@@ -51,7 +51,7 @@ def test_pose_jaw_angle_matches_gain_and_scroll_lags():
 
     plan = {"jaw": [(1, 1.0)], "tilt": [(1, 4.0)], "hover": [(1, 0.5)]}
     p = pose_for_frame(plan, start_frame=1, frame=1)
-    assert p.jaw_angle_deg == pytest.approx(-8.0)
+    assert p.jaw_angle_deg == pytest.approx(8.0)
     assert p.scroll_deg == pytest.approx(-0.5)  # -tilt*0.25 + hover*1.0
     assert abs(p.scroll_deg) <= 1.2
 

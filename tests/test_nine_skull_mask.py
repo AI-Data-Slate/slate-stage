@@ -31,6 +31,6 @@ def test_skull_mask_cuts_jaw_ellipse_and_keeps_scroll(tmp_path: Path):
         cx = round(rig["regions"]["jaw"]["c"][0] / 100 * size[0])
         cy = round(rig["regions"]["jaw"]["c"][1] / 100 * size[1])
         assert im.getpixel((cx, cy))[3] == 0  # jaw interior removed
-        # Waist/scroll starts at 51.03 %: below the ellipse it stays opaque.
-        assert im.getpixel((cx, 180))[3] == 255
+        # The scroll band is cut too: the scroll card sways independently.
+        assert im.getpixel((cx, 180))[3] == 0
         assert im.getpixel((5, cy))[3] == 255  # outside ellipse on the left

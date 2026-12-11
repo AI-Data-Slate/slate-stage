@@ -145,11 +145,14 @@ def push_scale(value: float) -> float:
 def jaw_angle_deg(openness: float, gain: float) -> float:
     """Map 0..1 jaw openness to the warp rig's gain-equivalent angle.
 
-    ``puppet.py`` rotates the jaw by ``param * gain`` degrees (clockwise in
-    image coordinates, about ``jaw_hinge``). Blender z rotation is positive
-    counter-clockwise for a picture-right character, so the sign is inverted.
+    ``puppet.py`` rotates the jaw clockwise in image coordinates for a
+    picture-right skull, by ``param * gain`` degrees. Cards lie in Blender's
+    XZ plane: viewed from the camera at -Y, clockwise is a **positive** world
+    Y rotation (verified against an exaggerated +/-25 degree render). Return
+    that signed angle; the exported bone mirrors it about its local X, which
+    points towards -Y, hence the minus sign in ``bake``.
     """
-    return -clamp_channel("jaw", openness) * gain
+    return clamp_channel("jaw", openness) * gain
 
 
 def scroll_sway_deg(tilt_deg: float, hover: float) -> float:
@@ -163,6 +166,28 @@ def scroll_sway_deg(tilt_deg: float, hover: float) -> float:
     tilt = clamp_channel("tilt", tilt_deg)
     bob = clamp_channel("hover", hover)
     return max(-1.2, min(1.2, -tilt * 0.25 + bob * 1.0))
+
+
+def card_world_point(
+    pct: tuple[float, float],
+    origin_pct: tuple[float, float],
+    height_m: float,
+    image_size: tuple[int, int],
+) -> tuple[float, float]:
+    """Rig-percent point -> card-local meters relative to a pivot (feet).
+
+    ``build_card`` puts the card's pivot at the object's origin and lays mesh
+    vertices out around it. A card at world (0, 0, 0) therefore places the
+    *pivot* there, not the top-left of the PNG. Any bone or region card that
+    must coincide with a point on that card has to use this feet-relative
+    frame; using a top-based (100 - y) frame instead puts it a whole body
+    height away and produces a visible jaw offset at rest.
+    """
+    width_m = height_m * image_size[0] / image_size[1]
+    return (
+        (pct[0] - origin_pct[0]) / 100.0 * width_m,
+        (origin_pct[1] - pct[1]) / 100.0 * height_m,
+    )
 
 
 def bone_height_px(view: dict) -> float:

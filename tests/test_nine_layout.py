@@ -28,10 +28,10 @@ def test_hinge_and_jaw_pivots_are_inside_image(rig):
     from slate_stage.rigs.nine_layout import layout_for_rig
 
     layout = layout_for_rig(rig)
-    w, h = layout.image_size
+    # Rig percent coordinates are 0..100, not 0..image_width.
     for name in ("jaw_hinge", "jaw", "feet", "optic"):
         x, y = layout.points[name]
-        assert 0 < x < w and 0 < y < h, name
+        assert 0 < x < 100 and 0 < y < 100, name
     assert layout.points["jaw_hinge"] == pytest.approx((34.6245, 41.729))
 
 
@@ -96,8 +96,8 @@ def test_jaw_angle_mapping_matches_warp_gain(rig):
 
     gain = rig["deformers"][0]["gain"]
     assert jaw_angle_deg(0.0, gain) == 0.0
-    assert jaw_angle_deg(1.0, gain) == pytest.approx(-gain)
-    assert jaw_angle_deg(0.5, gain) == pytest.approx(-gain / 2)
+    assert jaw_angle_deg(1.0, gain) == pytest.approx(gain)
+    assert jaw_angle_deg(0.5, gain) == pytest.approx(gain / 2)
 
 
 def test_scroll_sway_is_lagged_and_bounded(rig):
