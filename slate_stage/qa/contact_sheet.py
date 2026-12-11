@@ -44,16 +44,24 @@ def _setup_at(scene: Scene, t: float, beat) -> str:
     return camera_state_at(scene, t).setup_id
 
 
-def select_keyframes(scene: Scene) -> list[Keyframe]:
-    """Start, end, every beat start, every camera-move midpoint; sorted, deduped."""
+def select_keyframes(
+    scene: Scene, start_s: float = 0.0, end_s: float | None = None
+) -> list[Keyframe]:
+    """Start, end, every beat start, every camera-move midpoint; sorted, deduped.
+
+    With a preview window, only keyframes inside [start_s, end_s] are captioned
+    (the render dir contains only that window's frames).
+    """
     ends = [b.t_end for b in scene.beats] + [m.t_end for m in scene.camera_moves]
-    times = {0.0, max(ends, default=0.0)}
+    times = {start_s, max(ends, default=start_s)}
     times.update(b.t_start for b in scene.beats)
     times.update((m.t_start + m.t_end) / 2 for m in scene.camera_moves)
     out = []
     for t in sorted(times):
+        if t < start_s - 1e-9 or (end_s is not None and t > end_s + 1e-9):
+            continue
         beat = _active_beat(scene, t)
-        out.append(Keyframe(t, beat.id if beat else "—", _setup_at(scene, t, beat)))
+        out.append(Keyframe(t, beat.id if beat else "-", _setup_at(scene, t, beat)))
     return out
 
 
@@ -66,8 +74,8 @@ def find_frames(render_dir: Path) -> dict[int, Path]:
     return frames
 
 
-def pick_frame(frames: dict[int, Path], t: float, fps: int) -> Path:
-    want = round(t * fps) + 1
+def pick_frame(frames: dict[int, Path], t: float, fps: int, start_s: float = 0.0) -> Path:
+    want = round((t - start_s) * fps) + 1
     return frames[min(frames, key=lambda i: (abs(i - want), i))]
 
 
@@ -77,11 +85,13 @@ def build_contact_sheet(
     out_path: Path,
     cols: int = 2,
     cell_width: int = 360,
+    start_s: float = 0.0,
+    end_s: float | None = None,
 ) -> Path:
     frames = find_frames(render_dir)
     if not frames:
         raise FileNotFoundError(f"no preview*.png frames in {render_dir}")
-    kfs = select_keyframes(scene)
+    kfs = select_keyframes(scene, start_s, end_s)
     w, h = scene.meta.resolution
     thumb_h = round(cell_width * h / w)
     cell_h = thumb_h + STRIP_H
@@ -115,7 +125,9 @@ def build_contact_sheet(
         )
     for i, kf in enumerate(kfs):
         cx, cy = (i % cols) * cell_width, (i // cols) * cell_h
-        src = Image.open(pick_frame(frames, kf.t, scene.meta.fps)).convert("RGB")
+        src = Image.open(
+            pick_frame(frames, kf.t, scene.meta.fps, start_s)
+        ).convert("RGB")
         sheet.paste(src.resize((cell_width, thumb_h)), (cx, cy))
         draw.rectangle([cx, cy + thumb_h, cx + cell_width - 1, cy + cell_h - 1], fill=(0, 0, 0))
         ty = cy + thumb_h

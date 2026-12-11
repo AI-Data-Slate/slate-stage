@@ -11,6 +11,7 @@ bpy imports are isolated so pytest runs without Blender.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -120,18 +121,19 @@ def apply_camera_state(cam, state):
         cam.rotation_euler = [math.radians(deg) for deg in state.rotation]
 
 
-def keyframe_camera(cam, scene_model, frame_count: int, fps: int):
+def keyframe_camera(cam, scene_model, frame_count: int, fps: int, start_s: float = 0.0):
     """Keyframe the camera for every rendered frame from the camera program.
 
     Per-frame keys make cuts and moves exact at the frame the QA captions
     describe (including the cut to the target station at a move's end).
+    ``start_s`` shifts the sampled scene time in lockstep with --performance.
     """
     if not HAS_BPY or cam is None:
         return
     from slate_stage.camera_program import camera_state_at
 
     for frame in range(1, frame_count + 1):
-        t = (frame - 1) / fps
+        t = start_s + (frame - 1) / fps
         apply_camera_state(cam, camera_state_at(scene_model, t))
         cam.keyframe_insert(data_path="location", frame=frame)
         cam.keyframe_insert(data_path="rotation_euler", frame=frame)
@@ -167,6 +169,8 @@ def render_frames(
         return
 
     scene = bpy.context.scene
+    scene.render.fps = fps
+    scene.render.fps_base = 1.0
     scene.render.image_settings.file_format = "PNG"
     scene.render.filepath = str(out_dir / "preview")
 
@@ -195,8 +199,40 @@ def export_glb(out_dir: Path):
         return
 
     out_path = out_dir / "scene.glb"
-    bpy.ops.export_scene.gltf(filepath=str(out_path), export_format="GLB")
+    bpy.ops.export_scene.gltf(
+        filepath=str(out_path), export_format="GLB", export_animations=True
+    )
     print(f"Exported {out_path}")
+
+
+def resolve_bake_inputs(
+    cues_path: Path | None, explicit: Path | None, expected_fps: int | None = None
+):
+    """Resolve, load and validate performance inputs; exit 1 on a bad artifact.
+
+    Every parse of performance.json/cues.json goes through this guarded path so
+    Blender -P never exits 0 silently after a malformed or mismatched input.
+    Returns ``(path, lead_s, performance_or_None)``; absent auto-resolved
+    artifacts return ``(None, 0.0, None)`` and the bake is skipped.
+    """
+    from ops_perform import load_performance, read_lead_s, resolve_performance_path
+
+    try:
+        perf_path = resolve_performance_path(explicit, cues_path)
+        if perf_path is None:
+            return None, 0.0, None
+        lead_s = read_lead_s(cues_path)
+        perf = load_performance(perf_path)
+        if expected_fps is not None and perf.fps != expected_fps:
+            raise ValueError(
+                f"{perf_path}: fps {perf.fps} does not match scene fps {expected_fps}"
+            )
+        return perf_path, lead_s, perf
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        # A bad --performance path or artifact is an input error: the process
+        # must fail so automation cannot mistake a missing export for success.
+        print(f"Performance input error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 def main():
@@ -210,6 +246,19 @@ def main():
         help="Also write blocking.png, bbox_overlay*.png and contact_sheet.png",
     )
     parser.add_argument("--fast", action="store_true", help="Use Workbench instead of EEVEE")
+    parser.add_argument(
+        "--start",
+        type=float,
+        default=0.0,
+        metavar="SECONDS",
+        help="Scene-time offset for frame 1 (use to reach later turns in a short preview)",
+    )
+    parser.add_argument(
+        "--performance",
+        type=Path,
+        default=None,
+        help="performance.json (default: next to scene audio.cues_ref; skip if absent)",
+    )
     parser.add_argument(
         "--resolution",
         type=str,
@@ -238,11 +287,12 @@ def main():
     extra_site = os.environ.get("SLATE_SITE_PACKAGES")
     if extra_site and extra_site not in sys.path:
         sys.path.insert(0, extra_site)
-    # Import the scene validator (works without Blender).
-    # When run via `blender -P`, sys.path[0] is the script's dir, not the repo root.
+    # Import the scene validator (works without Blender). Blender -P does not
+    # reliably add the script's own dir to sys.path, so add both roots.
     repo_root = Path(__file__).resolve().parent.parent
-    if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
+    for entry in (str(repo_root), str(Path(__file__).resolve().parent)):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
     from slate_stage.camera_program import camera_state_at
     from slate_stage.validate import load_scene, validate_semantics
 
@@ -268,19 +318,48 @@ def main():
     # acting cast member's setup and camera_moves interpolate between setups.
     cam = None
     if scene.setups:
-        state = camera_state_at(scene, 0.0)
+        state = camera_state_at(scene, args.start)
         cam = create_camera("MainCamera", state.position, state.rotation)
-        keyframe_camera(cam, scene, args.frames, scene.meta.fps)
+        keyframe_camera(cam, scene, args.frames, scene.meta.fps, args.start)
 
     # Create placeholder cards for each actor
+    actor_objects: dict[str, object] = {}
     for actor in scene.cast:
         x = -2.0 if actor.facing == "right" else 2.0
-        create_placeholder_card(
+        card = create_placeholder_card(
             f"Actor_{actor.id}",
             (x, 0.0, 0.0),
             actor_id=actor.id,
             facing=actor.facing,
         )
+        if card is not None:
+            actor_objects[actor.id] = card
+
+    # Bake performance curves as keyed custom properties on the actor cards.
+    # Scenes without a cues_ref/performance.json skip this entirely (CI smoke).
+    from ops_perform import bake_performance, scene_start_frame
+
+    cues_path = None
+    if scene.audio is not None and scene.audio.cues_ref is not None:
+        cues_path = args.scene.parent / scene.audio.cues_ref
+    perf_path, lead_s, perf = resolve_bake_inputs(
+        cues_path, args.performance, expected_fps=scene.meta.fps
+    )
+    if perf_path is not None:
+        # Performance frames are in video time: scene time + cues.lead_s,
+        # 0-based. Render frame 1 samples that frame; the camera above is
+        # keyed from the same --start scene time, so both stay in lockstep.
+        start_frame = scene_start_frame(args.start, scene.meta.fps, lead_s)
+        baked = bake_performance(
+            actor_objects,
+            perf_path,
+            start_frame,
+            args.frames,
+            expected_fps=scene.meta.fps,
+            perf=perf,
+        )
+        if baked:
+            print(f"Baked performance: {baked} actors from {perf_path}")
 
     # Render preview frames
     resolution = None
@@ -297,8 +376,14 @@ def main():
         from slate_stage.qa.contact_sheet import build_contact_sheet
 
         build_blocking_image(scene, out_dir / "blocking.png")
-        build_bbox_overlays(scene, out_dir)
-        build_contact_sheet(scene, out_dir, out_dir / "contact_sheet.png")
+        build_bbox_overlays(scene, out_dir, args.start)
+        build_contact_sheet(
+            scene,
+            out_dir,
+            out_dir / "contact_sheet.png",
+            start_s=args.start,
+            end_s=args.start + (args.frames - 1) / scene.meta.fps,
+        )
         print(f"QA artifacts written to {out_dir}")
 
     print(f"Director complete: outputs in {out_dir}")

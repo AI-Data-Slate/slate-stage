@@ -117,18 +117,18 @@ def build_blocking_image(scene: Scene, out_path: Path, size: int = 800, extent: 
     return out_path
 
 
-def _frame_time(src: Path, fps: int) -> float:
+def _frame_time(src: Path, fps: int, start_s: float = 0.0) -> float:
     m = _FRAME_RE.search(src.name)
-    return (int(m.group(1)) - 1) / fps if m else 0.0
+    return start_s + (int(m.group(1)) - 1) / fps if m else start_s
 
 
-def build_bbox_overlays(scene: Scene, render_dir: Path) -> list[Path]:
+def build_bbox_overlays(scene: Scene, render_dir: Path, start_s: float = 0.0) -> list[Path]:
     """Draw actor boxes on every preview*.png -> bbox_overlay*.png."""
     outs = []
     for src in sorted(Path(render_dir).glob("preview*.png")):
         img = Image.open(src).convert("RGB")
         d = ImageDraw.Draw(img)
-        t = _frame_time(src, scene.meta.fps)
+        t = _frame_time(src, scene.meta.fps, start_s)
         for i, b in enumerate(actor_boxes(scene, img.width, img.height, t)):
             col = COLORS[i % len(COLORS)]
             d.rectangle([b.x0, b.y0, b.x1, b.y1], outline=col, width=3)
