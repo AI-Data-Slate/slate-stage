@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from slate_stage.schema import Scene
 from slate_stage.validate import validate_semantics
 
@@ -27,7 +29,6 @@ def _scene(rig_ref: str, facing: str) -> Scene:
                     "set_ref": "table",
                     "camera_pos": [0, -4, 1],
                     "camera_rotation": [0, 0, 0],
-                    "framing": "medium",
                 }
             ],
             "beats": [],
@@ -48,3 +49,21 @@ def test_manifest_backed_rig_accepts_matching_facing():
 
 def test_unknown_rig_ref_keeps_legacy_mirror_rule():
     assert validate_semantics(_scene("symmetric_placeholder", "left"), Path("scene.yaml")) == []
+
+
+def test_scene_with_malformed_manifest_yaml_still_validates(tmp_path: Path, monkeypatch):
+    """The director's preflight must not raise on a broken manifest (one log line)."""
+    from slate_stage.rigs import paths
+
+    rigs_root = tmp_path / "rigs"
+    (rigs_root / "adept_v3").mkdir(parents=True)
+    (rigs_root / "adept_v3" / "manifest.yaml").write_text(
+        "rig_ref: [unterminated\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(paths, "RIGS_ROOT", rigs_root)
+    assert validate_semantics(_scene("adept_v3", "left"), Path("scene.yaml")) == []
+
+
+def test_scene_rejects_multi_component_rig_ref():
+    with pytest.raises(Exception, match="rig_ref"):
+        _scene("subdir/unknown", "left")

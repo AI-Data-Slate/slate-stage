@@ -100,7 +100,9 @@ def validate_semantics(scene: Scene, scene_path: Path) -> list[str]:
             continue
         try:
             manifest = load_manifest(path)
-        except (OSError, ValueError):
+        except (OSError, ValueError, yaml.YAMLError):
+            # Malformed manifests are non-fatal: the director's placeholder
+            # fallback must still render the scene.
             continue
         if actor.facing != manifest.native_facing:
             errors.append(

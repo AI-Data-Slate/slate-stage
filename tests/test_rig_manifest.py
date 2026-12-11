@@ -107,9 +107,10 @@ def test_stage_cli_copies_files_and_verify_only_does_not_write(tmp_path: Path):
 
 def test_stage_cli_exits_one_on_hash_mismatch(tmp_path: Path):
     broken = tmp_path / "broken_for_cli"
-    broken.mkdir()
-    shutil.copy(SOURCE / "rig.json", broken / "rig.json")
-    (broken / "tiny.png").write_bytes(b"not the fixture png")
+    shutil.copytree(SOURCE, broken)
+    # Change exactly one file (rig.json) so this test specifically exercises
+    # non-image hash verification, not the PNG fallback path.
+    (broken / "rig.json").write_text("{}", encoding="utf-8")
     dest = tmp_path / "dest"
     dest.mkdir()
     (dest / "sentinel").write_text("keep")

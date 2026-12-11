@@ -87,12 +87,13 @@ class RigManifest(BaseModel):
     def _known_sources(self) -> RigManifest:
         paths = {source.path for source in self.files}
         # Staging flattens every source to <dest>/<rig_ref>/<basename>; two
-        # paths sharing a basename would overwrite each other silently.
+        # paths sharing a basename would overwrite each other silently. The
+        # Mac render volume is case-insensitive, so compare case-folded names.
         basenames: set[str] = set()
         for source in self.files:
-            name = Path(source.path).name
+            name = Path(source.path).name.casefold()
             if name in basenames:
-                raise ValueError(f"duplicate staged basename {name!r} in files")
+                raise ValueError(f"duplicate staged basename {Path(source.path).name!r} in files")
             basenames.add(name)
         for name, variant in self.variants.items():
             for label, path in (("png", variant.png), ("rig_json", variant.rig_json)):
