@@ -137,7 +137,8 @@ def create_proxies(actor_obj, actor_id: str, channels: list[str]):
         mat = bpy.data.materials.new(f"{jaw.name}_mat")
         mat.diffuse_color = (1.0, 0.85, 0.25, 1.0)
         jaw.data.materials.append(mat)
-        jaw.parent = actor_obj
+        # World-space placement: actor cards never move, so parenting would
+        # only re-offset these coordinates and push the proxy off-camera.
         proxies["jaw"] = jaw
     if "grille" in channels:
         bpy.ops.mesh.primitive_cube_add(
@@ -155,8 +156,19 @@ def create_proxies(actor_obj, actor_id: str, channels: list[str]):
             bsdf.inputs["Emission Color"].default_value = (0.2, 0.9, 1.0, 1.0)
             bsdf.inputs["Emission Strength"].default_value = 2.0
         grille.data.materials.append(mat)
-        grille.parent = actor_obj
         proxies["grille"] = grille
+    if "head_lift" in channels:
+        bpy.ops.mesh.primitive_cube_add(
+            size=1.0,
+            location=(base.x, base.y - 0.04, base.z + 0.62),
+        )
+        head = bpy.context.active_object
+        head.name = f"Proxy_{actor_id}_head_lift"
+        head.scale = (0.22, 0.02, 0.04)
+        mat = bpy.data.materials.new(f"{head.name}_mat")
+        mat.diffuse_color = (1.0, 0.6, 0.95, 1.0)
+        head.data.materials.append(mat)
+        proxies["head_lift"] = head
     return proxies
 
 
@@ -188,7 +200,7 @@ def bake_actor_action(actor_obj, actor_id: str, plan, proxies: dict[str, object]
                 proxy.keyframe_insert(data_path="scale", frame=frame)
                 proxy.keyframe_insert(data_path="location", frame=frame)
             elif channel == "head_lift":
-                proxy.location.z = actor_obj.location.z + float(value) * 0.06
+                proxy.location.z = actor_obj.location.z + 0.62 + float(value) * 0.06
                 proxy.keyframe_insert(data_path="location", frame=frame)
             elif channel == "push":
                 proxy.scale.x = float(value)
