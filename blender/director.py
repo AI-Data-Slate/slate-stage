@@ -332,7 +332,7 @@ def main():
     for actor in scene.cast:
         x = -2.0 if actor.facing == "right" else 2.0
         card = build_actor(
-            actor.id, actor.rig_ref, repo_root, (x, 0.0, 0.0)
+            actor.id, actor.rig_ref, repo_root, (x, 0.0, 0.0), variant=actor.rig_variant
         ) or create_placeholder_card(
             f"Actor_{actor.id}", (x, 0.0, 0.0), actor_id=actor.id, facing=actor.facing
         )

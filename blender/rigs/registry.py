@@ -96,11 +96,15 @@ def build_actor(
     repo_root: Path,
     position: tuple[float, float, float],
     art_root: Path | None = None,
+    variant: str | None = None,
 ):
     """Build the rig root, or return None to request the placeholder fallback.
 
-    Every step is guarded: the contract is one log line and a usable scene,
-    never an exception from missing art, missing Pillow, or a bpy API error.
+    ``variant`` selects a named entry from the manifest; None uses the first
+    declared variant (the approved default, ``staff`` for Ferrum). It is passed
+    to the rig module's ``build`` so the planner can read the matching warp rig
+    JSON. Every step is guarded: the contract is one log line and a usable
+    scene, never an exception from missing art, missing Pillow, or a bpy error.
     """
     try:
         module = load_rig_module(rig_ref)
@@ -109,18 +113,19 @@ def build_actor(
             _log_fallback(f"actor {actor_id}: manifest or staged art for {rig_ref!r} unavailable")
             return None
         manifest, art_dir = staged
+        chosen = variant or next(iter(manifest.variants), None)
+        if chosen is None or chosen not in manifest.variants:
+            _log_fallback(f"actor {actor_id}: {rig_ref} has no variant {chosen!r}")
+            return None
         if module is None:
             # Tickets 2/3 not landed yet: show the approved cut-out as one alpha
             # card rather than a colored placeholder.
             from .cards import build_card
 
-            variant = next(iter(manifest.variants.values()), None)
-            if variant is None:
-                _log_fallback(f"actor {actor_id}: {rig_ref} has no variant")
-                return None
+            card_variant = manifest.variants[chosen]
             card = build_card(
                 f"Actor_{actor_id}",
-                art_dir / Path(variant.png).name,
+                art_dir / Path(card_variant.png).name,
                 manifest.height_m,
                 location=position,
             )
@@ -129,7 +134,7 @@ def build_actor(
                 return None
             card["slate_rig"] = rig_ref
             return card
-        root = module.build(actor_id, art_dir, manifest)
+        root = module.build(actor_id, art_dir, manifest, variant=chosen)
         if root is None:
             _log_fallback(f"actor {actor_id}: {rig_ref} build returned no root")
             return None

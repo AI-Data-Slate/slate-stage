@@ -109,6 +109,12 @@ def validate_semantics(scene: Scene, scene_path: Path) -> list[str]:
                 f"Actor '{actor.id}' facing '{actor.facing}' contradicts "
                 f"rig '{actor.rig_ref}' native_facing '{manifest.native_facing}'"
             )
+        if actor.rig_variant is not None and actor.rig_variant not in manifest.variants:
+            errors.append(
+                f"Actor '{actor.id}' requests unknown rig variant "
+                f"'{actor.rig_variant}' for rig '{actor.rig_ref}'; "
+                f"known variants: {', '.join(sorted(manifest.variants))}"
+            )
 
     # Also check look_at references
     for beat in scene.beats:

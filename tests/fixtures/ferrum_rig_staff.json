@@ -1,0 +1,546 @@
+{
+ "name": "Adept Ferrum Vox v3 (candle staff, data slate)",
+ "image": "adept_full.png",
+ "units": "percent of the cut-out: x of width, y of height; chain radii and sizes in percent of width",
+ "points": {
+  "neck": [
+   60.17,
+   32.25
+  ],
+  "monocle": [
+   61.87,
+   22.23
+  ],
+  "lamp": [
+   35.05,
+   25.56
+  ],
+  "flame": [
+   80.9,
+   24.7
+  ],
+  "servo_mount": [
+   47.74,
+   28.2
+  ],
+  "servo_elbow": [
+   42.5,
+   20.52
+  ],
+  "feet": [
+   63.98,
+   96.44
+  ],
+  "staff_butt": [
+   28.8,
+   95.3
+  ]
+ },
+ "regions": {
+  "head": {
+   "c": [
+    62.42,
+    23.64
+   ],
+   "r": [
+    13.75,
+    8.73
+   ]
+  },
+  "candle": {
+   "c": [
+    81.15,
+    27.01
+   ],
+   "r": [
+    3.55,
+    3.67
+   ]
+  },
+  "flame": {
+   "c": [
+    80.81,
+    24.57
+   ],
+   "r": [
+    1.69,
+    1.71
+   ]
+  }
+ },
+ "chains": {
+  "servo": [
+   [
+    47.74,
+    28.2
+   ],
+   [
+    43.85,
+    22.23
+   ],
+   [
+    42.5,
+    20.52
+   ],
+   [
+    38.77,
+    23.08
+   ],
+   [
+    35.39,
+    25.38
+   ]
+  ],
+  "servo_tip": [
+   [
+    40.63,
+    21.89
+   ],
+   [
+    38.77,
+    23.08
+   ],
+   [
+    35.39,
+    25.38
+   ]
+  ],
+  "servo_upright": [
+   [
+    43.51,
+    21.89
+   ],
+   [
+    47.74,
+    28.2
+   ]
+  ],
+  "staff_arm": [
+   [
+    28.0,
+    40.3
+   ],
+   [
+    37.0,
+    46.5
+   ]
+  ],
+  "staff_sleeve": [
+   [
+    27.0,
+    46.5
+   ],
+   [
+    42.0,
+    48.5
+   ]
+  ]
+ },
+ "levels": {
+  "shoulders": 32.04,
+  "waist": 51.23,
+  "hem": 93.03
+ },
+ "boxes": {
+  "grille": [
+   55.52,
+   23.93,
+   61.1,
+   29.05
+  ]
+ },
+ "sizes": {
+  "monocle_glass": 1.69,
+  "monocle_rim": 2.54,
+  "lamp": 2.54
+ },
+ "deformers": [
+  {
+   "name": "staff",
+   "weight": {
+    "any": [
+     {
+      "polygon": "staff",
+      "soft": 0.5
+     },
+     {
+      "chain": "staff_arm",
+      "radius": 3.5,
+      "taper": [
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "chain": "staff_sleeve",
+      "radius": 8.0,
+      "taper": [
+       1.0,
+       0.0
+      ]
+     }
+    ]
+   },
+   "op": "rotate",
+   "pivot": "staff_butt",
+   "param": "staff",
+   "shift": [
+    "staff_dx",
+    "staff_lift"
+   ]
+  },
+  {
+   "name": "servo",
+   "weight": {
+    "chain": "servo",
+    "radius": 2.54,
+    "end_radius": 6.34,
+    "clip": [
+     [
+      "hand_lamp",
+      -1
+     ]
+    ]
+   },
+   "op": "rotate",
+   "pivot": "servo_mount",
+   "param": "servo",
+   "exclude": [
+    "staff"
+   ]
+  },
+  {
+   "name": "servo_tip",
+   "weight": {
+    "chain": "servo_tip",
+    "radius": 2.2,
+    "end_radius": 6.34,
+    "clip": [
+     [
+      "hand_lamp",
+      -1
+     ]
+    ]
+   },
+   "op": "rotate",
+   "pivot": "servo_elbow",
+   "param": "servo_tip",
+   "exclude": [
+    "servo_upright",
+    "staff"
+   ]
+  },
+  {
+   "name": "head",
+   "weight": {
+    "ellipse": "head",
+    "inner": 0.86,
+    "outer": 1.12
+   },
+   "exclude": [
+    "candle",
+    "servo",
+    "staff"
+   ],
+   "op": "rotate",
+   "pivot": "neck",
+   "param": "head_tilt",
+   "shift": [
+    "head_x",
+    "head_y"
+   ]
+  },
+  {
+   "name": "flame",
+   "weight": {
+    "ellipse": "flame",
+    "inner": 0.5,
+    "outer": 1.6
+   },
+   "op": "flame",
+   "pivot": "flame",
+   "param": "flame"
+  }
+ ],
+ "exclusions": {
+  "candle": {
+   "ellipse": "candle",
+   "inner": 0.9,
+   "outer": 1.2
+  },
+  "servo_upright": {
+   "chain": "servo_upright",
+   "radius": 1.86
+  }
+ },
+ "emitters": [
+  {
+   "name": "vox",
+   "type": "vu",
+   "box": "grille",
+   "param": "mouth",
+   "rgb": [
+    1.0,
+    0.62,
+    0.18
+   ]
+  },
+  {
+   "name": "optic",
+   "type": "iris",
+   "point": "monocle",
+   "glass": "monocle_glass",
+   "params": [
+    "iris",
+    "eye_glow"
+   ],
+   "rgb": [
+    1.0,
+    0.66,
+    0.2
+   ]
+  },
+  {
+   "name": "lamp",
+   "type": "glow",
+   "point": "lamp",
+   "sigma": 3.55,
+   "param": "lamp",
+   "rgb": [
+    1.0,
+    0.72,
+    0.3
+   ]
+  },
+  {
+   "name": "candle",
+   "type": "glow",
+   "point": "flame",
+   "sigma": 3.05,
+   "param": "candle",
+   "rgb": [
+    1.0,
+    0.7,
+    0.28
+   ]
+  }
+ ],
+ "params": {
+  "head_tilt": [
+   -5,
+   5,
+   0
+  ],
+  "head_x": [
+   -1.2,
+   1.2,
+   0
+  ],
+  "head_y": [
+   -0.6,
+   0.8,
+   0
+  ],
+  "servo": [
+   -8,
+   8,
+   0
+  ],
+  "servo_tip": [
+   -12,
+   12,
+   0
+  ],
+  "flame": [
+   -1,
+   1,
+   0
+  ],
+  "breath": [
+   0,
+   1,
+   0
+  ],
+  "lean": [
+   -1.5,
+   1.5,
+   0
+  ],
+  "hem": [
+   -1,
+   1,
+   0
+  ],
+  "bounce": [
+   0,
+   1,
+   0
+  ],
+  "mouth": [
+   0,
+   1,
+   0
+  ],
+  "iris": [
+   0,
+   1,
+   0.62
+  ],
+  "eye_glow": [
+   0,
+   1.5,
+   0.6
+  ],
+  "lamp": [
+   0,
+   1.5,
+   0.6
+  ],
+  "candle": [
+   0,
+   1.5,
+   0.6
+  ],
+  "blink": [
+   0,
+   1,
+   0
+  ],
+  "staff": [
+   -1.2,
+   1.2,
+   0
+  ],
+  "staff_lift": [
+   -1.8,
+   0,
+   0
+  ],
+  "staff_dx": [
+   0,
+   0,
+   0
+  ],
+  "lid": [
+   0,
+   1,
+   0
+  ]
+ },
+ "alpha_floor": 0.3,
+ "lines": {
+  "hand_lamp": [
+   [
+    14.92,
+    29.22
+   ],
+   [
+    41.99,
+    29.22
+   ]
+  ]
+ },
+ "polygons": {
+  "staff": [
+   [
+    -3,
+    -2
+   ],
+   [
+    25,
+    -2
+   ],
+   [
+    26.5,
+    11.5
+   ],
+   [
+    40.3,
+    12.0
+   ],
+   [
+    40.3,
+    17.9
+   ],
+   [
+    26.8,
+    19.3
+   ],
+   [
+    26.8,
+    31.5
+   ],
+   [
+    30.5,
+    32.5
+   ],
+   [
+    31.5,
+    38.5
+   ],
+   [
+    29.0,
+    40.6
+   ],
+   [
+    27.2,
+    43.5
+   ],
+   [
+    27.3,
+    46
+   ],
+   [
+    28.4,
+    50
+   ],
+   [
+    29.2,
+    54
+   ],
+   [
+    31.5,
+    70
+   ],
+   [
+    33.5,
+    100.5
+   ],
+   [
+    24.3,
+    100.5
+   ],
+   [
+    19.5,
+    46
+   ],
+   [
+    19.3,
+    41.5
+   ],
+   [
+    15.5,
+    40.5
+   ],
+   [
+    15.3,
+    33
+   ],
+   [
+    10,
+    32.5
+   ],
+   [
+    10,
+    27
+   ],
+   [
+    -3,
+    27
+   ]
+  ]
+ },
+ "anchored": [
+  "staff"
+ ]
+}

@@ -1,0 +1,407 @@
+{
+ "name": "Adept Ferrum Vox v3 (no staff, data slate)",
+ "image": "adept_full_nostaff.png",
+ "units": "percent of the cut-out: x of width, y of height; chain radii and sizes in percent of width",
+ "points": {
+  "neck": [
+   53.5,
+   20.75
+  ],
+  "monocle": [
+   55.5,
+   9.0
+  ],
+  "lamp": [
+   23.8,
+   12.9
+  ],
+  "flame": [
+   78.0,
+   11.9
+  ],
+  "servo_mount": [
+   38.8,
+   16.0
+  ],
+  "servo_elbow": [
+   32.6,
+   7.0
+  ],
+  "elbow": [
+   25.5,
+   36.5
+  ],
+  "feet": [
+   58.0,
+   96.0
+  ]
+ },
+ "regions": {
+  "head": {
+   "c": [
+    56.15,
+    10.66
+   ],
+   "r": [
+    16.25,
+    10.24
+   ]
+  },
+  "candle": {
+   "c": [
+    78.3,
+    14.6
+   ],
+   "r": [
+    4.2,
+    4.3
+   ]
+  },
+  "flame": {
+   "c": [
+    77.9,
+    11.75
+   ],
+   "r": [
+    2.0,
+    2.0
+   ]
+  }
+ },
+ "chains": {
+  "servo": [
+   [
+    38.8,
+    16.0
+   ],
+   [
+    34.2,
+    9.0
+   ],
+   [
+    32.6,
+    7.0
+   ],
+   [
+    28.2,
+    10.0
+   ],
+   [
+    24.2,
+    12.7
+   ]
+  ],
+  "servo_tip": [
+   [
+    30.4,
+    8.6
+   ],
+   [
+    28.2,
+    10.0
+   ],
+   [
+    24.2,
+    12.7
+   ]
+  ],
+  "forearm": [
+   [
+    25.5,
+    36.5
+   ],
+   [
+    14.2,
+    29.0
+   ],
+   [
+    9.3,
+    25.0
+   ],
+   [
+    8.0,
+    20.5
+   ]
+  ],
+  "servo_upright": [
+   [
+    33.8,
+    8.6
+   ],
+   [
+    38.8,
+    16.0
+   ]
+  ]
+ },
+ "levels": {
+  "shoulders": 20.5,
+  "waist": 43.0,
+  "hem": 92.0
+ },
+ "boxes": {
+  "grille": [
+   48.0,
+   11.0,
+   54.6,
+   17.0
+  ]
+ },
+ "sizes": {
+  "monocle_glass": 2.0,
+  "monocle_rim": 3.0,
+  "lamp": 3.0
+ },
+ "deformers": [
+  {
+   "name": "servo",
+   "weight": {
+    "chain": "servo",
+    "radius": 3.0,
+    "end_radius": 7.5,
+    "clip": [
+     [
+      "hand_lamp",
+      -1
+     ]
+    ]
+   },
+   "op": "rotate",
+   "pivot": "servo_mount",
+   "param": "servo"
+  },
+  {
+   "name": "servo_tip",
+   "weight": {
+    "chain": "servo_tip",
+    "radius": 2.6,
+    "end_radius": 7.5,
+    "clip": [
+     [
+      "hand_lamp",
+      -1
+     ]
+    ]
+   },
+   "op": "rotate",
+   "pivot": "servo_elbow",
+   "param": "servo_tip",
+   "exclude": [
+    "servo_upright"
+   ]
+  },
+  {
+   "name": "head",
+   "weight": {
+    "ellipse": "head",
+    "inner": 0.86,
+    "outer": 1.12
+   },
+   "exclude": [
+    "servo",
+    "candle"
+   ],
+   "op": "rotate",
+   "pivot": "neck",
+   "param": "head_tilt",
+   "shift": [
+    "head_x",
+    "head_y"
+   ]
+  },
+  {
+   "name": "forearm",
+   "weight": {
+    "chain": "forearm",
+    "radius": 8.5,
+    "end_radius": 8.5,
+    "clip": [
+     [
+      "hand_lamp",
+      1
+     ]
+    ]
+   },
+   "op": "rotate",
+   "pivot": "elbow",
+   "param": "hand",
+   "exclude": [
+    "servo"
+   ]
+  },
+  {
+   "name": "flame",
+   "weight": {
+    "ellipse": "flame",
+    "inner": 0.5,
+    "outer": 1.6
+   },
+   "op": "flame",
+   "pivot": "flame",
+   "param": "flame"
+  }
+ ],
+ "exclusions": {
+  "candle": {
+   "ellipse": "candle",
+   "inner": 0.9,
+   "outer": 1.2
+  },
+  "servo_upright": {
+   "chain": "servo_upright",
+   "radius": 2.2
+  }
+ },
+ "emitters": [
+  {
+   "name": "vox",
+   "type": "vu",
+   "box": "grille",
+   "param": "mouth",
+   "rgb": [
+    1.0,
+    0.62,
+    0.18
+   ]
+  },
+  {
+   "name": "optic",
+   "type": "iris",
+   "point": "monocle",
+   "glass": "monocle_glass",
+   "params": [
+    "iris",
+    "eye_glow"
+   ],
+   "rgb": [
+    1.0,
+    0.66,
+    0.2
+   ]
+  },
+  {
+   "name": "lamp",
+   "type": "glow",
+   "point": "lamp",
+   "sigma": 4.2,
+   "param": "lamp",
+   "rgb": [
+    1.0,
+    0.72,
+    0.3
+   ]
+  },
+  {
+   "name": "candle",
+   "type": "glow",
+   "point": "flame",
+   "sigma": 3.6,
+   "param": "candle",
+   "rgb": [
+    1.0,
+    0.7,
+    0.28
+   ]
+  }
+ ],
+ "params": {
+  "head_tilt": [
+   -5,
+   5,
+   0
+  ],
+  "head_x": [
+   -1.2,
+   1.2,
+   0
+  ],
+  "head_y": [
+   -0.6,
+   0.8,
+   0
+  ],
+  "servo": [
+   -8,
+   8,
+   0
+  ],
+  "servo_tip": [
+   -12,
+   12,
+   0
+  ],
+  "hand": [
+   -10,
+   10,
+   0
+  ],
+  "flame": [
+   -1,
+   1,
+   0
+  ],
+  "breath": [
+   0,
+   1,
+   0
+  ],
+  "lean": [
+   -1.5,
+   1.5,
+   0
+  ],
+  "hem": [
+   -1,
+   1,
+   0
+  ],
+  "bounce": [
+   0,
+   1,
+   0
+  ],
+  "mouth": [
+   0,
+   1,
+   0
+  ],
+  "iris": [
+   0,
+   1,
+   0.62
+  ],
+  "eye_glow": [
+   0,
+   1.5,
+   0.6
+  ],
+  "lamp": [
+   0,
+   1.5,
+   0.6
+  ],
+  "candle": [
+   0,
+   1.5,
+   0.6
+  ],
+  "blink": [
+   0,
+   1,
+   0
+  ]
+ },
+ "alpha_floor": 0.3,
+ "lines": {
+  "hand_lamp": [
+   [
+    0.0,
+    17.2
+   ],
+   [
+    32.0,
+    17.2
+   ]
+  ]
+ }
+}

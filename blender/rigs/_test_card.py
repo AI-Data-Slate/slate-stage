@@ -15,10 +15,10 @@ from .cards import build_card
 CHANNELS = ("grille",)
 
 
-def build(actor, art_dir: Path, manifest: RigManifest):
+def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = None):
     """One alpha card, pivot at the manifest's first variant (centre by default)."""
-    variant = manifest.variants["staff"]
-    png = Path(art_dir) / Path(variant.png).name
+    selected = manifest.variants["staff"]
+    png = Path(art_dir) / Path(selected.png).name
     card = build_card(
         f"{actor}_card",
         png,
