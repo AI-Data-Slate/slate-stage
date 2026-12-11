@@ -191,7 +191,8 @@ def build_bake_plan(
     ``start_frame`` is the 0-based performance frame sampled by render frame 1
     (see ``scene_start_frame``). Returned frame numbers are video frames, so
     a baked plan can be fed straight into ``slate_stage.qa.sync.check_sync``;
-    ``bake_actor_action`` adds one when inserting Blender's 1-based keys.
+    ``bake_actor_action`` maps each video frame to a Blender render frame with
+    ``(video_frame - start_frame) + 1`` so keys stay inside the rendered range.
     """
     plan: dict[tuple[str, str], list[tuple[int, float]]] = {}
     for actor, channels in perf.actors.items():
@@ -279,14 +280,27 @@ def create_proxies(actor_obj, actor_id: str, channels: list[str]):
     return proxies
 
 
-def bake_actor_action(actor_obj, actor_id: str, plan, proxies: dict[str, object]) -> None:
-    """Insert one baked Action per actor on custom properties + proxy transforms."""
+def bake_actor_action(
+    actor_obj, actor_id: str, plan, proxies: dict[str, object], start_frame: int
+) -> None:
+    """Insert one baked Action per actor on custom properties + proxy transforms.
+
+    ``plan`` carries 0-based *video* frames (``build_bake_plan`` output). The
+    director renders Blender frames 1..N, where render frame 1 samples the
+    video frame ``start_frame``. Map every key with
+    ``render_frame = video_frame - start_frame + 1``; keying at ``video_frame+1``
+    would place ADEPT-window keys far outside the rendered range.
+    """
+
+    def render_frame(video_frame: int) -> int:
+        return video_frame - start_frame + 1
+
     if not HAS_BPY or actor_obj is None:
         return
     for channel, values in plan.items():
         prop = _prop_name(channel)
         for frame, value in values:
-            frame += 1  # video frames are 0-based; Blender frames start at 1
+            frame = render_frame(frame)
             actor_obj[prop] = float(value)
             actor_obj.keyframe_insert(data_path=f'["{prop}"]', frame=frame)
 
@@ -294,7 +308,7 @@ def bake_actor_action(actor_obj, actor_id: str, plan, proxies: dict[str, object]
         if proxy is None:
             continue
         for frame, value in values:
-            frame += 1  # video frames are 0-based; Blender frames start at 1
+            frame = render_frame(frame)
             v = float(value)
             if channel == "jaw":
                 proxy.location.z = actor_obj.location.z + 0.16 - v * 0.24
@@ -353,6 +367,6 @@ def bake_performance(
         if not actor_plan:
             continue
         proxies = create_proxies(obj, actor_id, proxies_by_actor.get(actor_id, []))
-        bake_actor_action(obj, actor_id, actor_plan, proxies)
+        bake_actor_action(obj, actor_id, actor_plan, proxies, start_frame)
         baked += 1
     return baked
