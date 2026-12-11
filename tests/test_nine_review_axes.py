@@ -68,11 +68,21 @@ def test_bake_rotates_cards_in_plane_about_world_y(monkeypatch):
         def keyframe_insert(self, data_path, frame):
             pass
 
-    class FakeCard(FakeRoot):
-        pass
+    class FakeCard:
+        def __init__(self):
+            self.rotation_euler = FakeEuler()
+            self.location = type("Loc", (), {"z": 0.0})()
+            self.scale = (1.0, 1.0, 1.0)
 
+        def get(self, key, default=None):
+            return default
+
+        def keyframe_insert(self, data_path, frame):
+            pass
+
+    jaw = FakeCard()
     scroll = FakeCard()
-    objects = {"arm": FakeArm(), "jaw": None, "scroll": scroll}
+    objects = {"arm": FakeArm(), "jaw": jaw, "scroll": scroll}
     monkeypatch.setattr(nine, "HAS_BPY", True)
     bpy_stub = type("Bpy", (), {"data": type("Data", (), {"objects": objects})()})()
     monkeypatch.setattr(nine, "bpy", bpy_stub)
@@ -80,6 +90,8 @@ def test_bake_rotates_cards_in_plane_about_world_y(monkeypatch):
     nine.bake(FakeRoot(), plan, start_frame=10)
     assert seen["bone_axis"].x != 0.0  # local X is the in-plane bone axis
     assert scroll.rotation_euler.y != 0.0  # card-plane sway
+    assert scroll.rotation_euler is not seen["bone_axis"]  # independent cards
+    assert jaw.rotation_euler.y == 0.0  # driven by the bone, not double-rotated
 
 
 def test_static_skull_mask_removes_scroll_band(tmp_path):

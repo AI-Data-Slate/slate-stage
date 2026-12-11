@@ -40,7 +40,7 @@ class NineLayout:
     gain: float
     inner: float
     outer: float
-    clip_lines: tuple[str, ...]
+    clip_lines: tuple[tuple[str, int], ...]
     jaw_card: Card
     scroll_card: Card
     skull_card: Card
@@ -110,7 +110,9 @@ def layout_for_rig(
         gain=float(deformer["gain"]),
         inner=float(deformer["weight"]["inner"]),
         outer=float(deformer["weight"]["outer"]),
-        clip_lines=tuple(name for name, _ in deformer["weight"]["clip"]),
+        clip_lines=tuple(
+            (str(name), int(side)) for name, side in deformer["weight"]["clip"]
+        ),
         jaw_card=jaw,
         scroll_card=scroll,
         skull_card=skull,
@@ -134,6 +136,25 @@ def emission_quads(layout: NineLayout, manifest: RigManifest) -> tuple[EmissionQ
 def clamp_channel(channel: str, value: float) -> float:
     """Clamp a Nine SS-PERF channel to the values documented in channels.py."""
     return clamp(channel, float(value), "nine")
+
+
+def clip_line_side(
+    point: tuple[float, float],
+    line: tuple[tuple[float, float], tuple[float, float]],
+) -> float:
+    """Signed distance to a rig clip line, in rig-percent units.
+
+    Positive is the ``+1`` side (below the line in image coordinates),
+    matching youtube-pilot ``Puppet._weight``: ``(bx-ax)*(Y-ay) - (by-ay)*(X-ax)``.
+    """
+    (ax, ay), (bx, by) = line
+    x, y = point
+    import math
+
+    length = math.hypot(bx - ax, by - ay)
+    if length == 0:
+        return 0.0
+    return ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / length
 
 
 def push_scale(value: float) -> float:

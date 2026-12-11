@@ -1,10 +1,12 @@
 """Nine Mk III R045 2.5D rig (bpy glue; pure pose math is pytest-testable).
 
 Layer plan (``slate_stage.rigs.nine_layout``) reads the approved warp rig:
-skull card, jaw region card clipped above the waist so the baked scroll never
-moves with the jaw, a scroll card for secondary sway, and emission quads for
-the optic and cranium candle. An Armature in the card plane drives the jaw
-bone about ``jaw_hinge``; the rest pose is pixel-faithful to R045.png.
+skull card, jaw region card clipped at both hand-read lines and the waist so
+the baked scroll never moves with the jaw, a scroll card for secondary sway,
+and emission quads for the optic and cranium candle. An Armature in the card
+plane skins the jaw card to a bone pivoting at ``jaw_hinge``; the bone is
+rolled so local X is world depth, giving exact in-plane opening. The rest
+pose is pixel-faithful to R045.png.
 
 Channel mapping (SS-PERF, docs/PERFORMANCE_FORMAT.md):
 - jaw 0..1 -> +8 deg about the hinge (the warp rig's ``gain: 8`` degrees,
@@ -112,29 +114,28 @@ def emission_strength(optic: float) -> float:
     return clamp_channel("optic", optic) * EYE_GLOW_MAX
 
 
-def _ellipse_mask(
-    size: tuple[int, int],
-    region: dict,
-    *,
-    inside: bool,
-    steps: int = 6,
-    feather: float = 0.06,
+def _jaw_alpha_mask(
+    size: tuple[int, int], rig: dict, *, inside: bool
 ):
-    """Build an L mask for an ellipse, with a soft feathered boundary.
+    """Build the jaw-region alpha mask with clip lines and no feather loss.
 
-    ``inside=True`` keeps the ellipse opaque (jaw card); ``inside=False``
-    cuts it out (static skull layer). Drawing nested ellipses from far to
-    near gives a deterministic feather without external dependencies.
+    The ellipse boundary and hand-read clip lines are a binary split; the
+    static skull gets the *exact pixelwise complement*, so the pair always
+    reconstructs the original PNG alpha with no feather-loss band.
     """
-    from PIL import Image, ImageDraw
+    import math
 
-    cx, cy = region["c"]
-    rx, ry = region["r"]
+    from PIL import Image, ImageChops, ImageDraw
+
     w, h = size
-    mask = Image.new("L", size, 0 if inside else 255)
-    draw = ImageDraw.Draw(mask)
+    region = rig["regions"]["jaw"]
+    cx, cy = region["c"]
+    rx, ry = (float(v) for v in region["r"])
+    steps = 1  # binary split: no complementary feather to lose at rest
+    feather = 0.0
+    layering = Image.new("L", size, 0 if inside else 255)
+    draw = ImageDraw.Draw(layering)
     for i in range(steps + 1):
-        # Outer ring first; the final step fills the target ellipse.
         grow = 1.0 + (steps - i) / steps * feather
         box = (
             round((cx - rx * grow) / 100 * w),
@@ -142,25 +143,50 @@ def _ellipse_mask(
             round((cx + rx * grow) / 100 * w),
             round((cy + ry * grow) / 100 * h),
         )
-        # Keep mode: outer ring transparent, inner ellipse opaque; cut mode
-        # is the inverse.
         alpha = round(255 * i / steps) if inside else round(255 * (steps - i) / steps)
         draw.ellipse(box, fill=alpha)
-    return mask
+
+    # The source warp rig clips the jaw weight to the hand-read lines so the
+    # baked scroll behind the skull stays still. Keep only the included side.
+    included = Image.new("L", size, 255)
+    pixels = included.load()
+    lines = rig.get("lines", {})
+    for name, side in rig["deformers"][0]["weight"].get("clip", []):
+        (ax, ay), (bx, by) = lines[name]
+        length = math.hypot(bx - ax, by - ay)
+        if length == 0:
+            continue
+        for y in range(h):
+            py = (y + 0.5) / h * 100
+            for x in range(w):
+                px = (x + 0.5) / w * 100
+                dist = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) / length
+                # Binary clip keeps the jaw/skull pair exact at rest; the
+                # source rig's 1.2% transition is a warp-weight nicety that
+                # cannot be represented by two hard alpha cards.
+                keep = 255 if side * dist >= 0 else 0
+                if keep < pixels[x, y]:
+                    pixels[x, y] = keep
+
+    clip = ImageChops.multiply(layering, included)
+    band_mask = Image.new("L", size, 255)
+    waist = round(float(rig["levels"]["waist"]) / 100 * h)
+    ImageDraw.Draw(band_mask).rectangle((0, waist, w - 1, h - 1), fill=0)
+    return ImageChops.multiply(clip, band_mask)
 
 
 def skull_masked_png(src: Path, rig: dict, dest: Path, size: tuple[int, int]) -> Path:
-    """Derive the static skull PNG with jaw AND scroll pixels removed.
+    """Derive the static skull PNG with jaw pixels removed exactly.
 
-    The jaw ellipse is cut so the moving jaw card does not reveal a duplicate
-    static jaw. The whole waist..hem band is cut because the scroll card sways
-    independently: leaving it on the skull layer leaves a static ghost behind
-    every sway. The moving cards are the only source of those pixels.
+    The mask is the pixelwise complement of the jaw card's region alpha, so a
+    feathered jaw boundary does not punch a hole in the rest pose. The whole
+    waist..hem band is removed as well because the scroll card sways
+    independently: leaving it here leaves a static ghost behind every sway.
     """
     from PIL import Image, ImageChops, ImageDraw
 
     src, dest = Path(src), Path(dest)
-    alpha = _ellipse_mask(size, rig["regions"]["jaw"], inside=False)
+    alpha = ImageChops.invert(_jaw_alpha_mask(size, rig, inside=True))
     w, h = size
     waist = round(float(rig["levels"]["waist"]) / 100 * h)
     band = Image.new("L", size, 255)
@@ -175,30 +201,35 @@ def skull_masked_png(src: Path, rig: dict, dest: Path, size: tuple[int, int]) ->
 
 
 def jaw_masked_png(src: Path, rig: dict, dest: Path, size: tuple[int, int]) -> Path:
-    """Derive the jaw card PNG: only the clipped ellipse stays opaque.
+    """Derive the jaw card PNG: only the clipped region stays opaque.
 
-    ``build_card`` crops a rectangle from the PNG. Without this mask the
-    rectangle's corners carry skull pixels that rotate in front of the static
-    skull, producing a visible seam at the jaw hinge.
+    ``build_card`` crops a rectangle; without this mask its corners carry
+    skull pixels that rotate in front of the static skull at every jaw angle.
     """
-    from PIL import Image, ImageChops, ImageDraw
+    from PIL import Image, ImageChops
 
     src, dest = Path(src), Path(dest)
-    alpha = _ellipse_mask(size, rig["regions"]["jaw"], inside=True)
-    region = rig["regions"]["jaw"]
-    w, h = size
-    # The baked scroll starts at the waist; keep jaw pixels strictly above it.
-    waist = round(float(rig["levels"]["waist"]) / 100 * h)
-    bottom = min(
-        round((region["c"][1] + region["r"][1]) / 100 * h),
-        waist,
-    )
-    clip = Image.new("L", size, 255)
-    ImageDraw.Draw(clip).rectangle((0, bottom, w - 1, h - 1), fill=0)
-    alpha = ImageChops.multiply(alpha, clip)
+    alpha = _jaw_alpha_mask(size, rig, inside=True)
     with Image.open(src) as image:
         rgba = image.convert("RGBA")
     rgba.putalpha(ImageChops.multiply(rgba.getchannel("A"), alpha))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    rgba.save(dest)
+    return dest
+
+
+def scroll_masked_png(src: Path, rig: dict, dest: Path, size: tuple[int, int]) -> Path:
+    """Derive the scroll card PNG from the waist..hem band of the source."""
+    from PIL import Image, ImageChops, ImageDraw
+
+    src, dest = Path(src), Path(dest)
+    w, h = size
+    waist = round(float(rig["levels"]["waist"]) / 100 * h)
+    band = Image.new("L", size, 0)
+    ImageDraw.Draw(band).rectangle((0, waist, w - 1, h - 1), fill=255)
+    with Image.open(src) as image:
+        rgba = image.convert("RGBA")
+    rgba.putalpha(ImageChops.multiply(rgba.getchannel("A"), band))
     dest.parent.mkdir(parents=True, exist_ok=True)
     rgba.save(dest)
     return dest
@@ -264,59 +295,22 @@ def build(actor, art_dir: Path, manifest: RigManifest):
 
     art_dir = Path(art_dir)
     rig = _rig_json(art_dir, manifest)
-    width_px = int(next(f.width for f in manifest.files if f.path.endswith(".png")) or 0)
-    height_px = int(next(f.height for f in manifest.files if f.path.endswith(".png")) or 0)
+    variant = manifest.variants["r045"]
+    width_px = int(next(f.width for f in manifest.files if f.path == variant.png))
+    height_px = int(next(f.height for f in manifest.files if f.path == variant.png))
     if width_px <= 0 or height_px <= 0:
         return None
     height_m = manifest.height_m
     layout = layout_for_rig(rig, (width_px, height_px))
-    png = art_dir / Path(manifest.variants["r045"].png).name
+    png = art_dir / Path(variant.png).name
     feet = layout.points["feet"]
 
     root = bpy.data.objects.new(f"{actor}_root", None)
     bpy.context.collection.objects.link(root)
     root["slate_rig"] = "skull_mk3"
 
-    # Card depth is the Y axis: the camera sits at -Y. The scroll is behind
-    # the skull (positive Y), the jaw in front (negative Y), emission quads
-    # closest to camera. Z is vertical in the card plane; never offset Z.
-    skull_png = skull_masked_png(
-        png, rig, art_dir / "R045_skull_mask.png", (width_px, height_px)
-    )
-    skull = build_card(
-        f"{actor}_skull", skull_png, height_m, origin_pct=feet, location=(0, 0, 0)
-    )
-    skull.parent = root
-    jaw_png = jaw_masked_png(
-        png, rig, art_dir / "R045_jaw.png", (width_px, height_px)
-    )
-    jaw_hinge_xyz = _pivot_world(
-        layout.jaw_card.pivot_pct, height_m, (width_px, height_px), feet
-    )
-    jaw = build_card(
-        f"{actor}_jaw",
-        jaw_png,
-        height_m,
-        origin_pct=layout.jaw_card.pivot_pct,
-        uv_crop=layout.jaw_card.uv_crop,
-        location=(jaw_hinge_xyz[0], -0.002, jaw_hinge_xyz[2]),
-    )
-    jaw.parent = root
-    scroll = build_card(
-        f"{actor}_scroll",
-        png,
-        height_m,
-        origin_pct=layout.scroll_card.pivot_pct,
-        uv_crop=layout.scroll_card.uv_crop,
-        location=(0, 0.004, 0),  # behind the skull in card depth
-    )
-    scroll.parent = root
-    for card in (skull, jaw, scroll):
-        card.matrix_parent_inverse = root.matrix_world.inverted()
-
-    # Armature in the card plane: jaw bone pivots at jaw_hinge, in the same
-    # feet-relative frame as the cards. The bone is keyed for glTF export;
-    # the jaw card itself carries the visible in-plane rotation (world Y).
+    # Armature first: the visible jaw card is bone-parented to it below, so
+    # the exported GLB has a mesh node bound to the animated jaw bone.
     arm_data = bpy.data.armatures.new(f"{actor}_armature")
     arm = bpy.data.objects.new(f"{actor}_armature", arm_data)
     bpy.context.collection.objects.link(arm)
@@ -335,7 +329,64 @@ def build(actor, art_dir: Path, manifest: RigManifest):
     bone.head = hinge
     has_length = (tip[0] - hinge[0]) ** 2 + (tip[2] - hinge[2]) ** 2 > 1e-12
     bone.tail = tip if has_length else (hinge[0], hinge[1], hinge[2] + 0.12)
+    # Roll the bone so its local X is world depth (camera at -Y) and local Z
+    # is in the card plane. Then local-X rotation is exactly the in-plane
+    # jaw opening; without the roll the bone drifts 16 mm out of plane at 8deg.
+    from mathutils import Vector
+
+    direction = Vector(bone.tail) - Vector(bone.head)
+    in_plane = Vector((-direction.z, 0.0, direction.x))
+    if in_plane.length > 1e-9:
+        bone.align_roll(in_plane.normalized())
     bpy.ops.object.mode_set(mode="OBJECT")
+
+    # Card depth is the Y axis: the camera sits at -Y. The scroll is behind
+    # the skull (positive Y), the jaw in front (negative Y), emission quads
+    # closest to camera. Z is vertical in the card plane; never offset Z.
+    skull_png = skull_masked_png(
+        png, rig, art_dir / "R045_skull_mask.png", (width_px, height_px)
+    )
+    skull = build_card(
+        f"{actor}_skull", skull_png, height_m, origin_pct=feet, location=(0, 0, 0)
+    )
+    skull.parent = root
+    skull.matrix_parent_inverse = root.matrix_world.inverted()
+    jaw_png = jaw_masked_png(
+        png, rig, art_dir / "R045_jaw.png", (width_px, height_px)
+    )
+    jaw_hinge_xyz = hinge
+    jaw = build_card(
+        f"{actor}_jaw",
+        jaw_png,
+        height_m,
+        origin_pct=layout.jaw_card.pivot_pct,
+        uv_crop=layout.jaw_card.uv_crop,
+        location=(jaw_hinge_xyz[0], -0.002, jaw_hinge_xyz[2]),
+    )
+    # glTF requires the armature to be the skinned mesh's parent. Keep the
+    # authored rest placement by cancelling the armature's world transform.
+    jaw.parent = arm
+    jaw.matrix_parent_inverse = arm.matrix_world.inverted()
+    # Real skin binding via an Armature modifier makes glTF emit a skin and
+    # a mesh node that references it. All jaw vertices belong to the jaw bone
+    # (a rigid cut-out region); keep the authored world placement at rest.
+    group = jaw.vertex_groups.new(name="jaw")
+    group.add(list(range(len(jaw.data.vertices))), 1.0, "REPLACE")
+    modifier = jaw.modifiers.new(name="NineJawSkin", type="ARMATURE")
+    modifier.object = arm
+    scroll_png = scroll_masked_png(
+        png, rig, art_dir / "R045_scroll.png", (width_px, height_px)
+    )
+    scroll = build_card(
+        f"{actor}_scroll",
+        scroll_png,
+        height_m,
+        origin_pct=layout.scroll_card.pivot_pct,
+        uv_crop=layout.scroll_card.uv_crop,
+        location=(0, 0.004, 0),  # behind the skull in card depth
+    )
+    scroll.parent = root
+    scroll.matrix_parent_inverse = root.matrix_world.inverted()
 
     # Emission quads from the manifest polygons, one per emitter.
     emitter_spec = next((e for e in rig["emitters"] if e["name"] == "optic"), {})
@@ -394,7 +445,6 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
     gain = float(meta.get("gain", GAIN_DEFAULT))
     parts = root_obj.get("nine_parts", {})
     arm = bpy.data.objects.get(parts.get("armature", ""))
-    jaw = bpy.data.objects.get(parts.get("jaw", ""))
     scroll = bpy.data.objects.get(parts.get("scroll", ""))
     # plan keys are absolute video frames; bake() receives them directly from
     # ops_perform.build_bake_plan. Do NOT add start_frame again here: render
@@ -419,13 +469,6 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
                 # old choice) swung the bone out of the card plane entirely.
                 bone.rotation_euler.x = -pose.jaw_angle_deg * 3.141592653589793 / 180.0
                 bone.keyframe_insert(data_path="rotation_euler", frame=render_frame)
-        if jaw is not None:
-            # The jaw card carries the same visible in-plane rotation about
-            # its hinge pivot; the bone action above is the glTF skeleton.
-            jaw.rotation_euler.y = pose.jaw_angle_deg * 3.141592653589793 / 180.0
-            jaw.keyframe_insert(data_path="rotation_euler", frame=render_frame)
-            jaw["perf_jaw"] = pose.jaw
-            jaw.keyframe_insert(data_path='["perf_jaw"]', frame=render_frame)
         if scroll is not None:
             scroll.rotation_euler.y = pose.scroll_deg * 3.141592653589793 / 180.0
             scroll.keyframe_insert(data_path="rotation_euler", frame=render_frame)
@@ -435,6 +478,13 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
                 getattr(obj, "parent", None) == root_obj
                 and getattr(obj, "get", lambda _k: None)("emission_channel") is not None
             ):
+                # Material socket keys do not survive glTF export. An
+                # exportable object-scale channel makes optic replayable in a
+                # GLB consumer: at zero the quad collapses to a hairline, at
+                # full strength it fills the hand-placed emitter rect.
+                s = max(1e-4, clamp_channel("optic", pose.optic))
+                obj.scale = (s, 1.0, s)
+                obj.keyframe_insert(data_path="scale", frame=render_frame)
                 obj.hide_render = strength <= 0.01
                 obj.keyframe_insert(data_path="hide_render", frame=render_frame)
                 for node in obj.data.materials[0].node_tree.nodes:
