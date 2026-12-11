@@ -37,8 +37,24 @@ def clear_scene():
         bpy.data.objects.remove(obj, do_unlink=True)
 
 
-def create_placeholder_card(name: str, position: tuple[float, float, float], size: float = 1.0):
-    """Create a simple upright mesh card (plane) at the given position."""
+ACTOR_COLORS = {
+    "nine": (0.90, 0.35, 0.27, 1.0),
+    "ferrum": (0.27, 0.63, 0.90, 1.0),
+}
+
+
+def create_placeholder_card(
+    name: str,
+    position: tuple[float, float, float],
+    size: float = 1.0,
+    actor_id: str = "",
+    facing: str = "right",
+):
+    """Create an upright mesh card with a per-actor color and facing marker.
+
+    The distinct colors and the '>' / '<' marker make the placeholder legible
+    to the vision QA gate (identity and facing in every rendered cell).
+    """
     if not HAS_BPY:
         return None
     bpy.ops.mesh.primitive_plane_add(size=size, location=position)
@@ -46,10 +62,28 @@ def create_placeholder_card(name: str, position: tuple[float, float, float], siz
     plane.name = name
     # 2.5D cutout cards stand upright facing -Y (toward the stub camera on -Y).
     plane.rotation_euler[0] = math.radians(90)
-    # Give the placeholder a visible solid color in Workbench preview renders.
     mat = bpy.data.materials.new(f"{name}_placeholder")
-    mat.diffuse_color = (0.8, 0.4, 0.2, 1.0)
+    mat.diffuse_color = ACTOR_COLORS.get(actor_id, (0.8, 0.4, 0.2, 1.0))
     plane.data.materials.append(mat)
+
+    marker = ">"
+    if facing == "left":
+        marker = "<"
+    elif facing == "up":
+        marker = "^"
+    elif facing == "down":
+        marker = "v"
+    label = f"{actor_id} {marker}" if actor_id else marker
+    font = bpy.data.curves.new(f"{name}_label", type="FONT")
+    font.body = label
+    font.size = 0.22
+    font.align_x = "CENTER"
+    text = bpy.data.objects.new(f"{name}_label", font)
+    bpy.context.collection.objects.link(text)
+    text.location = (position[0], position[1] - 0.05, position[2] + size / 2 + 0.12)
+    text_mat = bpy.data.materials.new(f"{name}_label")
+    text_mat.diffuse_color = (1.0, 1.0, 1.0, 1.0)
+    font.materials.append(text_mat)
     return plane
 
 
@@ -66,13 +100,58 @@ def create_camera(
     bpy.context.collection.objects.link(cam_obj)
     cam_obj.location = position
     cam_obj.rotation_euler = [math.radians(deg) for deg in rotation]
-    # Default scene camera rotation (0,0,0) points straight down; aim at the
-    # origin so placeholder cards at z=0 are visible in the preview.
-    if all(abs(deg) < 0.001 for deg in rotation):
-        direction = Vector((0.0, 0.0, 0.0)) - cam_obj.location
-        cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
     bpy.context.scene.camera = cam_obj
     return cam_obj
+
+
+def apply_camera_state(cam, state):
+    """Place a camera from a CameraState from the shared, pure camera program.
+
+    Zero rotation keeps the stub convention: aim at the world origin so the
+    upright actor cards stay in frame.
+    """
+    if not HAS_BPY or cam is None:
+        return
+    cam.location = state.position
+    if all(abs(deg) < 0.001 for deg in state.rotation):
+        direction = Vector((0.0, 0.0, 0.0)) - cam.location
+        cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    else:
+        cam.rotation_euler = [math.radians(deg) for deg in state.rotation]
+
+
+def keyframe_camera(cam, scene_model, frame_count: int, fps: int):
+    """Keyframe the camera for every rendered frame from the camera program.
+
+    Per-frame keys make cuts and moves exact at the frame the QA captions
+    describe (including the cut to the target station at a move's end).
+    """
+    if not HAS_BPY or cam is None:
+        return
+    from slate_stage.camera_program import camera_state_at
+
+    for frame in range(1, frame_count + 1):
+        t = (frame - 1) / fps
+        apply_camera_state(cam, camera_state_at(scene_model, t))
+        cam.keyframe_insert(data_path="location", frame=frame)
+        cam.keyframe_insert(data_path="rotation_euler", frame=frame)
+    if not cam.animation_data or not cam.animation_data.action:
+        return
+    action = cam.animation_data.action
+    # Blender 4.4+ uses slotted actions; older versions expose .fcurves.
+    if hasattr(action, "fcurves"):
+        curves = list(action.fcurves)
+    else:
+        curves = [
+            fc
+            for layer in getattr(action, "layers", [])
+            for strip in getattr(layer, "strips", [])
+            for bag in getattr(strip, "channelbags", [])
+            for fc in getattr(bag, "fcurves", [])
+        ]
+    for fcurve in curves:
+        for key in fcurve.keyframe_points:
+            key.interpolation = "LINEAR"
 
 
 def render_frames(
@@ -164,6 +243,7 @@ def main():
     repo_root = Path(__file__).resolve().parent.parent
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))
+    from slate_stage.camera_program import camera_state_at
     from slate_stage.validate import load_scene, validate_semantics
 
     scene, errors = load_scene(args.scene)
@@ -184,20 +264,23 @@ def main():
     # Clear and build scene
     clear_scene()
 
-    # Create a wide camera from the first setup. If the scene uses the stub
-    # convention (all rotations zero), place it on -Y looking at the origin
-    # so both actor cards are visible in the preview.
+    # One camera, driven by the shared camera program: beats cut to the
+    # acting cast member's setup and camera_moves interpolate between setups.
+    cam = None
     if scene.setups:
-        setup = scene.setups[0]
-        pos = setup.camera_pos
-        if all(abs(r) < 0.001 for r in setup.camera_rotation):
-            pos = (0.0, -8.0, 1.6)
-        create_camera("MainCamera", pos, setup.camera_rotation)
+        state = camera_state_at(scene, 0.0)
+        cam = create_camera("MainCamera", state.position, state.rotation)
+        keyframe_camera(cam, scene, args.frames, scene.meta.fps)
 
     # Create placeholder cards for each actor
     for actor in scene.cast:
         x = -2.0 if actor.facing == "right" else 2.0
-        create_placeholder_card(f"Actor_{actor.id}", (x, 0.0, 0.0))
+        create_placeholder_card(
+            f"Actor_{actor.id}",
+            (x, 0.0, 0.0),
+            actor_id=actor.id,
+            facing=actor.facing,
+        )
 
     # Render preview frames
     resolution = None

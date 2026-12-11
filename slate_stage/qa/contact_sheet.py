@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from slate_stage.camera_program import camera_state_at
 from slate_stage.schema import Scene
 
 STRIP_H = 104
@@ -39,16 +40,8 @@ def _active_beat(scene: Scene, t: float):
 
 
 def _setup_at(scene: Scene, t: float, beat) -> str:
-    for m in scene.camera_moves:
-        if m.t_start <= t <= m.t_end:
-            if m.target_setup_id and t > (m.t_start + m.t_end) / 2:
-                return m.target_setup_id
-            return m.setup_id
-    if beat is not None:
-        for a in scene.cast:
-            if a.id == beat.actor_id:
-                return a.setup_id
-    return scene.setups[0].id if scene.setups else "—"
+    """Caption from the same camera program the director keyframes."""
+    return camera_state_at(scene, t).setup_id
 
 
 def select_keyframes(scene: Scene) -> list[Keyframe]:
@@ -107,9 +100,16 @@ def build_contact_sheet(
             outline=(110, 110, 118),
         )
         draw.text(
-            (cx + cell_width // 2, cy + cell_h // 2),
-            "no frame",
-            fill=(170, 170, 178),
+            (cx + cell_width // 2, cy + cell_h // 2 - 16),
+            "PADDING CELL",
+            fill=(190, 190, 198),
+            font=font,
+            anchor="mm",
+        )
+        draw.text(
+            (cx + cell_width // 2, cy + cell_h // 2 + 16),
+            "no keyframe here",
+            fill=(130, 130, 140),
             font=font,
             anchor="mm",
         )

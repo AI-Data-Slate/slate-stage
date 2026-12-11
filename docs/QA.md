@@ -2,10 +2,22 @@
 
 Workflow for agents iterating on a scene before any full render.
 
+0. **Blender-side dependencies** (once per host). Blender's embedded Python does not
+   see the project venv, so `director.py` needs its own site-packages. From the repo root:
+
+   ```sh
+   sh tools/blender_site.sh
+   # Linux/BLENDER_PY override: BLENDER_PY=/opt/blender/5.3/python/bin/python3.13 sh tools/blender_site.sh
+   ```
+
+   This builds `.bsite/` (gitignored) with pyyaml, pydantic and pillow. Pass it to every
+   Blender invocation with `SLATE_SITE_PACKAGES=$PWD/.bsite` (the director prepends it to
+   `sys.path`). `uv` must be on the host PATH.
+
 1. **Render preview + QA artifacts** (on a render host via `media-run`, never omarchy):
 
    ```
-   blender -b --factory-startup -P blender/director.py -- scenes/sample.yaml out --fast --frames 24 --qa
+   SLATE_SITE_PACKAGES=$PWD/.bsite blender -b --factory-startup -P blender/director.py -- scenes/sample.yaml out --fast --frames 24 --qa
    ```
 
    Artifacts in `out/`: `preview*.png`, `bbox_overlay*.png` (actor boxes drawn on each frame),
@@ -26,15 +38,28 @@ Workflow for agents iterating on a scene before any full render.
    or `--boxes boxes.json` (list of `{x0,y0,x1,y1,label}`). Gates: black/empty frame, actor
    boxes inside the 5% safe area, no actor-actor overlap unless allowed, safe-zone (stub, always passes).
 
-3. **Vision check**: run `vision_analyze` on `contact_sheet.png` and `blocking.png` with:
+3. **Vision check**: run `vision_analyze` on both artifacts. Use the contact-sheet
+   prompt for `contact_sheet.png` and the blocking prompt for `blocking.png`.
 
-   > You are QA-ing a 2.5D animated scene. Answer each question PASS or FAIL with one line of evidence.
-   > 1. Is Nine on the left facing right and Ferrum on the right facing left in every cell?
+   `contact_sheet.png`:
+
+   > You are QA-ing a 2.5D animated scene contact sheet. Answer each question PASS or FAIL with one line of evidence.
+   > 1. Is Nine (red card, label `nine >`) on the left facing right and Ferrum (blue card, label `< ferrum`) on the right facing left in every keyframe cell?
    > 2. Is any actor clipped by or touching the frame edges?
    > 3. Do actors overlap each other unexpectedly?
-   > 4. Is any cell black, empty or obviously broken?
-   > 5. Do the labels (time, beat, setup) read legibly at phone size, and do they match the action?
-   > 6. In blocking.png, do arrows and the camera frustum agree with the cell framing?
+   > 4. Is any cell black, empty or obviously broken? (The cell explicitly captioned `PADDING CELL / no keyframe here` is intentional and is not a keyframe.)
+   > 5. Do the labels (time, beat, setup) read legibly at phone size, and do they match the action? During a camera move the setup label reads `moving NN%` to match the interpolated framing.
+   > End with `VERDICT: PASS` only if all answers are PASS, else `VERDICT: FAIL`.
+
+   `blocking.png`:
+
+   > You are QA-ing a top-down blocking diagram for a 2.5D animated scene. Answer each question PASS or FAIL with one line of evidence.
+   > 1. Is Nine (red) on the left facing right and Ferrum (blue) on the right facing left?
+   > 2. Is any actor marker clipped by or touching the diagram edges?
+   > 3. Do the actor markers overlap each other unexpectedly?
+   > 4. Is any part of the diagram black, empty or obviously broken?
+   > 5. Do the station labels (`setup:...`, `cam:...`) read legibly at phone size?
+   > 6. Do the facing arrows and camera frusta agree with the station labels (the left-station camera frames from the left, the right-station camera from the right)?
    > End with `VERDICT: PASS` only if all answers are PASS, else `VERDICT: FAIL`.
 
 Audio/loudness QA stays in youtube-pilot.

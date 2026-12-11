@@ -3,21 +3,22 @@
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from slate_stage.qa.geometry import (
     actor_boxes,
     actor_x,
     camera_basis,
-    camera_pose,
     hfov_deg,
 )
 from slate_stage.schema import Scene
 
 COLORS = [(230, 90, 70), (70, 160, 230), (110, 200, 110), (230, 200, 70), (180, 110, 220)]
 ARROW = {"left": (-1, 0), "right": (1, 0), "up": (0, 1), "down": (0, -1)}
+_FRAME_RE = re.compile(r"preview.*?(\d+)\.png$")
 
 
 def build_blocking_image(scene: Scene, out_path: Path, size: int = 800, extent: float = 10.0):
@@ -28,6 +29,12 @@ def build_blocking_image(scene: Scene, out_path: Path, size: int = 800, extent: 
     img = Image.new("RGB", (size, size), (24, 26, 32))
     d = ImageDraw.Draw(img)
     s = size / (2 * extent)
+    try:
+        font = ImageFont.load_default(size=20)
+        title_font = ImageFont.load_default(size=26)
+    except TypeError:  # old Pillow
+        font = ImageFont.load_default()
+        title_font = font
 
     def px(x, y):
         return size / 2 + x * s, size / 2 - y * s
@@ -35,20 +42,36 @@ def build_blocking_image(scene: Scene, out_path: Path, size: int = 800, extent: 
     for g in range(-int(extent), int(extent) + 1, 2):  # 2 m grid
         d.line([px(g, -extent), px(g, extent)], fill=(40, 44, 54))
         d.line([px(-extent, g), px(extent, g)], fill=(40, 44, 54))
-    # camera frustum wedge
-    pos, rot = camera_pose(scene)
-    _, _, fwd = camera_basis(pos, rot)
-    heading = math.atan2(fwd[1], fwd[0])
+    # camera frusta: one per station the program actually uses, so the
+    # top-down view agrees with every cell of the contact sheet.
+    from slate_stage.camera_program import camera_state_at
+
     half = math.radians(hfov_deg() / 2)
     reach = extent * 1.2
-    cam = px(pos[0], pos[1])
-    wedge = [cam] + [
-        px(pos[0] + reach * math.cos(heading + a), pos[1] + reach * math.sin(heading + a))
-        for a in (-half, half)
-    ]
-    d.polygon(wedge, fill=(50, 56, 40), outline=(160, 170, 90))
-    d.ellipse([cam[0] - 8, cam[1] - 8, cam[0] + 8, cam[1] + 8], fill=(255, 255, 255))
-    d.text((cam[0] + 12, cam[1] - 6), "camera", fill=(255, 255, 255))
+    used = []
+    for t in (0.0, *[m.t_end for m in scene.camera_moves]):
+        state = camera_state_at(scene, t)
+        key = (state.position, state.rotation, state.setup_id)
+        if key not in used:
+            used.append(key)
+    for idx, (pos, rot, label) in enumerate(used):
+        _, _, fwd = camera_basis(pos, rot)
+        heading = math.atan2(fwd[1], fwd[0])
+        cam = px(pos[0], pos[1])
+        wedge = [cam] + [
+            px(pos[0] + reach * math.cos(heading + a), pos[1] + reach * math.sin(heading + a))
+            for a in (-half, half)
+        ]
+        shade = (50 + idx * 12, 56 + idx * 12, 40)
+        d.polygon(wedge, fill=shade, outline=(160, 170, 90))
+        d.ellipse([cam[0] - 8, cam[1] - 8, cam[0] + 8, cam[1] + 8], fill=(255, 255, 255))
+        d.text(
+            (cam[0], cam[1] + 16),
+            f"cam:{label.removesuffix('_station')}",
+            fill=(255, 255, 255),
+            font=font,
+            anchor="mm",
+        )
     # actors
     for i, a in enumerate(scene.cast):
         col = COLORS[i % len(COLORS)]
@@ -67,18 +90,36 @@ def build_blocking_image(scene: Scene, out_path: Path, size: int = 800, extent: 
             ],
             fill=(255, 255, 255),
         )
+        caption = f"{a.id} >" if a.facing == "right" else f"< {a.id}"
         d.text(
-            (cx - r, cy + r + 4), f"{a.id} [{a.setup_id}] facing {a.facing}", fill=(255, 255, 255)
+            (cx, cy + r + 26),
+            caption,
+            fill=(255, 255, 255),
+            font=font,
+            anchor="mm",
         )
-    # setup labels
-    for st in scene.setups:
-        x, y = px(st.camera_pos[0], st.camera_pos[1])
-        d.text((x + 6, y + 6), f"setup:{st.id}", fill=(160, 200, 255))
-    d.text((8, 8), "TOP-DOWN BLOCKING (x right, y up, 1 grid = 2 m)", fill=(200, 200, 200))
+        d.text(
+            (cx, cy - r - 30),
+            f"setup:{a.setup_id.removesuffix('_station')}",
+            fill=(160, 200, 255),
+            font=font,
+            anchor="mm",
+        )
+    d.text(
+        (8, 8),
+        "TOP-DOWN BLOCKING (x right, y up, 1 grid = 2 m)",
+        fill=(200, 200, 200),
+        font=title_font,
+    )
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path)
     return out_path
+
+
+def _frame_time(src: Path, fps: int) -> float:
+    m = _FRAME_RE.search(src.name)
+    return (int(m.group(1)) - 1) / fps if m else 0.0
 
 
 def build_bbox_overlays(scene: Scene, render_dir: Path) -> list[Path]:
@@ -87,7 +128,8 @@ def build_bbox_overlays(scene: Scene, render_dir: Path) -> list[Path]:
     for src in sorted(Path(render_dir).glob("preview*.png")):
         img = Image.open(src).convert("RGB")
         d = ImageDraw.Draw(img)
-        for i, b in enumerate(actor_boxes(scene, img.width, img.height)):
+        t = _frame_time(src, scene.meta.fps)
+        for i, b in enumerate(actor_boxes(scene, img.width, img.height, t)):
             col = COLORS[i % len(COLORS)]
             d.rectangle([b.x0, b.y0, b.x1, b.y1], outline=col, width=3)
             d.text((b.x0 + 4, b.y0 + 4), b.label, fill=col)
