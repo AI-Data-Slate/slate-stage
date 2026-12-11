@@ -105,3 +105,5 @@ JSON Schema:
 - `look_at` references an existing actor.
 
 Exit code 0 on success, 1 with readable errors otherwise.
+
+For the lip-sync data referenced by `audio.cues_ref`, see [CUES_FORMAT.md](CUES_FORMAT.md).
