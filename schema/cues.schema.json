@@ -37,7 +37,8 @@
           "end_s": {"type": "number", "minimum": 0, "description": "Turn end, absolute scene-audio seconds"},
           "speech_start_s": {"type": "number", "minimum": 0, "description": "Audible start, ABSOLUTE scene seconds (source stores it relative to start_s)"},
           "speech_end_s": {"type": "number", "minimum": 0, "description": "Audible end, ABSOLUTE scene seconds (source stores it relative to start_s)"},
-          "text": {"type": "string", "description": "Locked spoken text"}
+          "text": {"type": "string", "description": "Locked spoken text"},
+          "recognizer": {"type": "string", "enum": ["pocketSphinx", "phonetic"], "description": "Optional Rhubarb recognizer used for this turn"}
         }
       }
     },

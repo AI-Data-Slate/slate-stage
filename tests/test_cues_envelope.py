@@ -62,3 +62,20 @@ def test_measure_lead_035s(tmp_path):
     _write_wav(mix_wav, mix)
     measured = measure_lead(scene_wav, mix_wav, max_lag_s=1.0, rate=100)
     assert abs(measured - 0.35) <= 0.01
+
+
+def test_measure_lead_stereo_mix(tmp_path):
+    scene = _tone(1.0)
+    delay = int(0.40 * RATE_HZ)
+    mono_mix = [0.0] * delay + scene
+    scene_wav = tmp_path / "scene.wav"
+    mix_wav = tmp_path / "mix_stereo.wav"
+    _write_wav(scene_wav, scene)
+    with wave.open(str(mix_wav), "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(RATE_HZ)
+        frames = b"".join(struct.pack("<hh", int(s), int(s)) for s in mono_mix)
+        out.writeframes(frames)
+    measured = measure_lead(scene_wav, mix_wav, max_lag_s=1.0, rate=100)
+    assert abs(measured - 0.40) <= 0.01
