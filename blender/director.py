@@ -205,15 +205,29 @@ def export_glb(out_dir: Path):
     print(f"Exported {out_path}")
 
 
-def resolve_bake_inputs(scene_path: Path, cues_path: Path | None, explicit: Path | None):
-    """Resolve and validate performance inputs, exiting 1 on a bad artifact."""
-    from ops_perform import read_lead_s, resolve_performance_path
+def resolve_bake_inputs(
+    cues_path: Path | None, explicit: Path | None, expected_fps: int | None = None
+):
+    """Resolve, load and validate performance inputs; exit 1 on a bad artifact.
+
+    Every parse of performance.json/cues.json goes through this guarded path so
+    Blender -P never exits 0 silently after a malformed or mismatched input.
+    Returns ``(path, lead_s, performance_or_None)``; absent auto-resolved
+    artifacts return ``(None, 0.0, None)`` and the bake is skipped.
+    """
+    from ops_perform import load_performance, read_lead_s, resolve_performance_path
 
     try:
         perf_path = resolve_performance_path(explicit, cues_path)
         if perf_path is None:
-            return None, 0.0
-        return perf_path, read_lead_s(cues_path)
+            return None, 0.0, None
+        lead_s = read_lead_s(cues_path)
+        perf = load_performance(perf_path)
+        if expected_fps is not None and perf.fps != expected_fps:
+            raise ValueError(
+                f"{perf_path}: fps {perf.fps} does not match scene fps {expected_fps}"
+            )
+        return perf_path, lead_s, perf
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         # A bad --performance path or artifact is an input error: the process
         # must fail so automation cannot mistake a missing export for success.
@@ -328,7 +342,9 @@ def main():
     cues_path = None
     if scene.audio is not None and scene.audio.cues_ref is not None:
         cues_path = args.scene.parent / scene.audio.cues_ref
-    perf_path, lead_s = resolve_bake_inputs(args.scene, cues_path, args.performance)
+    perf_path, lead_s, perf = resolve_bake_inputs(
+        cues_path, args.performance, expected_fps=scene.meta.fps
+    )
     if perf_path is not None:
         # Performance frames are in video time: scene time + cues.lead_s,
         # 0-based. Render frame 1 samples that frame; the camera above is
@@ -340,6 +356,7 @@ def main():
             start_frame,
             args.frames,
             expected_fps=scene.meta.fps,
+            perf=perf,
         )
         if baked:
             print(f"Baked performance: {baked} actors from {perf_path}")

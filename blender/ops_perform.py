@@ -5,7 +5,7 @@ All bpy access is local to the functions that actually need it; the pure helpers
 above them run under pytest with no Blender installed.
 
 Output is Godot-ready: one baked Action per actor with per-frame keyframes on
-custom properties named ``perf_<channel}``. No drivers, no expressions.
+custom properties named ``perf_<channel>``. No drivers, no expressions.
 
 Frames in performance.json are *video* frames (scene audio time + cues.lead_s),
 0-based, per docs/PERFORMANCE_FORMAT.md. ``scene_start_frame`` maps a scene-time
@@ -328,21 +328,24 @@ def bake_performance(
     start_frame: int,
     frame_count: int,
     expected_fps: int | None = None,
+    perf: Performance | None = None,
 ) -> int:
     """Load and bake a performance file onto the actor placeholder objects.
 
     Returns the number of actors baked. Callers skip absent auto-resolved files;
     an explicit path is checked by ``resolve_performance_path``. Raises on an
     fps mismatch so curves can never be silently mistimed against the scene.
+    ``perf`` lets the CLI pass an already-validated artifact so every parse
+    stays inside its guarded input path.
     """
     if not HAS_BPY:
         return 0
-    perf = load_performance(performance)
-    if expected_fps is not None and perf.fps != expected_fps:
+    loaded = perf if perf is not None else load_performance(performance)
+    if expected_fps is not None and loaded.fps != expected_fps:
         raise ValueError(
-            f"{performance}: fps {perf.fps} does not match scene fps {expected_fps}"
+            f"{performance}: fps {loaded.fps} does not match scene fps {expected_fps}"
         )
-    plan = build_bake_plan(perf, start_frame, frame_count)
+    plan = build_bake_plan(loaded, start_frame, frame_count)
     proxies_by_actor = proxy_plan(set(actor_objects))
     baked = 0
     for actor_id, obj in actor_objects.items():

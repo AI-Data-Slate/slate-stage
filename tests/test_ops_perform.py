@@ -367,10 +367,34 @@ def test_bbox_overlay_time_offsets_with_start(tmp_path):
 
 
 def test_director_cli_reports_input_error_status(request, tmp_path):
-    """An explicitly missing --performance makes the Blender run exit 1."""
+    """Every bad --performance input makes the Blender run exit 1."""
     director_mod = request.getfixturevalue("director")
+    cues = tmp_path / "cues.json"
+    cues.write_text('{"lead_s": 0.85}', encoding="utf-8")
+
+    # Explicit but missing path.
     with pytest.raises(SystemExit) as exc:
-        director_mod.resolve_bake_inputs(
-            tmp_path / "scene.yaml", tmp_path / "cues.json", tmp_path / "missing.json"
-        )
+        director_mod.resolve_bake_inputs(cues, tmp_path / "missing.json", 24)
+    assert exc.value.code == 1
+
+    # Auto-resolved absence is fine: no performance, no error.
+    assert director_mod.resolve_bake_inputs(cues, None, 24) == (None, 0.0, None)
+
+    # Existing but corrupt JSON.
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        director_mod.resolve_bake_inputs(cues, bad, 24)
+    assert exc.value.code == 1
+
+    # Boolean version must not pass as v1.
+    bad.write_text('{"version": true, "fps": 24, "actors": {}}', encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        director_mod.resolve_bake_inputs(cues, bad, 24)
+    assert exc.value.code == 1
+
+    # Valid artifact whose fps disagrees with the scene.
+    bad.write_text('{"version": 1, "fps": 30, "actors": {}}', encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        director_mod.resolve_bake_inputs(cues, bad, 24)
     assert exc.value.code == 1
