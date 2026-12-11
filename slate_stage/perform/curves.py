@@ -51,17 +51,20 @@ def ease_to(
     start: float,
     length: int = 2,
     min_frame: int | None = None,
+    protected: set[int] | None = None,
 ) -> None:
     """Ease into `target` over the `length` frames ending at `frame`.
 
     The onset key carries the target value (the sync gate checks onsets); earlier
     keys interpolate from `start` upward, so the result is a ramp, not a dip.
-    Ramp keys before `min_frame` are skipped (no motion before the actor's turn).
+    Ramp keys before `min_frame` or at a `protected` onset are skipped.
     """
     key_at(keys, frame, target)
     for i in range(1, length):
         f = frame - i
         if min_frame is not None and f < min_frame:
+            continue
+        if protected is not None and f in protected:
             continue
         key_at(keys, f, start + (target - start) * i / length)
 

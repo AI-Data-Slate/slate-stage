@@ -120,14 +120,13 @@ def accent_curve(
         peak = clamp(channel, amplitude, actor)
         keys[f] = peak
         for offset in range(1, ACCENT_RELEASE_FRAMES + 2):
-            keys.setdefault(
-                f + offset,
-                clamp(
-                    channel,
-                    peak * (1 - offset / (ACCENT_RELEASE_FRAMES + 1)),
-                    actor,
-                ),
+            decay_frame = f + offset
+            decay = clamp(
+                channel,
+                peak * (1 - offset / (ACCENT_RELEASE_FRAMES + 1)),
+                actor,
             )
+            keys[decay_frame] = max(keys.get(decay_frame, 0.0), decay)
     return held(keys, first_frame, last_frame)
 
 
@@ -154,28 +153,35 @@ class NineActor(ActorRules):
         """Jaw open 0..1 from Rhubarb shapes, 2-frame forward ease, held to next cue."""
         keys: dict[int, float] = {}
         onsets: set[int] = set()
-        previous = 0.0
-        for vis in self.visemes:
-            onset = frame_at(vis["t0"], self.fps, self.lead)
-            target = NINE_JAW_SHAPES[vis["shape"]]
-            turn = next(
-                (t for t in self.turns if vis["t0"] >= t["speech_start_s"] - 1e-6),
-                None,
-            )
-            min_frame = (
-                frame_at(turn["start_s"], self.fps, self.lead) if turn else self.first_frame
-            )
-            # The onset key wins: a ramp must never overwrite a real cue.
-            if onset not in onsets:
-                ease_to(keys, onset, target, previous, JAW_EASE_FRAMES, min_frame)
-                onsets.add(onset)
-            previous = target
-        # Own-turn boundaries force rest, but never clobber a cue at that frame.
         for turn in self.turns:
             start = frame_at(turn["start_s"], self.fps, self.lead)
             end = frame_at(turn["end_s"], self.fps, self.lead)
             keys.setdefault(start, 0.0)
             keys.setdefault(end, 0.0)
+            previous = 0.0  # each turn starts from rest
+            for vis in self.visemes:
+                if not (
+                    turn["start_s"] - 1e-6 <= vis["t0"] <= turn["end_s"] + 1e-6
+                ):
+                    continue
+                onset = frame_at(vis["t0"], self.fps, self.lead)
+                target = NINE_JAW_SHAPES[vis["shape"]]
+                # Onsets are protected: ramps and rest keys never overwrite them.
+                if onset in onsets:
+                    keys[onset] = target
+                    previous = target
+                    continue
+                ease_to(
+                    keys,
+                    onset,
+                    target,
+                    previous,
+                    JAW_EASE_FRAMES,
+                    min_frame=start,
+                    protected=onsets,
+                )
+                onsets.add(onset)
+                previous = target
         return held(keys, self.first_frame, self.last_frame)
 
     def optic(self) -> list[list]:

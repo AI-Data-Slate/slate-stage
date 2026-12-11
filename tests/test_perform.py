@@ -338,3 +338,56 @@ def test_cli_rejects_unsupported_version(tmp_path):
     assert result.returncode != 0
     assert "version" in result.stderr
     assert not (tmp_path / "p.json").exists()
+
+
+def _synthetic_cues(fps: int = 24) -> dict:
+    return {
+        "version": 1,
+        "fps": fps,
+        "lead_s": 0.0,
+        "turns": [
+            {
+                "i": 0,
+                "actor": "nine",
+                "start_s": 0.0,
+                "end_s": 2.0,
+                "speech_start_s": 0.0,
+                "speech_end_s": 2.0,
+            }
+        ],
+        "visemes": [],
+        "words": [],
+        "envelope": {"rate": 100, "nine": [], "ferrum": []},
+    }
+
+
+def test_adjacent_viseme_onset_not_overwritten():
+    cues = _synthetic_cues()
+    cues["visemes"] = [
+        {"actor": "nine", "t0": 5 / 24, "t1": 6 / 24, "shape": "B"},
+        {"actor": "nine", "t0": 6 / 24, "t1": 7 / 24, "shape": "D"},
+    ]
+    jaw = build_performance(cues)["actors"]["nine"]["jaw"]
+    assert value_at(jaw, 5) == 0.25  # B's real onset wins over D's ramp
+    assert value_at(jaw, 6) == 1.0
+
+
+def test_later_turn_ramp_stays_inside_turn():
+    cues = _synthetic_cues()
+    cues["turns"].append(
+        {
+            "i": 1,
+            "actor": "nine",
+            "start_s": 10.0,
+            "end_s": 12.0,
+            "speech_start_s": 10.0,
+            "speech_end_s": 12.0,
+        }
+    )
+    cues["visemes"] = [
+        {"actor": "nine", "t0": 0.5, "t1": 1.0, "shape": "B"},
+        {"actor": "nine", "t0": 10.0, "t1": 11.0, "shape": "D"},
+    ]
+    jaw = build_performance(cues)["actors"]["nine"]["jaw"]
+    assert value_at(jaw, 239) == 0.0  # rest before turn 2
+    assert value_at(jaw, 240) == 1.0
