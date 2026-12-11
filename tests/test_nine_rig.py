@@ -1,0 +1,73 @@
+"""RED tests for the Nine Blender rig's baked transform math.
+
+The rig's bpy glue stays thin; all pose math lives in pure helpers so pytest
+can verify clamps, frame mapping, hinge angle and the scroll lag without a
+Blender install.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
+
+
+def test_pose_for_frame_maps_video_frames_and_clamps():
+    from rigs.nine import pose_for_frame
+
+    plan = {
+        "jaw": [(10, 0.0), (11, 1.0), (12, 4.0)],
+        "tilt": [(10, 99.0)],
+        "push": [(10, -3.0)],
+        "hover": [(12, 2.0)],
+        "optic": [(10, 0.5)],
+    }
+    p1 = pose_for_frame(plan, start_frame=10, frame=1)
+    p2 = pose_for_frame(plan, start_frame=10, frame=2)
+    p3 = pose_for_frame(plan, start_frame=10, frame=3)
+
+    assert p1.jaw == 0.0
+    assert p2.jaw == 1.0
+    assert p3.jaw == 1.0  # clamped from 4.0
+    assert p1.tilt_deg == 5.0  # clamped
+    assert p1.push == 1.0  # clamped, positive
+    assert p3.hover == 0.5
+    assert p1.optic == 0.5
+
+
+def test_pose_rest_values_when_no_keys():
+    from rigs.nine import pose_for_frame
+
+    p = pose_for_frame({}, start_frame=0, frame=1)
+    assert (p.jaw, p.optic, p.hover, p.tilt_deg, p.push) == (0.0, 0.0, 0.0, 0.0, 1.0)
+    assert p.scroll_deg == 0.0
+
+
+def test_pose_jaw_angle_matches_gain_and_scroll_lags():
+    from rigs.nine import pose_for_frame
+
+    plan = {"jaw": [(1, 1.0)], "tilt": [(1, 4.0)], "hover": [(1, 0.5)]}
+    p = pose_for_frame(plan, start_frame=1, frame=1)
+    assert p.jaw_angle_deg == pytest.approx(-8.0)
+    assert p.scroll_deg == pytest.approx(-0.5)  # -tilt*0.25 + hover*1.0
+    assert abs(p.scroll_deg) <= 1.2
+
+
+def test_scale_from_push_never_mirrors():
+    from rigs.nine import scale_from_push
+
+    assert scale_from_push(1.0) == pytest.approx((1.0, 1.0, 1.0))
+    assert scale_from_push(1.05) == pytest.approx((1.05, 1.05, 1.05))
+    assert scale_from_push(-9.0) == pytest.approx((1.0, 1.0, 1.0))
+    assert all(v > 0 for v in scale_from_push(9.0))
+
+
+def test_emission_strength_tracks_optic():
+    from rigs.nine import emission_strength
+
+    assert emission_strength(0.0) == 0.0
+    assert emission_strength(1.0) == 2.0  # warp rig eye_glow range max
+    assert emission_strength(3.0) == 2.0
