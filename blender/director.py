@@ -195,7 +195,9 @@ def export_glb(out_dir: Path):
         return
 
     out_path = out_dir / "scene.glb"
-    bpy.ops.export_scene.gltf(filepath=str(out_path), export_format="GLB")
+    bpy.ops.export_scene.gltf(
+        filepath=str(out_path), export_format="GLB", export_animations=True
+    )
     print(f"Exported {out_path}")
 
 
@@ -210,6 +212,19 @@ def main():
         help="Also write blocking.png, bbox_overlay*.png and contact_sheet.png",
     )
     parser.add_argument("--fast", action="store_true", help="Use Workbench instead of EEVEE")
+    parser.add_argument(
+        "--start",
+        type=float,
+        default=0.0,
+        metavar="SECONDS",
+        help="Scene-time offset for frame 1 (use to reach later turns in a short preview)",
+    )
+    parser.add_argument(
+        "--performance",
+        type=Path,
+        default=None,
+        help="performance.json (default: next to scene audio.cues_ref; skip if absent)",
+    )
     parser.add_argument(
         "--resolution",
         type=str,
@@ -273,14 +288,29 @@ def main():
         keyframe_camera(cam, scene, args.frames, scene.meta.fps)
 
     # Create placeholder cards for each actor
+    actor_objects: dict[str, object] = {}
     for actor in scene.cast:
         x = -2.0 if actor.facing == "right" else 2.0
-        create_placeholder_card(
+        card = create_placeholder_card(
             f"Actor_{actor.id}",
             (x, 0.0, 0.0),
             actor_id=actor.id,
             facing=actor.facing,
         )
+        if card is not None:
+            actor_objects[actor.id] = card
+
+    # Bake performance curves as keyed custom properties on the actor cards.
+    # Scenes without a cues_ref/performance.json skip this entirely (CI smoke).
+    from ops_perform import bake_performance, resolve_performance_path
+
+    cues_path = None
+    if scene.audio is not None and scene.audio.cues_ref is not None:
+        cues_path = args.scene.parent / scene.audio.cues_ref
+    perf_path = resolve_performance_path(args.performance, cues_path)
+    if perf_path is not None:
+        start_frame = 1 + round(args.start * scene.meta.fps)
+        bake_performance(actor_objects, perf_path, start_frame, args.frames)
 
     # Render preview frames
     resolution = None
