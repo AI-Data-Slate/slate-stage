@@ -12,17 +12,21 @@ Checks:
      words.json is not used.
   2. Speech channels (Nine jaw/optic; Ferrum grille/head_lift) stay at rest
      outside their actor's turns, with a 2-frame ease allowance. The check
-     samples the *baked* curve at every frame, not just at the explicit keys,
-     so a held non-zero value past a turn end is caught. Idle channels exempt.
+     samples the *baked* curve at every frame across the full keyed span, so a
+     held non-zero value before the first or after the last turn is caught.
+     Idle channels exempt.
   3. Speaker glow (Nine optic, Ferrum grille) rises within ~80 ms (+1 frame)
      of each own turn's speech start and decays within ~250 ms (+1 frame)
-     after speech end, sampled frame by frame.
+     after speech end. The rise must be an actual transition from rest, not a
+     glow that was already held high.
   4. Every turn has at least one non-X viseme (Nine) or non-zero grille value
      (Ferrum) inside its window, checked against the performance, so dropped
-     turns are caught.
+     turns are caught. A Nine turn whose only viseme is A (jaw target 0) is a
+     legitimate closed-jaw beat and does not require jaw movement.
 
 Inputs are schema-checked first: malformed JSON, wrong version, a missing
-key or mismatched fps exits 2 with an input-error reason instead of raising.
+key, unsorted/duplicate key frames, unsupported actors or mismatched fps
+exits 2 with an input-error reason instead of raising.
 """
 
 from __future__ import annotations
@@ -32,21 +36,10 @@ import json
 import sys
 from pathlib import Path
 
+from slate_stage.perform.channels import NINE_JAW_SHAPES as JAW_SHAPES
+
 from .gates import GateResult
 
-# Shape -> jaw target, mirrored from slate_stage.perform.channels so the gate
-# stays pure and can validate a performance.json without importing the builder.
-JAW_SHAPES: dict[str, float] = {
-    "X": 0.0,
-    "A": 0.0,
-    "B": 0.25,
-    "C": 0.5,
-    "D": 1.0,
-    "E": 0.6,
-    "F": 0.3,
-    "G": 0.2,
-    "H": 0.45,
-}
 # Actors with a jaw channel are the lip-synced ones; the cast with jaw drives
 # viseme onsets. Kept as a named constant so the rule is documented, not magic.
 MOUTH_ACTOR = "nine"
@@ -178,6 +171,29 @@ def validate_inputs(cues: object, perf: object) -> str | None:
                     f"performance.json {actor}.{channel} must be a list of "
                     f"[frame:int, value:number]"
                 )
+            frames = [p[0] for p in points]
+            if frames != sorted(frames):
+                return (
+                    f"performance.json {actor}.{channel} frames must be sorted "
+                    f"ascending (step curves are read by frame order)"
+                )
+            if len(set(frames)) != len(frames):
+                return (
+                    f"performance.json {actor}.{channel} has duplicate key frames"
+                )
+    supported = set(SPEECH_CHANNELS)
+    for turn in cues["turns"]:
+        if turn["actor"] not in supported:
+            return (
+                f"cues.json turn {turn['i']} has unsupported actor "
+                f"{turn['actor']!r} (v1 supports {', '.join(sorted(supported))})"
+            )
+    for vis in cues["visemes"]:
+        if vis["actor"] not in supported:
+            return (
+                f"cues.json viseme for unsupported actor {vis['actor']!r} "
+                f"(v1 supports {', '.join(sorted(supported))})"
+            )
     if not cues["turns"]:
         return "cues.json must contain at least one turn"
     return None
@@ -244,18 +260,21 @@ def check_onsets(cues: dict, perf: dict, tolerance: int) -> GateResult:
     return res
 
 
+def _playback_span(points: list[list]) -> tuple[int, int]:
+    """(first_key_frame, last_key_frame) of a nonempty, sorted curve."""
+    return points[0][0], points[-1][0]
+
+
 def check_speech_rest(cues: dict, perf: dict) -> GateResult:
     """Speech channels may not depart from rest outside their actor's turns.
 
-    Samples the baked step curve frame by frame, so a value held non-zero past
-    a turn end is caught even when no key exists in the gap.
+    Samples the baked step curve frame by frame across the *full playback
+    span* — every frame from the first to the last key of the curve, so an
+    excursion held before the first turn or after the last turn is caught, not
+    only the gaps between turns.
     """
     res = GateResult()
     fps, lead = cues["fps"], cues["lead_s"]
-    all_frames = [frame_at(t["start_s"], fps, lead) for t in cues["turns"]] + [
-        frame_at(t["end_s"], fps, lead) for t in cues["turns"]
-    ]
-    span_lo, span_hi = min(all_frames), max(all_frames)
     for actor, channels in SPEECH_CHANNELS.items():
         own = [t for t in cues["turns"] if t["actor"] == actor]
         for channel in channels:
@@ -266,6 +285,7 @@ def check_speech_rest(cues: dict, perf: dict) -> GateResult:
                 if actor in perf["actors"]:
                     res.fail(f"rest: {actor}.{channel} channel missing from performance")
                 continue
+            span_lo, span_hi = _playback_span(points)
             # Union of turn windows widened by the ease allowance, as frames.
             allowed: list[tuple[int, int]] = [
                 (
@@ -320,10 +340,15 @@ def check_glow(cues: dict, perf: dict) -> GateResult:
         end = frame_at(turn["speech_end_s"], fps, lead)
         attack_lo = frame_at(turn["speech_start_s"] - ATTACK_S, fps, lead) - 1
         attack_hi = start + 1
+        # A held-high glow is not evidence of a timely rise: require an
+        # actual *transition* to a lit value inside the attack window, i.e. an
+        # explicit key above rest whose preceding baked value is at rest.
         rise = [
             v
-            for v in sample_channel(points, attack_lo, attack_hi)
-            if v > PLAIN_TOLERANCE
+            for f, v in points
+            if attack_lo <= f <= attack_hi
+            and v > PLAIN_TOLERANCE
+            and abs(value_at(points, f - 1) or 0.0) <= PLAIN_TOLERANCE
         ]
         if not rise:
             res.fail(
@@ -366,17 +391,24 @@ def check_turn_content(cues: dict, perf: dict) -> GateResult:
                     f"(possible dropped turn)"
                 )
                 continue
-            # Confirm the performance actually drives the jaw in this window.
-            s_frame, e_frame = frame_at(start, fps, lead), frame_at(end, fps, lead)
-            jaw = perf["actors"].get(MOUTH_ACTOR, {}).get("jaw", [])
-            moved = [
-                v for v in sample_channel(jaw, s_frame, e_frame) if v > PLAIN_TOLERANCE
-            ]
-            if not moved:
-                res.fail(
-                    f"turn: {_turn_label(turn)} has non-X visemes in cues but the "
-                    f"performance jaw never leaves rest (possible dropped turn)"
-                )
+            # A is non-X but its jaw target is 0: a turn whose only viseme is A
+            # is a legitimate closed-jaw beat. Require the performance jaw to
+            # move only when the cues actually call for a non-zero target.
+            wants_open = any(
+                JAW_SHAPES.get(v["shape"], 0.0) > PLAIN_TOLERANCE for v in content
+            )
+            if wants_open:
+                # Confirm the performance actually drives the jaw in this window.
+                s_frame, e_frame = frame_at(start, fps, lead), frame_at(end, fps, lead)
+                jaw = perf["actors"].get(MOUTH_ACTOR, {}).get("jaw", [])
+                moved = [
+                    v for v in sample_channel(jaw, s_frame, e_frame) if v > PLAIN_TOLERANCE
+                ]
+                if not moved:
+                    res.fail(
+                        f"turn: {_turn_label(turn)} has non-X visemes in cues but the "
+                        f"performance jaw never leaves rest (possible dropped turn)"
+                    )
         elif actor == "ferrum":
             points = perf["actors"].get("ferrum", {}).get("grille", [])
             s_frame, e_frame = frame_at(start, fps, lead), frame_at(end, fps, lead)
@@ -419,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cues = json.loads(args.cues.read_text(encoding="utf-8"))
         perf = json.loads(args.performance.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         print(f"input error: {exc}", file=sys.stderr)
         return 2
 

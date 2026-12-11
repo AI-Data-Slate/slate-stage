@@ -398,3 +398,123 @@ def test_rejects_bad_versions(tmp_path):
     )
     assert result.returncode == 2
     assert "version" in result.stderr
+
+
+# --- Round-2 independent review regressions --------------------------------
+
+
+def test_rest_before_first_and_after_last_turn_fails(ep09_cues: dict, ep09_perf: dict):
+    """A held jaw excursion outside the first/last turn must be caught."""
+    fps, lead = ep09_cues["fps"], ep09_cues["lead_s"]
+    nine = [t for t in ep09_cues["turns"] if t["actor"] == "nine"]
+    first_start = frame_at(nine[0]["start_s"], fps, lead)
+    last_end = frame_at(nine[-1]["end_s"], fps, lead)
+    moved = copy.deepcopy(ep09_perf)
+    jaw = moved["actors"]["nine"]["jaw"]
+    # Non-zero keys held outside the turn window, far from the other turns.
+    early = first_start - 30
+    late = last_end + 30
+    jaw.extend([[early, 0.9], [early + 1, 0.0]])
+    jaw.extend([[late, 0.9], [late + 1, 0.0]])
+    jaw.sort()
+    result = check_speech_rest(ep09_cues, moved)
+    assert not result.passed
+    assert any(f"frame {early}" in reason for reason in result.reasons), result.reasons
+    assert any(f"frame {late}" in reason for reason in result.reasons), result.reasons
+
+
+def test_held_glow_without_rise_fails(ep09_cues: dict, ep09_perf: dict):
+    """A glow already lit at speech start is not a timely rise."""
+    turn = next(t for t in ep09_cues["turns"] if t["actor"] == "nine")
+    fps, lead = ep09_cues["fps"], ep09_cues["lead_s"]
+    start = frame_at(turn["speech_start_s"], fps, lead)
+    held = copy.deepcopy(ep09_perf)
+    points = held["actors"]["nine"]["optic"]
+    # Already at 0.9 well before the attack window and through it: no
+    # transition from rest exists near this turn's speech start.
+    points[:] = [[f, v] for f, v in points if f < start - 20]
+    points.extend([[start - 20, 0.9], [start + 200, 0.9]])
+    points.sort()
+    result = check_glow(ep09_cues, held)
+    assert not result.passed
+    assert any(
+        "optic" in reason and "does not rise" in reason for reason in result.reasons
+    )
+
+
+def test_a_only_turn_is_not_a_failure(ep09_cues: dict, ep09_perf: dict):
+    """A is non-X but its jaw target is zero; a closed-jaw turn is valid."""
+    cues = copy.deepcopy(ep09_cues)
+    nine_turn = next(t for t in cues["turns"] if t["actor"] == "nine")
+    cues["visemes"] = [
+        v
+        for v in cues["visemes"]
+        if not (
+            v["actor"] == "nine"
+            and nine_turn["start_s"] - 1e-6 <= v["t0"] <= nine_turn["end_s"] + 1e-6
+        )
+    ]
+    cues["visemes"].append(
+        {
+            "actor": "nine",
+            "shape": "A",
+            "t0": (nine_turn["start_s"] + nine_turn["end_s"]) / 2,
+        }
+    )
+    result = check_turn_content(cues, ep09_perf)
+    assert result.passed, result.reasons
+
+
+def test_unsorted_frames_are_bad_input(ep09_cues: dict, ep09_perf: dict):
+    reversed_keys = copy.deepcopy(ep09_perf)
+    keys = reversed_keys["actors"]["ferrum"]["head_lift"]
+    keys.reverse()
+    problem = validate_inputs(ep09_cues, reversed_keys)
+    assert problem is not None and "sorted" in problem
+
+
+def test_cli_unsorted_frames_exits_2(tmp_path, ep09_cues: dict, ep09_perf: dict):
+    wrong = copy.deepcopy(ep09_perf)
+    keys = wrong["actors"]["ferrum"]["head_lift"]
+    keys.reverse()
+    perf_path = tmp_path / "unsorted.json"
+    perf_path.write_text(json.dumps(wrong), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-m", "slate_stage.qa.sync", str(CUES_PATH), str(perf_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "input error" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_cli_invalid_utf8_exits_2(tmp_path):
+    bad = tmp_path / "bad-utf8.json"
+    bad.write_bytes(b"\xff\xfe\x00\x01")
+    result = subprocess.run(
+        [sys.executable, "-m", "slate_stage.qa.sync", str(CUES_PATH), str(bad)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "input error" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_unknown_actor_turn_is_bad_input(ep09_cues: dict, ep09_perf: dict):
+    cues = copy.deepcopy(ep09_cues)
+    cues["turns"].append(
+        {
+            "i": 99,
+            "actor": "glorg",
+            "start_s": 90.0,
+            "end_s": 91.0,
+            "speech_start_s": 90.0,
+            "speech_end_s": 91.0,
+        }
+    )
+    problem = validate_inputs(cues, ep09_perf)
+    assert problem is not None and "unsupported actor" in problem
