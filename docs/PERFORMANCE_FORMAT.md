@@ -1,0 +1,78 @@
+# Performance Format (`performance.json` v1)
+
+`performance.json` is the acting map: a deterministic, frame-quantised set of curves the
+Blender director bakes into Actions. It is produced from `cues.json` v1:
+
+```sh
+uv run python -m slate_stage.perform scenes/ep09_s02/cues.json \
+  --out scenes/ep09_s02/performance.json \
+  [--scene scenes/ep09_s02.yaml]
+```
+
+`--scene` is optional. When supplied, beat `actions.emotion` values on Ferrum's beats
+select mood presets (`alarm|smug|droop`; unknown values are neutral). Without it every
+Ferrum channel is neutral.
+
+## Top level
+
+```json
+{"version": 1, "fps": 24, "actors": {"nine": {...}, "ferrum": {...}}}
+```
+
+- `version` is always `1`.
+- `fps` is copied from `cues.json`.
+- `actors` keys are stage actor ids (`nine`, `ferrum`). An actor with no turns is omitted.
+- Each channel is `[[frame, value], ...]`, sorted by integer frame, with a key at the
+  first and last frame and no repeated consecutive values. Frames are in **video time**:
+  `frame = round((scene_time_s + cues.lead_s) * fps)`.
+
+## Channels
+
+All clamp constants live in `slate_stage/perform/channels.py`. Speech channels return to
+their rest value outside the actor's own turns; idle channels (`hover`, blinks, breath)
+may move at any time.
+
+### Nine (`nine`, DRONE)
+
+| Channel | Unit | Rest | Range / rule |
+|---|---|---|---|
+| `jaw` | 0..1 open | 0.0 | Rhubarb shape table: X/A=0.0, B=0.25, C=0.5, D=1.0, E=0.6, F=0.3, G=0.2, H=0.45; 2-frame ease. The key at each cue's onset frame carries the shape's target value (the sync gate checks these onsets). |
+| `optic` | 0..1 intensity | 0.0 | Envelope (RMS) with 80 ms attack and 250 ms release; 0 outside own turns. |
+| `hover` | units bob | 0.0 | Deterministic sine, period 2.4 s, phase from a stable hash of the actor id. |
+| `tilt` | degrees | 0.0 | Accents at Whisper word onsets; clamped to ±5°. |
+| `push` | scale factor | 1.0 | 1.0 → 1.05 during own turns. |
+
+### Ferrum (`ferrum`, ADEPT — no mouth)
+
+| Channel | Unit | Rest | Range / rule |
+|---|---|---|---|
+| `grille` | 0..1 fill | 0.0 | Envelope with 80 ms attack / 250 ms release; bottom slat up; 0 outside own turns. |
+| `head_lift` | 0..1 lift | 0.0 | Accent at Whisper word onsets; 0 outside own turns. |
+| `staff_tip` | degrees | 0.0 | ±1.2° max. |
+| `staff_lift` | fraction | 0.0 | 0..0.018 (1.8%) max. |
+| `monocle_iris` | 0..1 openness | 0.7 neutral | Blink dips by 0.5; alarm widens, droop narrows. |
+| `monocle_lid` | 0..1 closed | 0.0 | Blink raises by 0.5; smug/droop hold half-lid. |
+| `servo_a` | degrees | 0.0 | ±8° max. |
+| `servo_b` | degrees | 0.0 | ±12° max; alarm raises the lamp, droop lowers it. |
+| `head_tilt` | degrees | 0.0 | ±5° max; smug cocks the head. |
+
+Mood presets (additive offsets from neutral, clamped per channel) from
+`youtube-pilot/STYLE_GUIDE.md` §6:
+
+| Mood | Effect |
+|---|---|
+| `alarm` | iris wide, lamp up, staff pulled in |
+| `smug` | half-lid, head cocked |
+| `droop` | half-lid, lamp down and dim |
+| unknown / missing | neutral |
+
+## API
+
+- `slate_stage.perform.build_performance(cues, emotions=None)` — pure dict → dict builder.
+  `emotions` maps turn index (int) or scene start time (float) to a mood name.
+- `slate_stage.perform.channels` — clamp constants, channel units/ranges, shape table, moods.
+- `slate_stage.perform.curves` — frame conversion, envelope easing, key compression.
+- `slate_stage.perform.actors` — the two actor rule sets.
+
+No RNG: idle motion uses sine waves with a phase derived from a stable hash of the actor
+id, so two runs produce byte-identical output.
