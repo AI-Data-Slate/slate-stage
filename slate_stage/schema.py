@@ -31,7 +31,11 @@ class CastEntry(BaseModel):
     """One actor on the stage."""
 
     id: str = Field(min_length=1, description="Unique actor identifier")
-    rig_ref: str = Field(description="Reference to the rig/asset (e.g., 'adept_v3')")
+    rig_ref: str = Field(
+        min_length=1,
+        pattern=r"^[a-z0-9_]+$",
+        description="Safe identifier: used as a single filesystem path component",
+    )
     setup_id: str = Field(description="Which setup/station this actor occupies")
     facing: Literal["left", "right", "up", "down"] = Field(
         description="Facing direction; never mirrored for asymmetric rigs"

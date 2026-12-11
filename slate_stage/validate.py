@@ -86,11 +86,28 @@ def validate_semantics(scene: Scene, scene_path: Path) -> list[str]:
                     f"Beat '{beat.id}' ends at {beat.t_end}s, past audio end {audio_end}s"
                 )
 
-    # Mirrored asymmetric actors
+    # Mirrored asymmetric actors / manifest-backed facing (never mirror).
+    from slate_stage.rigs.manifest import load_manifest, mirror_allowed
+    from slate_stage.rigs.paths import manifest_path
+
     for actor in scene.cast:
-        if actor.mirror and actor.rig_ref not in ("symmetric_placeholder",):
+        if actor.mirror and not mirror_allowed(actor.rig_ref):
             errors.append(
                 f"Actor '{actor.id}' has mirror=true but rig '{actor.rig_ref}' is asymmetric"
+            )
+        path = manifest_path(actor.rig_ref)
+        if not path.is_file():
+            continue
+        try:
+            manifest = load_manifest(path)
+        except (OSError, ValueError, yaml.YAMLError):
+            # Malformed manifests are non-fatal: the director's placeholder
+            # fallback must still render the scene.
+            continue
+        if actor.facing != manifest.native_facing:
+            errors.append(
+                f"Actor '{actor.id}' facing '{actor.facing}' contradicts "
+                f"rig '{actor.rig_ref}' native_facing '{manifest.native_facing}'"
             )
 
     # Also check look_at references

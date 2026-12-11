@@ -181,7 +181,9 @@ def render_frames(
         scene.display.shading.color_type = "MATERIAL"
         scene.display.shading.show_shadows = False
     else:
-        scene.render.engine = "BLENDER_EEVEE_NEXT"
+        engines = {i.identifier for i in scene.render.bl_rna.properties["engine"].enum_items}
+        engine = "BLENDER_EEVEE" if "BLENDER_EEVEE" in engines else "BLENDER_EEVEE_NEXT"
+        scene.render.engine = engine
 
     if resolution is not None:
         scene.render.resolution_x, scene.render.resolution_y = resolution
@@ -322,15 +324,17 @@ def main():
         cam = create_camera("MainCamera", state.position, state.rotation)
         keyframe_camera(cam, scene, args.frames, scene.meta.fps, args.start)
 
-    # Create placeholder cards for each actor
+    # Create cards for each actor. A rigged actor returns a registry-built root;
+    # missing modules/manifests/staged art fall back to the existing placeholder.
     actor_objects: dict[str, object] = {}
+    from rigs.registry import build_actor
+
     for actor in scene.cast:
         x = -2.0 if actor.facing == "right" else 2.0
-        card = create_placeholder_card(
-            f"Actor_{actor.id}",
-            (x, 0.0, 0.0),
-            actor_id=actor.id,
-            facing=actor.facing,
+        card = build_actor(
+            actor.id, actor.rig_ref, repo_root, (x, 0.0, 0.0)
+        ) or create_placeholder_card(
+            f"Actor_{actor.id}", (x, 0.0, 0.0), actor_id=actor.id, facing=actor.facing
         )
         if card is not None:
             actor_objects[actor.id] = card

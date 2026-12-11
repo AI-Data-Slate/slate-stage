@@ -1,0 +1,21 @@
+rig_ref: _test_card
+description: Synthetic one-card fixture rig (no real character art).
+native_facing: left
+height_m: 2.0
+files:
+  - path: tiny.png
+    sha256: 6a5eb2121fa871be07ef9fcdbb768030f68b98e59b2f4edbcb641a112ae70221
+    width: 2
+    height: 4
+  - path: rig.json
+    sha256: 3f237ce4f12395be9d08a455dbe5ba5116c8a521b10e82aab22b7fbe1fc4beea
+variants:
+  staff:
+    png: tiny.png
+    rig_json: rig.json
+emitters:
+  - name: grille
+    polygon:
+      - [40.0, 20.0]
+      - [60.0, 20.0]
+      - [60.0, 30.0]
