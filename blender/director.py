@@ -120,18 +120,19 @@ def apply_camera_state(cam, state):
         cam.rotation_euler = [math.radians(deg) for deg in state.rotation]
 
 
-def keyframe_camera(cam, scene_model, frame_count: int, fps: int):
+def keyframe_camera(cam, scene_model, frame_count: int, fps: int, start_s: float = 0.0):
     """Keyframe the camera for every rendered frame from the camera program.
 
     Per-frame keys make cuts and moves exact at the frame the QA captions
     describe (including the cut to the target station at a move's end).
+    ``start_s`` shifts the sampled scene time in lockstep with --performance.
     """
     if not HAS_BPY or cam is None:
         return
     from slate_stage.camera_program import camera_state_at
 
     for frame in range(1, frame_count + 1):
-        t = (frame - 1) / fps
+        t = start_s + (frame - 1) / fps
         apply_camera_state(cam, camera_state_at(scene_model, t))
         cam.keyframe_insert(data_path="location", frame=frame)
         cam.keyframe_insert(data_path="rotation_euler", frame=frame)
@@ -284,9 +285,9 @@ def main():
     # acting cast member's setup and camera_moves interpolate between setups.
     cam = None
     if scene.setups:
-        state = camera_state_at(scene, 0.0)
+        state = camera_state_at(scene, args.start)
         cam = create_camera("MainCamera", state.position, state.rotation)
-        keyframe_camera(cam, scene, args.frames, scene.meta.fps)
+        keyframe_camera(cam, scene, args.frames, scene.meta.fps, args.start)
 
     # Create placeholder cards for each actor
     actor_objects: dict[str, object] = {}
@@ -303,15 +304,32 @@ def main():
 
     # Bake performance curves as keyed custom properties on the actor cards.
     # Scenes without a cues_ref/performance.json skip this entirely (CI smoke).
-    from ops_perform import bake_performance, resolve_performance_path
+    from ops_perform import (
+        bake_performance,
+        read_lead_s,
+        resolve_performance_path,
+        scene_start_frame,
+    )
 
     cues_path = None
     if scene.audio is not None and scene.audio.cues_ref is not None:
         cues_path = args.scene.parent / scene.audio.cues_ref
     perf_path = resolve_performance_path(args.performance, cues_path)
     if perf_path is not None:
-        start_frame = 1 + round(args.start * scene.meta.fps)
-        bake_performance(actor_objects, perf_path, start_frame, args.frames)
+        # Performance frames are in video time: scene time + cues.lead_s,
+        # 0-based. Render frame 1 samples that frame; the camera above is
+        # keyed from the same --start scene time, so both stay in lockstep.
+        lead_s = read_lead_s(cues_path)
+        start_frame = scene_start_frame(args.start, scene.meta.fps, lead_s)
+        baked = bake_performance(
+            actor_objects,
+            perf_path,
+            start_frame,
+            args.frames,
+            expected_fps=scene.meta.fps,
+        )
+        if baked:
+            print(f"Baked performance: {baked} actors from {perf_path}")
 
     # Render preview frames
     resolution = None
