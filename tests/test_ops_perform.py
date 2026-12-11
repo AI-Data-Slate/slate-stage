@@ -276,8 +276,80 @@ def test_bake_with_mock_bpy_inserts_keys_and_names_action(tmp_path, ops, monkeyp
     assert baked == 1
     assert fake["perf_jaw"] == 0.0
     assert any(path == '["perf_jaw"]' for path, _ in fake.keys)
-    assert {frame for _, frame in fake.keys} == {21, 22}  # video frames 20/21 +1
+    # start_frame=20 -> render frame 1 == video frame 20; video 21 -> render 2.
+    assert {frame for _, frame in fake.keys} == {1, 2}
     assert fake.animation_data.action.name == "BAKE_nine"
+
+
+class _TrackingObject(_FakeObject):
+    """Records (data_path, frame, value) at each keyframe_insert call."""
+
+    def __init__(self, location=(0.0, 0.0, 0.0)):
+        super().__init__(location)
+        self.keyed_values: list[tuple[str, int, float]] = []
+
+    def keyframe_insert(self, data_path, frame):
+        super().keyframe_insert(data_path, frame)
+        if data_path.startswith('["perf_'):
+            prop = data_path[len('["') : -len('"]')]
+            value = float(self._data[prop])
+        elif "location" in data_path:
+            value = float(self.location.z)
+        elif "scale" in data_path:
+            value = float(self.scale.z if data_path == "scale" else self.scale.x)
+        else:
+            value = 0.0
+        self.keyed_values.append((data_path, frame, value))
+
+
+@pytest.mark.parametrize("start_frame, first_video", [(620, 620), (20, 20)])
+def test_bake_keys_render_frame_one_at_start_frame(
+    start_frame, first_video, tmp_path, ops, monkeypatch
+):
+    """RED: keys must land on render frames 1..N; frame 1 == video start_frame.
+
+    build_bake_plan yields 0-based *video* frames start..start+N-1, but the
+    director renders Blender frames 1..N. Keying at video_frame+1 puts keys
+    far outside the render when --start shifts the window (defect: frozen
+    proxies on ADEPT turns). The correct mapping is
+    render_frame = video_frame - start_frame + 1.
+    """
+    monkeypatch.setattr(ops, "HAS_BPY", True)
+    jaw_proxy = _TrackingObject()
+    monkeypatch.setattr(
+        ops, "create_proxies", lambda obj, actor_id, channels: {"jaw": jaw_proxy}
+    )
+    perf = tmp_path / "performance.json"
+    perf.write_text("{}", encoding="utf-8")
+
+    # Distinct value at the window's first video frame so we can verify it
+    # lands on render frame 1 (step curve: held from first key onward).
+    actor = _TrackingObject()
+    loaded = ops.Performance(
+        fps=24,
+        actors={"nine": {"jaw": [(first_video, 0.75), (first_video + 5, 0.25)]}},
+    )
+    baked = ops.bake_performance(
+        {"nine": actor}, perf, start_frame, 120, expected_fps=24, perf=loaded
+    )
+    assert baked == 1
+
+    all_frames = [frame for _, frame, _ in actor.keyed_values]
+    assert all_frames, "no keyframes inserted"
+    assert min(all_frames) == 1
+    assert max(all_frames) == 120
+    assert all(1 <= frame <= 120 for frame in all_frames)
+
+    # Render frame 1 must carry the value sampled at the window's first video
+    # frame (0.75), not the channel rest (0.0).
+    frame_one = [value for _, frame, value in actor.keyed_values if frame == 1]
+    assert frame_one and frame_one[0] == pytest.approx(0.75)
+
+    # The proxy's custom-prop keys must use the same render-frame mapping.
+    proxy_frames = [frame for _, frame, _ in jaw_proxy.keyed_values]
+    assert proxy_frames
+    assert min(proxy_frames) == 1
+    assert max(proxy_frames) == 120
 
 
 def test_bake_rejects_fps_mismatch(tmp_path, ops, monkeypatch):
