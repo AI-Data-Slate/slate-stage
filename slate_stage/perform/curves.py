@@ -9,8 +9,6 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 
-from .channels import clamp
-
 Key = tuple[int, float]
 
 
@@ -46,30 +44,51 @@ def key_at(keys: dict[int, float], frame: int, value: float) -> None:
     keys[frame] = value
 
 
-def ease(keys: dict[int, float], frame: int, start: float, target: float, length: int = 2) -> None:
-    """Ease from `start` to `target` over `length` frames; onset key holds target."""
+def ease_to(
+    keys: dict[int, float], frame: int, target: float, start: float, length: int = 2
+) -> None:
+    """Ease into `target` over the `length` frames ending at `frame`.
+
+    The onset key carries the target value (the sync gate checks onsets); earlier
+    keys interpolate from `start` upward, so the result is a ramp, not a dip.
+    """
     key_at(keys, frame, target)
     for i in range(1, length):
         key_at(keys, frame - i, start + (target - start) * i / length)
 
 
-def sample(
-    func, first_frame: int, last_frame: int, actor: str, channel: str
-) -> list[Key]:
-    """Sample a continuous function at every frame, clamped to channel limits."""
-    return [
-        (f, clamp(channel, func(f), actor)) for f in range(first_frame, last_frame + 1)
-    ]
+def held(
+    keys: dict[int, float], first_frame: int, last_frame: int, rest: float = 0.0
+) -> list[list]:
+    """Resolve sparse keys into a held (sample-and-hold) step curve.
+
+    Keys are absolute values at their frame; unkeyed frames hold the previous
+    key. Frames before the first key use `rest`; the last frame is emitted
+    explicitly so consumers always see the end of the scene.
+    """
+    points: list[list] = []
+    previous: float | None = None
+    for frame in sorted(keys):
+        value = keys[frame]
+        if previous is None or value != previous:
+            if previous is None and frame > first_frame:
+                points.append([first_frame, rest])
+            points.append([frame, value])
+            previous = value
+    if previous is None:
+        return [[first_frame, rest], [last_frame, rest]]
+    if points[-1][0] < last_frame:
+        points.append([last_frame, previous])
+    return points
 
 
 def compress(
     keys: dict[int, float], first_frame: int, last_frame: int, default: float = 0.0
 ) -> list[list]:
-    """Keys only where the value changes, plus first and last frame.
+    """Keep keys only where the value changes, plus first and last frame.
 
-    Input keys cover every frame in [first_frame, last_frame]; output is a sorted
-    [[frame, value], ...] list with no consecutive duplicate values. Unkeyed frames
-    use `default` (e.g. 1.0 for Nine's scale channel).
+    Every frame in [first_frame, last_frame] must be present in `keys`; use
+    `held()` for sparse step curves instead. Unkeyed frames use `default`.
     """
     points: list[list] = []
     previous: float | None = None

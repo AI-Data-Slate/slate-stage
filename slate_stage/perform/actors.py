@@ -9,8 +9,11 @@ from __future__ import annotations
 import math
 
 from .channels import (
+    CHANNEL_SPECS,
     GRILLE_ATTACK_S,
     GRILLE_RELEASE_S,
+    JAW_EASE_FRAMES,
+    NINE_HOVER_AMPLITUDE,
     NINE_HOVER_PERIOD_S,
     NINE_JAW_SHAPES,
     NINE_PUSH_SCALE,
@@ -22,9 +25,28 @@ from .channels import (
     clamp,
     mood_for,
 )
-from .curves import compress, frame_at, phase
+from .curves import compress, ease_to, frame_at, held, phase
 
 REST_SPECS = {"jaw": "nine", "optic": "nine", "grille": "ferrum", "head_lift": "ferrum"}
+
+
+class ActorRules:
+    """Shared turn-boundary helpers for both actors."""
+
+    fps: int
+    lead: float
+    turns: list[dict]
+    first_frame: int
+    last_frame: int
+
+    def turn_starts(self) -> set[int]:
+        return {frame_at(t["start_s"], self.fps, self.lead) for t in self.turns}
+
+    def turn_ends(self) -> set[int]:
+        return {frame_at(t["end_s"], self.fps, self.lead) for t in self.turns}
+
+    def rest_frames(self) -> set[int]:
+        return self.turn_starts() | self.turn_ends() | {self.first_frame, self.last_frame}
 
 
 def envelope_at(env: list[float], rate: int, t: float) -> float:
@@ -87,7 +109,7 @@ def add_rest(
     keys[last_frame] = rest
 
 
-class NineActor:
+class NineActor(ActorRules):
     actor = "nine"
 
     def __init__(self, cues: dict):
@@ -107,21 +129,20 @@ class NineActor:
         self._ph = phase(self.actor)
 
     def jaw(self) -> list[list]:
-        """Jaw open 0..1 from Rhubarb shapes, 2-frame forward ease."""
+        """Jaw open 0..1 from Rhubarb shapes, 2-frame forward ease, held to next cue."""
         keys: dict[int, float] = {}
         previous = 0.0
         for vis in self.visemes:
             onset = frame_at(vis["t0"], self.fps, self.lead)
             target = NINE_JAW_SHAPES[vis["shape"]]
-            # The key at the onset frame carries the shape's target value.
-            keys[onset] = target
-            for offset in range(1, 3):
-                keys[onset + offset] = previous + (target - previous) * offset / 2
+            # Ease into the target: onset carries it; earlier frames ramp up.
+            ease_to(keys, onset, target, previous, JAW_EASE_FRAMES)
             previous = target
+        # Own-turn boundaries force rest; all other frames hold the last key.
         for turn in self.turns:
+            keys[frame_at(turn["start_s"], self.fps, self.lead)] = 0.0
             keys[frame_at(turn["end_s"], self.fps, self.lead)] = 0.0
-        add_rest(keys, self.first_frame, self.last_frame, self.actor, "jaw")
-        return compress(keys, self.first_frame, self.last_frame)
+        return held(keys, self.first_frame, self.last_frame)
 
     def optic(self) -> list[list]:
         keys = envelope_curve(
@@ -136,25 +157,28 @@ class NineActor:
             t = f / self.fps
             keys[f] = clamp(
                 "hover",
-                math.sin(2 * math.pi * t / NINE_HOVER_PERIOD_S + self._ph),
+                NINE_HOVER_AMPLITUDE
+                * math.sin(2 * math.pi * t / NINE_HOVER_PERIOD_S + self._ph),
                 self.actor,
             )
         return compress(keys, self.first_frame, self.last_frame)
 
     def tilt(self) -> list[list]:
         keys: dict[int, float] = {}
+        for turn in self.turns:
+            keys[frame_at(turn["start_s"], self.fps, self.lead)] = 0.0
+            keys[frame_at(turn["end_s"], self.fps, self.lead)] = 0.0
         for word in self.words:
-            keys[frame_at(word["t0"], self.fps, self.lead)] = clamp(
-                "tilt", NINE_TILT_DEG, self.actor
-            )
-        return compress(keys, self.first_frame, self.last_frame)
+            f = frame_at(word["t0"], self.fps, self.lead)
+            keys.setdefault(f, clamp("tilt", NINE_TILT_DEG, self.actor))
+        return held(keys, self.first_frame, self.last_frame)
 
     def push(self) -> list[list]:
-        keys: dict[int, float] = {}
+        keys: dict[int, float] = {self.first_frame: 1.0, self.last_frame: 1.0}
         for turn in self.turns:
-            keys[frame_at(turn["start_s"], self.fps, self.lead)] = 1.0
-            keys[frame_at(turn["end_s"], self.fps, self.lead)] = NINE_PUSH_SCALE
-        return compress(keys, self.first_frame, self.last_frame, default=1.0)
+            keys[frame_at(turn["start_s"], self.fps, self.lead)] = NINE_PUSH_SCALE
+            keys[frame_at(turn["end_s"], self.fps, self.lead)] = 1.0
+        return held(keys, self.first_frame, self.last_frame, rest=1.0)
 
     def build(self) -> dict[str, list[list]]:
         return {
@@ -166,7 +190,7 @@ class NineActor:
         }
 
 
-class FerrumActor:
+class FerrumActor(ActorRules):
     actor = "ferrum"
 
     def __init__(self, cues: dict, scene_emotions: dict[int, str] | None = None):
@@ -192,56 +216,73 @@ class FerrumActor:
 
     def head_lift(self) -> list[list]:
         keys: dict[int, float] = {}
+        for turn in self.turns:
+            keys[frame_at(turn["start_s"], self.fps, self.lead)] = 0.0
+            keys[frame_at(turn["end_s"], self.fps, self.lead)] = 0.0
         for word in self.words:
-            keys[frame_at(word["t0"], self.fps, self.lead)] = clamp(
-                "head_lift", 0.3, self.actor
-            )
-        add_rest(keys, self.first_frame, self.last_frame, self.actor, "head_lift")
-        return compress(keys, self.first_frame, self.last_frame)
+            if any(
+                word["t0"] < turn["start_s"] - 1e-6
+                for turn in self.turns
+                if word["turn"] == turn["i"]
+            ):
+                continue  # a cue before the actor's turn is not their speech
+            f = frame_at(word["t0"], self.fps, self.lead)
+            keys.setdefault(f, clamp("head_lift", 0.3, self.actor))
+        # The exact turn-start frame is rest even if a word onset rounds to it.
+        for turn in self.turns:
+            keys[frame_at(turn["start_s"], self.fps, self.lead)] = 0.0
+        return held(keys, self.first_frame, self.last_frame)
 
     def staff_tip(self) -> list[list]:
         keys: dict[int, float] = {}
         for turn in self.turns:
+            base = STAFF_TIP_MAX_DEG * 0.6
+            offset = mood_for(self.emotions.get(turn["i"])).get("staff_tip", 0.0)
             keys[frame_at(turn["start_s"], self.fps, self.lead)] = clamp(
-                "staff_tip", STAFF_TIP_MAX_DEG * 0.6, self.actor
+                "staff_tip", base + offset, self.actor
             )
-        return compress(keys, self.first_frame, self.last_frame)
+            keys[frame_at(turn["end_s"], self.fps, self.lead)] = 0.0
+        return held(keys, self.first_frame, self.last_frame)
 
     def staff_lift(self) -> list[list]:
         keys: dict[int, float] = {}
         for turn in self.turns:
+            base = STAFF_LIFT_MAX * 0.5
+            offset = mood_for(self.emotions.get(turn["i"])).get("staff_lift", 0.0)
             keys[frame_at(turn["start_s"], self.fps, self.lead)] = clamp(
-                "staff_lift", STAFF_LIFT_MAX * 0.5, self.actor
+                "staff_lift", base + offset, self.actor
             )
-        return compress(keys, self.first_frame, self.last_frame)
+            keys[frame_at(turn["end_s"], self.fps, self.lead)] = 0.0
+        return held(keys, self.first_frame, self.last_frame)
 
-    def _mood_offsets(self, channel: str) -> list[tuple[int, int, float]]:
-        """Mood intervals as [first_frame, last_frame, value] for one channel."""
-        intervals = []
-        for turn in self.turns:
-            emotion = self.emotions.get(turn["i"], "neutral")
-            value = mood_for(emotion).get(channel, 0.0)
-            intervals.append(
-                (
-                    frame_at(turn["start_s"], self.fps, self.lead),
-                    frame_at(turn["end_s"], self.fps, self.lead),
-                    clamp(channel, value, self.actor),
-                )
-            )
-        return intervals
+    def _mood_value(self, channel: str, turn: dict, frame: int, blink: float) -> float:
+        """Channel value at `frame` from the mood active for `turn`."""
+        emotion = self.emotions.get(turn["i"], "neutral")
+        value = CHANNEL_SPECS[self.actor][channel]["rest"] + mood_for(emotion).get(
+            channel, 0.0
+        )
+        if blink and frame / self.fps % 4.0 < 0.1:
+            value += blink
+        return clamp(channel, value, self.actor)
 
     def _mood_channel(self, channel: str, blink: float = 0.0) -> list[list]:
         keys: dict[int, float] = {}
-        intervals = self._mood_offsets(channel)
+        # Mood applies to the whole turn window, not just its start frame.
+        rest = CHANNEL_SPECS[self.actor][channel]["rest"]
         for f in range(self.first_frame, self.last_frame + 1):
-            value = 0.0
-            for lo, hi, offset in intervals:
-                if lo <= f <= hi:
-                    value = offset
-                    break
-            if blink and f / self.fps % 4.0 < 0.1:
-                value += blink
-            keys[f] = clamp(channel, value, self.actor)
+            turn = next(
+                (
+                    t
+                    for t in self.turns
+                    if frame_at(t["start_s"], self.fps, self.lead)
+                    <= f
+                    <= frame_at(t["end_s"], self.fps, self.lead)
+                ),
+                None,
+            )
+            keys[f] = (
+                self._mood_value(channel, turn, f, blink) if turn else rest
+            )
         return compress(keys, self.first_frame, self.last_frame)
 
     def monocle_iris(self) -> list[list]:
@@ -257,7 +298,7 @@ class FerrumActor:
         return self._mood_channel("servo_b")
 
     def head_tilt(self) -> list[list]:
-        return self._mood_channel("head_tilt", blink=0.0)
+        return self._mood_channel("head_tilt")
 
     def build(self) -> dict[str, list[list]]:
         return {
@@ -273,26 +314,31 @@ class FerrumActor:
         }
 
 
-def scene_emotions_from_scene(scene: dict) -> dict[int, str]:
-    """Map turn index -> mood for Ferrum beats whose emotion is a known mood."""
-    result: dict[int, str] = {}
+def scene_emotions_from_scene(scene: dict) -> dict[str, str]:
+    """Map beat start time -> mood for Ferrum beats with a known emotion.
+
+    Keys are scene-time seconds as floats. Beat indices are not turn indices
+    (scene files are sparse), so callers match by start time with tolerance.
+    """
+    result: dict[str, str] = {}
     for beat in scene.get("beats", []):
         if beat.get("actor_id") != "ferrum":
             continue
         actions = beat.get("actions") or {}
-        emotion = (actions.get("emotion") or "").lower()
-        # The scene's beat index is not the turn index; scene files are sparse.
-        # Use the beat's start time matched by the caller through `turn_index`.
-        result[beat.get("t_start", 0.0)] = emotion
+        emotion = (actions.get("emotion") or "").strip().lower()
+        # A YAML integer t_start is a time in seconds, never a turn index.
+        result[str(float(beat.get("t_start", 0.0)))] = emotion
     return result
 
 
 def build_performance(
-    cues: dict, emotions: dict[int, str] | dict[float, str] | None = None
+    cues: dict, emotions: dict | None = None
 ) -> dict:
     """Build performance.json v1 from cues + optional emotion windows.
 
-    `emotions` maps a turn index (int) or a scene time (float) to a mood name.
+    `emotions` maps a turn index (int) or a scene start time (float/str) to a
+    mood name. Times are matched to the nearest Ferrum turn start within
+    0.1 s so a beat a few frames off still selects its mood.
     """
     actors: dict[str, dict] = {}
     fps = cues["fps"]
@@ -305,13 +351,29 @@ def build_performance(
     if any(t["actor"] == "ferrum" for t in cues["turns"]):
         # Normalise time-keyed emotions to turn indices.
         turn_emotions: dict[int, str] = {}
+        ferrum_turns = [t for t in cues["turns"] if t["actor"] == "ferrum"]
         for key, value in (emotions or {}).items():
-            if isinstance(key, int):
+            if (
+                isinstance(key, int)
+                and not isinstance(key, bool)
+                and 0 <= key < len(cues["turns"])
+                and any(t["i"] == key for t in ferrum_turns)
+            ):
+                # An explicit int that names a Ferrum turn is an index; other
+                # integers (including YAML beat times) are treated as seconds.
                 turn_emotions[key] = value
-            else:
-                for turn in cues["turns"]:
-                    if turn["actor"] == "ferrum" and abs(turn["start_s"] - key) < 1e-6:
-                        turn_emotions[turn["i"]] = value
+                continue
+            try:
+                t_key = float(key)
+            except (TypeError, ValueError):
+                continue
+            best = min(
+                ferrum_turns,
+                key=lambda t: abs(t["start_s"] - t_key),
+                default=None,
+            )
+            if best is not None and abs(best["start_s"] - t_key) <= 0.1:
+                turn_emotions[best["i"]] = str(value).strip().lower()
         ferrum = FerrumActor(cues, turn_emotions)
         if ferrum.first_frame <= ferrum.last_frame:
             actors["ferrum"] = ferrum.build()

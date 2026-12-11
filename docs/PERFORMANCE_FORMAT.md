@@ -36,7 +36,7 @@ may move at any time.
 
 | Channel | Unit | Rest | Range / rule |
 |---|---|---|---|
-| `jaw` | 0..1 open | 0.0 | Rhubarb shape table: X/A=0.0, B=0.25, C=0.5, D=1.0, E=0.6, F=0.3, G=0.2, H=0.45; 2-frame ease. The key at each cue's onset frame carries the shape's target value (the sync gate checks these onsets). |
+| `jaw` | 0..1 open | 0.0 | Rhubarb shape table: X/A=0.0, B=0.25, C=0.5, D=1.0, E=0.6, F=0.3, G=0.2, H=0.45; 2-frame forward ease (onset carries the target, ramp lands on it) and the value is held until the next cue or turn boundary. The sync gate checks these onsets. |
 | `optic` | 0..1 intensity | 0.0 | Envelope (RMS) with 80 ms attack and 250 ms release; 0 outside own turns. |
 | `hover` | units bob | 0.0 | Deterministic sine, period 2.4 s, phase from a stable hash of the actor id. |
 | `tilt` | degrees | 0.0 | Accents at Whisper word onsets; clamped to ±5°. |
@@ -48,8 +48,8 @@ may move at any time.
 |---|---|---|---|
 | `grille` | 0..1 fill | 0.0 | Envelope with 80 ms attack / 250 ms release; bottom slat up; 0 outside own turns. |
 | `head_lift` | 0..1 lift | 0.0 | Accent at Whisper word onsets; 0 outside own turns. |
-| `staff_tip` | degrees | 0.0 | ±1.2° max. |
-| `staff_lift` | fraction | 0.0 | 0..0.018 (1.8%) max. |
+| `staff_tip` | degrees | 0.0 | ±1.2° max; `alarm` pulls the staff in (offset applied within the clamp). |
+| `staff_lift` | fraction | 0.0 | 0..0.018 (1.8%) max; `alarm` pulls the staff in. |
 | `monocle_iris` | 0..1 openness | 0.7 neutral | Blink dips by 0.5; alarm widens, droop narrows. |
 | `monocle_lid` | 0..1 closed | 0.0 | Blink raises by 0.5; smug/droop hold half-lid. |
 | `servo_a` | degrees | 0.0 | ±8° max. |
@@ -69,7 +69,9 @@ Mood presets (additive offsets from neutral, clamped per channel) from
 ## API
 
 - `slate_stage.perform.build_performance(cues, emotions=None)` — pure dict → dict builder.
-  `emotions` maps turn index (int) or scene start time (float) to a mood name.
+  `emotions` maps turn index (int) or scene start time (float/str seconds) to a mood name;
+  times are matched within 0.1 s and YAML integer times are never read as indices.
+- `slate_stage.perform.scene_emotions_from_scene(scene)` — map Ferrum beat start times (float seconds) to emotions.
 - `slate_stage.perform.channels` — clamp constants, channel units/ranges, shape table, moods.
 - `slate_stage.perform.curves` — frame conversion, envelope easing, key compression.
 - `slate_stage.perform.actors` — the two actor rule sets.

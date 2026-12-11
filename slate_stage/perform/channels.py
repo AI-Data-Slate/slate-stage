@@ -24,6 +24,7 @@ OPTIC_RELEASE_S = 0.25
 NINE_TILT_DEG = 2.5  # accent amplitude, clamped against the limit below
 NINE_PUSH_SCALE = 1.05
 NINE_HOVER_PERIOD_S = 2.4
+NINE_HOVER_AMPLITUDE = 0.5  # equals the hover clamp, so the bob never flat-tops
 
 # Ferrum (ADEPT)
 HEAD_TILT_MAX_DEG = 5.0

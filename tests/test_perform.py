@@ -9,6 +9,7 @@ from pathlib import Path
 
 from slate_stage.cues import build_cues
 from slate_stage.perform import build_performance, clamp, mood_for
+from slate_stage.perform.actors import scene_emotions_from_scene
 from slate_stage.perform.channels import (
     CHANNEL_SPECS,
     HEAD_TILT_MAX_DEG,
@@ -80,8 +81,11 @@ def test_onset_frame_carries_shape_target(tmp_path):
 
 
 def test_clamps_fuzz_extremes():
+    import random
+
+    rng = random.Random(20261211)
     for _ in range(100):
-        huge = 1e12
+        huge = rng.choice([1e6, 1e12, 1e100, -1e12, float("inf"), float("-inf")])
         assert clamp("head_tilt", huge, "ferrum") <= HEAD_TILT_MAX_DEG
         assert clamp("head_tilt", -huge, "ferrum") >= -HEAD_TILT_MAX_DEG
         assert clamp("staff_tip", huge, "ferrum") <= STAFF_TIP_MAX_DEG
@@ -169,3 +173,106 @@ def test_first_and_last_key_present(tmp_path):
             assert points, (actor, name)
             assert all(isinstance(p, list) and len(p) == 2 for p in points)
             assert all(a[0] < b[0] for a, b in zip(points, points[1:], strict=False))
+
+
+def test_jaw_holds_shape_until_next_onset(tmp_path):
+    cues = make_cues(tmp_path)
+    nine = build_performance(cues)["actors"]["nine"]
+    visemes = sorted(
+        (v for v in cues["visemes"] if v["actor"] == "nine"), key=lambda v: v["t0"]
+    )
+    fps, lead = cues["fps"], cues["lead_s"]
+    for vis in visemes:
+        onset = frame_at(vis["t0"], fps, lead)
+        assert value_at(nine["jaw"], onset) == NINE_JAW_SHAPES[vis["shape"]]
+    # A frame inside a later turn holds the last shape, not an instant drop.
+    first_turn_end = next(t["end_s"] for t in cues["turns"] if t["actor"] == "nine")
+    second_turn = next(
+        t for t in cues["turns"] if t["actor"] == "nine" and t["start_s"] > first_turn_end
+    )
+    mid_turn = (second_turn["start_s"] + second_turn["end_s"]) / 2
+    mid = frame_at(mid_turn, fps, lead)
+    last_shape = max(
+        (v for v in visemes if v["t0"] <= mid_turn), key=lambda v: v["t0"]
+    )
+    assert value_at(nine["jaw"], mid) == NINE_JAW_SHAPES[last_shape["shape"]]
+
+
+def test_onset_ease_is_a_ramp_not_a_sawtooth(tmp_path):
+    cues = make_cues(tmp_path)
+    nine = build_performance(cues)["actors"]["nine"]
+    vis = next(v for v in cues["visemes"] if v["actor"] == "nine" and v["shape"] == "D")
+    onset = frame_at(vis["t0"], cues["fps"], cues["lead_s"])
+    before = value_at(nine["jaw"], onset - 1)
+    at = value_at(nine["jaw"], onset)
+    after = value_at(nine["jaw"], onset + 1)
+    assert before < at == NINE_JAW_SHAPES["D"]
+    assert after == at  # ease completed at the onset; no dip afterwards
+
+
+def test_push_active_during_turn_and_rest_after(tmp_path):
+    cues = make_cues(tmp_path)
+    nine = build_performance(cues)["actors"]["nine"]
+    turn = next(t for t in cues["turns"] if t["actor"] == "nine")
+    start = frame_at(turn["start_s"], cues["fps"], cues["lead_s"])
+    end = frame_at(turn["end_s"], cues["fps"], cues["lead_s"])
+    assert value_at(nine["push"], start) == 1.05
+    assert value_at(nine["push"], (start + end) // 2) == 1.05
+    assert value_at(nine["push"], min(end + 1, nine["push"][-1][0])) == 1.0
+    assert nine["push"][-1][1] == 1.0
+
+
+def test_monocle_iris_rest_blink_and_moods(tmp_path):
+    cues = make_cues(tmp_path)
+    neutral = build_performance(cues)["actors"]["ferrum"]
+    assert value_at(neutral["monocle_iris"], neutral["monocle_iris"][0][0]) == 0.7
+    assert any(v < 0.7 for _, v in neutral["monocle_iris"])  # blink dips visible
+    alarm = build_performance(cues, {1: "alarm"})["actors"]["ferrum"]
+    droop = build_performance(cues, {1: "droop"})["actors"]["ferrum"]
+    assert max(v for _, v in alarm["monocle_iris"]) > 0.7
+    assert min(v for _, v in droop["monocle_iris"]) < 0.7
+    # Alarm's staff offsets are applied even though staff_lift is clamped at 0.
+    staff = build_performance(cues, {1: "alarm"})["actors"]["ferrum"]["staff_tip"]
+    baseline = next(v for f, v in neutral["staff_tip"] if f == staff[0][0])
+    assert staff[0][1] < baseline  # alarm pulls the staff in
+
+
+def test_scene_emotion_time_mapping(tmp_path):
+    cues = make_cues(tmp_path)
+    scene = {
+        "beats": [
+            {
+                "actor_id": "ferrum",
+                "t_start": cues["turns"][1]["start_s"] + 0.05,
+                "actions": {"emotion": "ALARM"},
+            },
+            {"actor_id": "nine", "t_start": 0.0, "actions": {"emotion": "smug"}},
+        ]
+    }
+    emotions = scene_emotions_from_scene(scene)
+    perf = build_performance(cues, emotions)
+    turn = cues["turns"][1]
+    frame = frame_at(turn["start_s"], cues["fps"], cues["lead_s"])
+    assert value_at(perf["actors"]["ferrum"]["servo_b"], frame) > 0.0
+    # A YAML integer beat time must be treated as seconds, not a turn index.
+    int_scene = {"beats": [{"actor_id": "ferrum", "t_start": 1, "actions": {"emotion": "alarm"}}]}
+    int_emotions = scene_emotions_from_scene(int_scene)
+    assert list(int_emotions) == ["1.0"]
+
+
+def test_speech_channels_rest_in_gaps(tmp_path):
+    cues = make_cues(tmp_path)
+    perf = build_performance(cues)
+    turns = sorted(cues["turns"], key=lambda t: t["start_s"])
+    for actor, channels in perf["actors"].items():
+        own = [t for t in turns if t["actor"] == actor]
+        for name, spec in CHANNEL_SPECS[actor].items():
+            if not spec["speech"]:
+                continue
+            points = channels[name]
+            for a, b in zip(own, own[1:], strict=False):
+                if a["actor"] != b["actor"]:
+                    continue
+                gap = frame_at((a["end_s"] + b["start_s"]) / 2, cues["fps"], cues["lead_s"])
+                if points[0][0] <= gap <= points[-1][0]:
+                    assert value_at(points, gap) == spec["rest"], (actor, name, gap)
