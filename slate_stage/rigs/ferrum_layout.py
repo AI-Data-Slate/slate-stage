@@ -148,16 +148,24 @@ def plan_layout(rig: dict, variant: str = "staff") -> FerrumLayout:
     if not isinstance(rig, dict) or "points" not in rig:
         raise ValueError("Ferrum layout needs a warp rig JSON object")
 
+    grille_box = rig["boxes"]["grille"]
     pivots: dict[str, tuple[float, float]] = {
         "body": (50.0, float(rig["levels"]["hem"])),
         "head": _point(rig, "neck"),
         "monocle_iris": _point(rig, "monocle"),
-        "monocle_lid": _point(rig, "monocle"),
         "servo_upper": _point(rig, "servo_mount"),
         "servo_lower": _point(rig, "servo_elbow"),
         "candle": _point(rig, "flame"),
         "flame": _point(rig, "flame"),
-        "grille": (50.0, float(rig["levels"]["shoulders"])),
+        # Grille fill grows from the bottom slat upward; pivot at box bottom.
+        "grille": ((grille_box[0] + grille_box[2]) / 2.0, grille_box[3]),
+        # The lid closes downward from the top of the monocle crop.
+        "monocle_lid": (
+            _point(rig, "monocle")[0],
+            _point(rig, "monocle")[1]
+            - float(rig.get("sizes", {}).get("monocle_rim", 2.54)) / 2
+            - FEATHER_PCT,
+        ),
     }
     cards: list[Card] = [
         Card("body", (0.0, 0.0, 100.0, 100.0), "body", _order_index("body")),
@@ -210,10 +218,22 @@ def plan_layout(rig: dict, variant: str = "staff") -> FerrumLayout:
     ]
     if variant == "staff":
         pivots["staff"] = _point(rig, "staff_butt")
+        # The staff chain in the warp JSON only marks the hand joint; the
+        # authored shaft runs from staff_butt to the arm/sleeve points. Cover
+        # all of them so the entire staff moves with the staff bone.
+        staff_span = _chain_bounds(rig, "staff_arm", 6.0)
+        sleeve_span = _chain_bounds(rig, "staff_sleeve", 6.0)
+        butt_x, butt_y = pivots["staff"]
+        staff_crop = (
+            min(staff_span[0], sleeve_span[0], butt_x - 6.0),
+            min(staff_span[1], sleeve_span[1], butt_y - 6.0),
+            max(staff_span[2], sleeve_span[2], butt_x + 6.0),
+            min(100.0, max(staff_span[3], sleeve_span[3], butt_y + 6.0)),
+        )
         cards.append(
             Card(
                 "staff",
-                _chain_bounds(rig, "staff_arm", 6.0),
+                staff_crop,
                 "staff",
                 _order_index("staff"),
                 "staff_tip",

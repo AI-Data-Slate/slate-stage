@@ -115,6 +115,7 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     bpy.context.collection.objects.link(root)
     root["slate_rig"] = "adept_v3"
     root["ferrum_variant"] = chosen
+    root["ferrum_height_m"] = height_m
 
     # One armature in the card plane (XZ), with one bone per moving card.
     arm_data = bpy.data.armatures.new(f"{actor}_armature")
@@ -149,13 +150,20 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         )
         if obj is None:
             continue
-        # BONE parenting supplies the bone transform; do NOT overwrite
-        # matrix_parent_inverse — that would cancel the authored placement
-        # and stack every card at the armature origin (verified in GLB).
-        # The Blender-side probe asserts cards stay upright at rest.
+        # Bone parenting supplies the bone transform; cancel the bone's rest
+        # matrix so the authored XZ mesh stays upright at rest. Without this
+        # the bone's local +Y (world +Z) maps mesh local Z into depth and the
+        # cards lie flat on the ground (reviewer round 2 blocker).
         obj.parent = arm
         obj.parent_type = "BONE"
         obj.parent_bone = card.pivot_name
+        # BONE-parented children are evaluated from the bone tail in bone
+        # space. Cancel the rest matrix and the tail offset so the authored
+        # XZ mesh stays upright and at its exact rest position; bone deltas
+        # (rotation/lift) still move the card about its pivot.
+        bone = arm.data.bones[card.pivot_name]
+        obj.matrix_parent_inverse = bone.matrix_local.inverted()
+        obj.location = (0.0, -bone.length, 0.0)
         obj["slate_card"] = card.name
         obj["slate_channel"] = card.channel or ""
         obj["ferrum_z"] = card.z_order
@@ -269,13 +277,33 @@ def _apply_interpolation(root) -> None:
     arm_name = root.get("ferrum_armature") if hasattr(root, "get") else None
     objects = [obj for obj in (_bpy_objects().get(arm_name),) if obj]
     objects.append(root)
+    overlay_names = _overlay_names(root)
     for obj in objects:
         animation = getattr(obj, "animation_data", None)
         action = getattr(animation, "action", None) if animation else None
-        if action is None:
+        if action is not None:
+            for curve in _action_curves(action):
+                _set_interpolation(curve, "CONSTANT")
+    # Node socket keys live on the material's node tree, not the material.
+    for name in overlay_names:
+        overlay = _bpy_objects().get(name)
+        if overlay is None:
             continue
-        for curve in _action_curves(action):
-            _set_interpolation(curve, "CONSTANT")
+        overlay_animation = getattr(overlay, "animation_data", None)
+        overlay_action = (
+            getattr(overlay_animation, "action", None) if overlay_animation else None
+        )
+        if overlay_action is not None:
+            for curve in _action_curves(overlay_action):
+                _set_interpolation(curve, "CONSTANT")
+        for material in getattr(getattr(overlay, "data", None), "materials", ()):
+            tree = getattr(material, "node_tree", None)
+            animation = getattr(tree, "animation_data", None) if tree else None
+            action = getattr(animation, "action", None) if animation else None
+            if action is None:
+                continue
+            for curve in _action_curves(action):
+                _set_interpolation(curve, "CONSTANT")
 
 
 def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> None:
@@ -319,6 +347,33 @@ def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> 
                 for frame, value in keyed_frames:
                     iris.hide_render = value >= 0.95
                     iris.keyframe_insert(data_path="hide_render", frame=frame)
+
+
+def _key_overlay_scale(root, channel: str, keyed_frames: list[tuple[int, float]]) -> None:
+    """Key the overlay card's scale (a GLB-exportable facial performance channel).
+
+    Grille fill grows from the bottom slat up, the lid covers the eye downward
+    from the top, and the iris opens/closes about the monocle centre. Object
+    scale survives the production GLB export; material sockets alone do not.
+    """
+    names = _overlay_names(root)
+    if not names:
+        return
+    objects = _bpy_objects()
+    for name in names:
+        obj = objects.get(name)
+        if obj is None or obj.get("ferrum_emission_channel") != channel:
+            continue
+        for frame, value in keyed_frames:
+            if channel == "grille":
+                scale = (1.0, 1.0, max(value, 1e-4))
+            elif channel == "monocle_iris":
+                s = 0.5 + 0.5 * value
+                scale = (s, 1.0, s)
+            else:  # monocle_lid
+                scale = (1.0, 1.0, max(value, 1e-4))
+            obj.scale = scale
+            obj.keyframe_insert(data_path="scale", frame=frame)
 
 
 def bake(
@@ -367,22 +422,28 @@ def bake(
             bone_name = next(name for name, ch in _BONE_LIFT.items() if ch == channel)
             if bone_name == "staff" and not is_staff:
                 continue
+            # staff_lift is documented as a fraction of character height,
+            # not metres. Scale by the rig height so 0.018 == 1.8% of 2.2 m.
+            try:
+                height_m = float(root.get("ferrum_height_m", 2.2))
+            except AttributeError:
+                height_m = 2.2
             for frame, value in keyed_frames:
-                # staff_lift is 0..0.018 fraction of character height in the
-                # channel spec; scale to a visible world offset (m).
-                _set_lift(root, bone_name, value, frame)
+                _set_lift(root, bone_name, value * height_m, frame)
 
         # Emission/overlay channels and head_lift are also exposed as custom
         # properties for the director/QA inspector, but the visible motion is
         # keyed on bones below (no drivers, no orphan properties).
         final = keyed_frames[-1][1] if keyed_frames else float(rest)
-        root[f"{_PROP_PREFIX}{channel}"] = final
-        for frame, _value in keyed_frames:
+        for frame, value in keyed_frames:
+            root[f"{_PROP_PREFIX}{channel}"] = value
             root.keyframe_insert(
-                data_path=f'[\"{_PROP_PREFIX}{channel}\"]', frame=frame
+                data_path=f'["{_PROP_PREFIX}{channel}"]', frame=frame
             )
+        root[f"{_PROP_PREFIX}{channel}"] = final
         if channel in ("grille", "monocle_iris", "monocle_lid"):
             _key_emission(root, channel, keyed_frames)
+            _key_overlay_scale(root, channel, keyed_frames)
 
     # head_lift is a speech channel: word onsets lift the head and shorten
     # the visible hem. Both must reach bones, not just an orphan property.
