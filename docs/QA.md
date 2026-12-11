@@ -48,12 +48,15 @@ Workflow for agents iterating on a scene before any full render.
    Checks: (1) every Rhubarb viseme's jaw target lands within `--tolerance-frames`
    (default 1) of `round((t0 + lead_s) * fps)` — the baked step curve's held value counts,
    and visemes colliding on one frame accept any colliding shape's target; (2) speech
-   channels (Nine `jaw`, Ferrum `grille`/`head_lift`) stay at rest outside their actor's
-   turns with a 2-frame ease allowance (idle channels exempt); (3) speaker glow rises
-   within ~80 ms (+1 frame) of each own turn's speech start and decays within ~250 ms
-   (+1 frame) after speech end (Nine `optic`, Ferrum `grille`); (4) each turn has at least
-   one non-X viseme or non-zero grille value, catching dropped turns. `words.json` is
-   never used here: Rhubarb is the sync reference. One reason per line on failure,
+   channels (Nine `jaw`/`optic`, Ferrum `grille`/`head_lift`) stay at rest outside their actor's
+   turns with a 2-frame ease allowance (idle channels exempt); checks 2 and 3 sample the
+   *baked* curve frame by frame, so a value held non-zero with no key in the gap still fails;
+   (3) speaker glow rises within ~80 ms (+1 frame) of each own turn's speech start and decays
+   within ~250 ms (+1 frame) after speech end (Nine `optic`, Ferrum `grille`); (4) each turn has at least
+   one non-X viseme or non-zero grille value in the performance, catching dropped turns. `words.json` is
+   never used here: Rhubarb is the sync reference. Exit 2 (with `input error:` on stderr)
+   means bad input: wrong/missing fields, a malformed channel curve, or `fps` that
+   disagrees between cues and performance. One reason per line on failure,
    naming the turn and time. See [`CUES_FORMAT.md`](CUES_FORMAT.md) and
    [`PERFORMANCE_FORMAT.md`](PERFORMANCE_FORMAT.md) for the input formats.
 

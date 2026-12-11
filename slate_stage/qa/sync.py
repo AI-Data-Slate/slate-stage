@@ -5,17 +5,24 @@ CLI: python -m slate_stage.qa.sync <cues.json> <performance.json>
 Exit 0 = pass, 1 = fail (one reason per line), 2 = bad input.
 
 Checks:
-  1. Every Rhubarb viseme of a mouth actor (a cast member with a ``jaw`` channel)
-     carries the shape's target jaw value within +-tolerance frames of its
-     quantised onset. The step curve's held value counts: it is what the
-     director bakes. Rhubarb is the sync reference; words.json is not used.
-  2. Speech channels (Nine jaw; Ferrum grille/head_lift) stay at rest outside
-     their actor's turns, with a 2-frame ease allowance. Idle channels exempt.
+  1. Every Rhubarb viseme of the lip-synced actor (a cast member with a
+     ``jaw`` channel) carries the shape's target jaw value within
+     +-tolerance frames of its quantised onset. The step curve's held value
+     counts: it is what the director bakes. Rhubarb is the sync reference;
+     words.json is not used.
+  2. Speech channels (Nine jaw/optic; Ferrum grille/head_lift) stay at rest
+     outside their actor's turns, with a 2-frame ease allowance. The check
+     samples the *baked* curve at every frame, not just at the explicit keys,
+     so a held non-zero value past a turn end is caught. Idle channels exempt.
   3. Speaker glow (Nine optic, Ferrum grille) rises within ~80 ms (+1 frame)
      of each own turn's speech start and decays within ~250 ms (+1 frame)
-     after speech end.
+     after speech end, sampled frame by frame.
   4. Every turn has at least one non-X viseme (Nine) or non-zero grille value
-     (Ferrum) inside its window, so dropped turns are caught.
+     (Ferrum) inside its window, checked against the performance, so dropped
+     turns are caught.
+
+Inputs are schema-checked first: malformed JSON, wrong version, a missing
+key or mismatched fps exits 2 with an input-error reason instead of raising.
 """
 
 from __future__ import annotations
@@ -40,6 +47,9 @@ JAW_SHAPES: dict[str, float] = {
     "G": 0.2,
     "H": 0.45,
 }
+# Actors with a jaw channel are the lip-synced ones; the cast with jaw drives
+# viseme onsets. Kept as a named constant so the rule is documented, not magic.
+MOUTH_ACTOR = "nine"
 SPEECH_CHANNELS: dict[str, tuple[str, ...]] = {
     "nine": ("jaw", "optic"),
     "ferrum": ("grille", "head_lift"),
@@ -49,6 +59,12 @@ EASE_FRAMES = 2
 ATTACK_S = 0.08
 RELEASE_S = 0.25
 PLAIN_TOLERANCE = 1e-6
+
+CUE_REQUIRED = {"fps", "lead_s", "turns", "visemes"}
+TURN_REQUIRED = {
+    "i", "actor", "start_s", "end_s", "speech_start_s", "speech_end_s"
+}
+VISEME_REQUIRED = {"actor", "shape", "t0"}
 
 
 def value_at(points: list[list], frame: int) -> float | None:
@@ -66,6 +82,21 @@ def value_at(points: list[list], frame: int) -> float | None:
     return value
 
 
+def sample_channel(points: list[list], lo: int, hi: int) -> list[float]:
+    """Baked step-curve value for every frame in [lo, hi] (inclusive).
+
+    Frames outside the curve's span are skipped. Sampling the held value rather
+    than the explicit keys is what catches a value that stays non-zero with no
+    key in the window.
+    """
+    out: list[float] = []
+    for frame in range(lo, hi + 1):
+        v = value_at(points, frame)
+        if v is not None:
+            out.append(v)
+    return out
+
+
 def frame_at(time_s: float, fps: int, lead: float) -> int:
     """Video frame for a scene-audio time (same rounding as the builder)."""
     return round((time_s + lead) * fps)
@@ -75,13 +106,88 @@ def _turn_label(turn: dict) -> str:
     return f"turn {turn['i']} ({turn['actor']} @ {turn['start_s']:.3f}s)"
 
 
-def check_onsets(
-    cues: dict, perf: dict, tolerance: int
-) -> GateResult:
+def validate_inputs(cues: object, perf: object) -> str | None:
+    """Return an input-error reason, or None when both documents are usable.
+
+    Catches the structural problems (missing keys, wrong types) that would
+    otherwise raise deep inside the checks and surface as a traceback instead
+    of the documented exit 2.
+    """
+    if not isinstance(cues, dict):
+        return "cues.json must be a JSON object"
+    if not isinstance(perf, dict):
+        return "performance.json must be a JSON object"
+    if cues.get("version") != 1:
+        return "cues.json must be version 1"
+    if perf.get("version") != 1:
+        return "performance.json must be version 1"
+    for key in CUE_REQUIRED:
+        if key not in cues:
+            return f"cues.json missing {key!r}"
+    fps, lead = cues["fps"], cues["lead_s"]
+    if not isinstance(fps, int) or isinstance(fps, bool) or fps < 1:
+        return "cues.json 'fps' must be a positive integer"
+    if not isinstance(lead, (int, float)) or isinstance(lead, bool):
+        return "cues.json 'lead_s' must be a number"
+    if not isinstance(cues["turns"], list) or not isinstance(cues["visemes"], list):
+        return "cues.json 'turns' and 'visemes' must be lists"
+    if "actors" not in perf or not isinstance(perf["actors"], dict):
+        return "performance.json missing 'actors' object"
+    if "fps" not in perf:
+        return "performance.json missing 'fps'"
+    if perf["fps"] != fps:
+        return (
+            f"fps mismatch: cues fps={fps} performance fps={perf['fps']} "
+            f"(frames are mapped with the cues fps)"
+        )
+    for turn in cues["turns"]:
+        if not isinstance(turn, dict):
+            return "cues.json turns must be objects"
+        for key in TURN_REQUIRED:
+            if key not in turn:
+                return f"cues.json turn {turn.get('i')!r} missing {key!r}"
+        for key in ("i",):
+            if not isinstance(turn[key], int) or isinstance(turn[key], bool):
+                return f"cues.json turn {key!r} must be an integer"
+        if not isinstance(turn["actor"], str):
+            return "cues.json turn 'actor' must be a string"
+        for key in ("start_s", "end_s", "speech_start_s", "speech_end_s"):
+            if not isinstance(turn[key], (int, float)) or isinstance(turn[key], bool):
+                return f"cues.json turn {key!r} must be a number"
+    for vis in cues["visemes"]:
+        if not isinstance(vis, dict):
+            return "cues.json visemes must be objects"
+        for key in VISEME_REQUIRED:
+            if key not in vis:
+                return f"cues.json viseme missing {key!r}"
+        if not isinstance(vis["actor"], str) or not isinstance(vis["shape"], str):
+            return "cues.json viseme 'actor' and 'shape' must be strings"
+        if not isinstance(vis["t0"], (int, float)) or isinstance(vis["t0"], bool):
+            return "cues.json viseme 't0' must be a number"
+    for actor, channels in perf["actors"].items():
+        if not isinstance(channels, dict):
+            return f"performance.json actor {actor!r} must be an object"
+        for channel, points in channels.items():
+            if not isinstance(points, list) or not all(
+                isinstance(p, list) and len(p) == 2
+                and isinstance(p[0], int) and not isinstance(p[0], bool)
+                and isinstance(p[1], (int, float)) and not isinstance(p[1], bool)
+                for p in points
+            ):
+                return (
+                    f"performance.json {actor}.{channel} must be a list of "
+                    f"[frame:int, value:number]"
+                )
+    if not cues["turns"]:
+        return "cues.json must contain at least one turn"
+    return None
+
+
+def check_onsets(cues: dict, perf: dict, tolerance: int) -> GateResult:
     """Every Rhubarb viseme onset lands within `tolerance` frames on the jaw curve."""
     res = GateResult()
     fps, lead = cues["fps"], cues["lead_s"]
-    jaw = perf["actors"].get("nine", {}).get("jaw", [])
+    jaw = perf["actors"].get(MOUTH_ACTOR, {}).get("jaw", [])
     # Two Rhubarb visemes can quantise to the same frame. Ticket 3's builder
     # lets the later "real onset" win that frame, so the earlier shape's target
     # is not simultaneously representable. Group those onsets and accept any
@@ -89,12 +195,12 @@ def check_onsets(
     # +-tolerance timing window (no tolerance loosened).
     onset_shapes: dict[int, set[str]] = {}
     for other in cues["visemes"]:
-        if other["actor"] == "nine" and other["shape"] in JAW_SHAPES:
+        if other["actor"] == MOUTH_ACTOR and other["shape"] in JAW_SHAPES:
             onset_shapes.setdefault(frame_at(other["t0"], fps, lead), set()).add(
                 other["shape"]
             )
     for vis in cues["visemes"]:
-        if vis["actor"] != "nine":
+        if vis["actor"] != MOUTH_ACTOR:
             continue  # only cast members with a jaw channel are lip-synced
         shape = vis["shape"]
         target = JAW_SHAPES.get(shape)
@@ -123,12 +229,12 @@ def check_onsets(
                 (
                     t
                     for t in cues["turns"]
-                    if t["actor"] == "nine"
+                    if t["actor"] == MOUTH_ACTOR
                     and t["start_s"] - 1e-6 <= vis["t0"] <= t["end_s"] + 1e-6
                 ),
                 None,
             )
-            where = _turn_label(turn) if turn else f"nine @ {vis['t0']:.3f}s"
+            where = _turn_label(turn) if turn else f"{MOUTH_ACTOR} @ {vis['t0']:.3f}s"
             actual = value_at(jaw, onset)
             res.fail(
                 f"viseme: {where} t={vis['t0']:.3f}s shape={shape} target={target} "
@@ -139,31 +245,49 @@ def check_onsets(
 
 
 def check_speech_rest(cues: dict, perf: dict) -> GateResult:
-    """Speech channels may not depart from rest outside their actor's turns."""
+    """Speech channels may not depart from rest outside their actor's turns.
+
+    Samples the baked step curve frame by frame, so a value held non-zero past
+    a turn end is caught even when no key exists in the gap.
+    """
     res = GateResult()
     fps, lead = cues["fps"], cues["lead_s"]
+    all_frames = [frame_at(t["start_s"], fps, lead) for t in cues["turns"]] + [
+        frame_at(t["end_s"], fps, lead) for t in cues["turns"]
+    ]
+    span_lo, span_hi = min(all_frames), max(all_frames)
     for actor, channels in SPEECH_CHANNELS.items():
         own = [t for t in cues["turns"] if t["actor"] == actor]
-        if not own:
-            continue
         for channel in channels:
             points = perf["actors"].get(actor, {}).get(channel, [])
             if not points:
-                res.fail(f"rest: {actor}.{channel} channel missing from performance")
+                # An actor with no turns is legitimately absent; only flag when
+                # the performance actually carries the actor.
+                if actor in perf["actors"]:
+                    res.fail(f"rest: {actor}.{channel} channel missing from performance")
                 continue
-            for frame, value in points:
-                t = frame / fps - lead
-                inside = any(
-                    turn["start_s"] - EASE_FRAMES / fps <= t <= turn["end_s"] + EASE_FRAMES / fps
-                    for turn in own
+            # Union of turn windows widened by the ease allowance, as frames.
+            allowed: list[tuple[int, int]] = [
+                (
+                    frame_at(t["start_s"], fps, lead) - EASE_FRAMES,
+                    frame_at(t["end_s"], fps, lead) + EASE_FRAMES,
                 )
-                if inside or abs(value) <= PLAIN_TOLERANCE:
+                for t in own
+            ]
+            for frame in range(span_lo, span_hi + 1):
+                value = value_at(points, frame)
+                if value is None or abs(value) <= PLAIN_TOLERANCE:
                     continue
+                if any(lo <= frame <= hi for lo, hi in allowed):
+                    continue
+                t = frame / fps - lead
                 turn = next(
                     (
                         tr
                         for tr in own
-                        if tr["start_s"] <= t <= tr["end_s"]
+                        if tr["start_s"] - EASE_FRAMES / fps
+                        <= t
+                        <= tr["end_s"] + EASE_FRAMES / fps
                     ),
                     None,
                 )
@@ -176,7 +300,11 @@ def check_speech_rest(cues: dict, perf: dict) -> GateResult:
 
 
 def check_glow(cues: dict, perf: dict) -> GateResult:
-    """Speaker glow rises at speech start and decays within the release window."""
+    """Speaker glow rises at speech start and decays within the release window.
+
+    Samples the baked curve frame by frame (not just explicit keys), so a glow
+    held high past speech end is caught even with no key in the window.
+    """
     res = GateResult()
     fps, lead = cues["fps"], cues["lead_s"]
     for turn in cues["turns"]:
@@ -194,8 +322,8 @@ def check_glow(cues: dict, perf: dict) -> GateResult:
         attack_hi = start + 1
         rise = [
             v
-            for f, v in points
-            if attack_lo <= f <= attack_hi and v > PLAIN_TOLERANCE
+            for v in sample_channel(points, attack_lo, attack_hi)
+            if v > PLAIN_TOLERANCE
         ]
         if not rise:
             res.fail(
@@ -203,7 +331,7 @@ def check_glow(cues: dict, perf: dict) -> GateResult:
                 f"80ms (+1 frame) of speech start {turn['speech_start_s']:.3f}s"
             )
         release_hi = frame_at(turn["speech_end_s"] + RELEASE_S, fps, lead) + 1
-        tail = [v for f, v in points if end <= f <= release_hi]
+        tail = sample_channel(points, end, release_hi)
         if tail and min(tail) > PLAIN_TOLERANCE:
             res.fail(
                 f"glow: {_turn_label(turn)} {actor}.{channel} does not decay within "
@@ -213,17 +341,22 @@ def check_glow(cues: dict, perf: dict) -> GateResult:
 
 
 def check_turn_content(cues: dict, perf: dict) -> GateResult:
-    """No dropped turns: each turn drives a viseme or non-zero grille value."""
+    """No dropped turns: each turn drives a viseme or non-zero grille value.
+
+    The Nine check reads the performance jaw curve inside the turn window, so a
+    dropped turn (no jaw movement in the map) is caught directly, not only via
+    the onset check.
+    """
     res = GateResult()
     fps, lead = cues["fps"], cues["lead_s"]
     for turn in cues["turns"]:
         actor = turn["actor"]
         start, end = turn["start_s"], turn["end_s"]
-        if actor == "nine":
+        if actor == MOUTH_ACTOR:
             content = [
                 v
                 for v in cues["visemes"]
-                if v["actor"] == "nine"
+                if v["actor"] == MOUTH_ACTOR
                 and start - 1e-6 <= v["t0"] <= end + 1e-6
                 and v["shape"] != "X"
             ]
@@ -232,13 +365,23 @@ def check_turn_content(cues: dict, perf: dict) -> GateResult:
                     f"turn: {_turn_label(turn)} has no non-X viseme "
                     f"(possible dropped turn)"
                 )
+                continue
+            # Confirm the performance actually drives the jaw in this window.
+            s_frame, e_frame = frame_at(start, fps, lead), frame_at(end, fps, lead)
+            jaw = perf["actors"].get(MOUTH_ACTOR, {}).get("jaw", [])
+            moved = [
+                v for v in sample_channel(jaw, s_frame, e_frame) if v > PLAIN_TOLERANCE
+            ]
+            if not moved:
+                res.fail(
+                    f"turn: {_turn_label(turn)} has non-X visemes in cues but the "
+                    f"performance jaw never leaves rest (possible dropped turn)"
+                )
         elif actor == "ferrum":
             points = perf["actors"].get("ferrum", {}).get("grille", [])
             s_frame, e_frame = frame_at(start, fps, lead), frame_at(end, fps, lead)
             active = [
-                v
-                for f, v in points
-                if s_frame <= f <= e_frame and v > PLAIN_TOLERANCE
+                v for v in sample_channel(points, s_frame, e_frame) if v > PLAIN_TOLERANCE
             ]
             if not active:
                 res.fail(
@@ -248,9 +391,7 @@ def check_turn_content(cues: dict, perf: dict) -> GateResult:
     return res
 
 
-def check_sync(
-    cues: dict, perf: dict, tolerance: int = 1
-) -> GateResult:
+def check_sync(cues: dict, perf: dict, tolerance: int = 1) -> GateResult:
     """Run every gate and merge results."""
     res = GateResult()
     res.merge(check_onsets(cues, perf, tolerance))
@@ -266,7 +407,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("performance", type=Path, help="performance.json v1")
     parser.add_argument("--json", action="store_true", help="emit JSON result")
     parser.add_argument(
-        "--tolerance-frames", type=int, default=1, help="onset tolerance in frames (default 1)"
+        "--tolerance-frames",
+        type=int,
+        default=1,
+        help="onset tolerance in frames (default 1)",
     )
     args = parser.parse_args(argv)
     if args.tolerance_frames < 0:
@@ -278,8 +422,10 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, json.JSONDecodeError) as exc:
         print(f"input error: {exc}", file=sys.stderr)
         return 2
-    if cues.get("version") != 1 or perf.get("version") != 1:
-        print("input error: cues.json and performance.json must be version 1", file=sys.stderr)
+
+    problem = validate_inputs(cues, perf)
+    if problem is not None:
+        print(f"input error: {problem}", file=sys.stderr)
         return 2
 
     result = check_sync(cues, perf, args.tolerance_frames)
