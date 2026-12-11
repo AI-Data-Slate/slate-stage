@@ -36,8 +36,8 @@ may move at any time.
 
 | Channel | Unit | Rest | Range / rule |
 |---|---|---|---|
-| `jaw` | 0..1 open | 0.0 | Rhubarb shape table: X/A=0.0, B=0.25, C=0.5, D=1.0, E=0.6, F=0.3, G=0.2, H=0.45; 2-frame forward ease (onset carries the target, ramp lands on it) and the value is held until the next cue or turn boundary. The sync gate checks these onsets. |
-| `optic` | 0..1 intensity | 0.0 | Envelope (RMS) with 80 ms attack and 250 ms release; 0 outside own turns. |
+| `jaw` | 0..1 open | 0.0 | Rhubarb shape table: X/A=0.0, B=0.25, C=0.5, D=1.0, E=0.6, F=0.3, G=0.2, H=0.45; 2-frame forward ease inside the actor's turn (onset carries the target, ramp lands on it, real onsets win) and the value is held until the next cue or turn boundary. The sync gate checks these onsets. |
+| `optic` | 0..1 intensity | 0.0 | Sampled RMS envelope with 80 ms attack and 250 ms release applied per frame (a short pulse stays short); 0 outside own turns. |
 | `hover` | units bob | 0.0 | Deterministic sine, period 2.4 s, phase from a stable hash of the actor id. |
 | `tilt` | degrees | 0.0 | Accents at Whisper word onsets; clamped to ±5°. |
 | `push` | scale factor | 1.0 | 1.0 → 1.05 during own turns. |
@@ -46,8 +46,8 @@ may move at any time.
 
 | Channel | Unit | Rest | Range / rule |
 |---|---|---|---|
-| `grille` | 0..1 fill | 0.0 | Envelope with 80 ms attack / 250 ms release; bottom slat up; 0 outside own turns. |
-| `head_lift` | 0..1 lift | 0.0 | Accent at Whisper word onsets; 0 outside own turns. |
+| `grille` | 0..1 fill | 0.0 | Sampled RMS envelope with 80 ms attack / 250 ms release per frame; bottom slat up; 0 outside own turns. |
+| `head_lift` | 0..1 lift | 0.0 | Accent at Whisper word onsets with a short release so each word can retrigger; 0 outside own turns. |
 | `staff_tip` | degrees | 0.0 | ±1.2° max; `alarm` pulls the staff in (offset applied within the clamp). |
 | `staff_lift` | fraction | 0.0 | 0..0.018 (1.8%) max; `alarm` pulls the staff in. |
 | `monocle_iris` | 0..1 openness | 0.7 neutral | Blink dips by 0.5; alarm widens, droop narrows. |

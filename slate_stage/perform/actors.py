@@ -7,8 +7,10 @@ Ferrum (ADEPT) gets grille, head_lift, staff_tip, staff_lift, monocle, servo, he
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 
 from .channels import (
+    ACCENT_RELEASE_FRAMES,
     CHANNEL_SPECS,
     GRILLE_ATTACK_S,
     GRILLE_RELEASE_S,
@@ -59,42 +61,37 @@ def envelope_at(env: list[float], rate: int, t: float) -> float:
     return float(env[i])
 
 
-def envelope_spans(
-    cues: dict, actor: str, attack: float, release: float
-) -> list[tuple[float, float, float]]:
-    """Build (start, end, peak) spans from turns and the inline envelope."""
-    env = cues["envelope"].get(actor, [])
-    rate = cues["envelope"]["rate"]
-    spans = []
-    for turn in cues["turns"]:
-        if turn["actor"] != actor:
-            continue
-        start, end = turn["speech_start_s"], turn["speech_end_s"]
-        count = int((end - start) * rate) + 1
-        peak = max((envelope_at(env, rate, start + i / rate) for i in range(count)), default=0.0)
-        spans.append((start, end, peak))
-    return spans
-
-
 def envelope_curve(
     cues: dict, actor: str, channel: str, attack: float, release: float
 ) -> dict[int, float]:
-    """Frame-keyed envelope curve with attack/release, zero outside own turns."""
+    """Frame-keyed envelope with attack/release applied to the sampled RMS.
+
+    A short RMS pulse inside a long turn stays short: attack/release smooth its
+    edges but do not stretch it to the whole turn. Values are zero outside the
+    actor's own speech windows.
+    """
     fps, lead = cues["fps"], cues["lead_s"]
-    spans = envelope_spans(cues, actor, attack, release)
+    env = cues["envelope"].get(actor, [])
+    rate = cues["envelope"]["rate"]
+    windows = [
+        (t["speech_start_s"], t["speech_end_s"])
+        for t in cues["turns"]
+        if t["actor"] == actor
+    ]
     keys: dict[int, float] = {}
-    if not spans:
+    if not windows:
         return keys
-    first = frame_at(spans[0][0], fps, lead)
-    last = frame_at(max(s[1] for s in spans), fps, lead)
+    first = frame_at(min(w[0] for w in windows), fps, lead)
+    last = frame_at(max(w[1] for w in windows), fps, lead)
     for f in range(first, last + 1):
         t = f / fps - lead  # scene-audio time for this video frame
         value = 0.0
-        for start, end, peak in spans:
+        for start, end in windows:
             if t < start or t > end:
                 continue
-            a = min(peak, peak * (t - start) / attack) if attack > 0 else peak
-            r = min(peak, peak * (end - t) / release) if release > 0 else peak
+            raw = envelope_at(env, rate, t)
+            a = min(raw, raw * (t - start) / attack) if attack > 0 else raw
+            r = min(raw, raw * (end - t) / release) if release > 0 else raw
             value = max(value, min(a, r))
         keys[f] = clamp(channel, value, actor)
     return keys
@@ -107,6 +104,31 @@ def add_rest(
     rest = clamp(channel, 0.0, actor)
     keys.setdefault(first_frame, rest)
     keys[last_frame] = rest
+
+
+def accent_curve(
+    frames: Iterable[int],
+    actor: str,
+    channel: str,
+    amplitude: float,
+    first_frame: int,
+    last_frame: int,
+) -> list[list]:
+    """Word onsets as accents that decay to rest, so each word can retrigger."""
+    keys: dict[int, float] = {}
+    for f in frames:
+        peak = clamp(channel, amplitude, actor)
+        keys[f] = peak
+        for offset in range(1, ACCENT_RELEASE_FRAMES + 2):
+            keys.setdefault(
+                f + offset,
+                clamp(
+                    channel,
+                    peak * (1 - offset / (ACCENT_RELEASE_FRAMES + 1)),
+                    actor,
+                ),
+            )
+    return held(keys, first_frame, last_frame)
 
 
 class NineActor(ActorRules):
@@ -131,17 +153,29 @@ class NineActor(ActorRules):
     def jaw(self) -> list[list]:
         """Jaw open 0..1 from Rhubarb shapes, 2-frame forward ease, held to next cue."""
         keys: dict[int, float] = {}
+        onsets: set[int] = set()
         previous = 0.0
         for vis in self.visemes:
             onset = frame_at(vis["t0"], self.fps, self.lead)
             target = NINE_JAW_SHAPES[vis["shape"]]
-            # Ease into the target: onset carries it; earlier frames ramp up.
-            ease_to(keys, onset, target, previous, JAW_EASE_FRAMES)
+            turn = next(
+                (t for t in self.turns if vis["t0"] >= t["speech_start_s"] - 1e-6),
+                None,
+            )
+            min_frame = (
+                frame_at(turn["start_s"], self.fps, self.lead) if turn else self.first_frame
+            )
+            # The onset key wins: a ramp must never overwrite a real cue.
+            if onset not in onsets:
+                ease_to(keys, onset, target, previous, JAW_EASE_FRAMES, min_frame)
+                onsets.add(onset)
             previous = target
-        # Own-turn boundaries force rest; all other frames hold the last key.
+        # Own-turn boundaries force rest, but never clobber a cue at that frame.
         for turn in self.turns:
-            keys[frame_at(turn["start_s"], self.fps, self.lead)] = 0.0
-            keys[frame_at(turn["end_s"], self.fps, self.lead)] = 0.0
+            start = frame_at(turn["start_s"], self.fps, self.lead)
+            end = frame_at(turn["end_s"], self.fps, self.lead)
+            keys.setdefault(start, 0.0)
+            keys.setdefault(end, 0.0)
         return held(keys, self.first_frame, self.last_frame)
 
     def optic(self) -> list[list]:
@@ -164,14 +198,12 @@ class NineActor(ActorRules):
         return compress(keys, self.first_frame, self.last_frame)
 
     def tilt(self) -> list[list]:
-        keys: dict[int, float] = {}
-        for turn in self.turns:
-            keys[frame_at(turn["start_s"], self.fps, self.lead)] = 0.0
-            keys[frame_at(turn["end_s"], self.fps, self.lead)] = 0.0
-        for word in self.words:
-            f = frame_at(word["t0"], self.fps, self.lead)
-            keys.setdefault(f, clamp("tilt", NINE_TILT_DEG, self.actor))
-        return held(keys, self.first_frame, self.last_frame)
+        frames = [
+            frame_at(word["t0"], self.fps, self.lead) for word in self.words
+        ]
+        return accent_curve(
+            frames, self.actor, "tilt", NINE_TILT_DEG, self.first_frame, self.last_frame
+        )
 
     def push(self) -> list[list]:
         keys: dict[int, float] = {self.first_frame: 1.0, self.last_frame: 1.0}
@@ -215,10 +247,7 @@ class FerrumActor(ActorRules):
         return compress(keys, self.first_frame, self.last_frame)
 
     def head_lift(self) -> list[list]:
-        keys: dict[int, float] = {}
-        for turn in self.turns:
-            keys[frame_at(turn["start_s"], self.fps, self.lead)] = 0.0
-            keys[frame_at(turn["end_s"], self.fps, self.lead)] = 0.0
+        frames: list[int] = []
         for word in self.words:
             if any(
                 word["t0"] < turn["start_s"] - 1e-6
@@ -226,12 +255,10 @@ class FerrumActor(ActorRules):
                 if word["turn"] == turn["i"]
             ):
                 continue  # a cue before the actor's turn is not their speech
-            f = frame_at(word["t0"], self.fps, self.lead)
-            keys.setdefault(f, clamp("head_lift", 0.3, self.actor))
-        # The exact turn-start frame is rest even if a word onset rounds to it.
-        for turn in self.turns:
-            keys[frame_at(turn["start_s"], self.fps, self.lead)] = 0.0
-        return held(keys, self.first_frame, self.last_frame)
+            frames.append(frame_at(word["t0"], self.fps, self.lead))
+        return accent_curve(
+            frames, self.actor, "head_lift", 0.3, self.first_frame, self.last_frame
+        )
 
     def staff_tip(self) -> list[list]:
         keys: dict[int, float] = {}
@@ -255,20 +282,23 @@ class FerrumActor(ActorRules):
             keys[frame_at(turn["end_s"], self.fps, self.lead)] = 0.0
         return held(keys, self.first_frame, self.last_frame)
 
-    def _mood_value(self, channel: str, turn: dict, frame: int, blink: float) -> float:
+    def _mood_value(
+        self, channel: str, turn: dict | None, frame: int, blink: float
+    ) -> float:
         """Channel value at `frame` from the mood active for `turn`."""
-        emotion = self.emotions.get(turn["i"], "neutral")
-        value = CHANNEL_SPECS[self.actor][channel]["rest"] + mood_for(emotion).get(
-            channel, 0.0
-        )
-        if blink and frame / self.fps % 4.0 < 0.1:
+        rest = CHANNEL_SPECS[self.actor][channel]["rest"]
+        value = rest
+        if turn is not None:
+            emotion = self.emotions.get(turn["i"], "neutral")
+            value = rest + mood_for(emotion).get(channel, 0.0)
+        elif blink and frame / self.fps % 4.0 < 0.1:
+            # Idle blink: Ferrum blinks while listening, independent of mood.
             value += blink
         return clamp(channel, value, self.actor)
 
     def _mood_channel(self, channel: str, blink: float = 0.0) -> list[list]:
         keys: dict[int, float] = {}
         # Mood applies to the whole turn window, not just its start frame.
-        rest = CHANNEL_SPECS[self.actor][channel]["rest"]
         for f in range(self.first_frame, self.last_frame + 1):
             turn = next(
                 (
@@ -280,9 +310,7 @@ class FerrumActor(ActorRules):
                 ),
                 None,
             )
-            keys[f] = (
-                self._mood_value(channel, turn, f, blink) if turn else rest
-            )
+            keys[f] = self._mood_value(channel, turn, f, blink)
         return compress(keys, self.first_frame, self.last_frame)
 
     def monocle_iris(self) -> list[list]:

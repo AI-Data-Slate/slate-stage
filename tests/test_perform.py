@@ -276,3 +276,65 @@ def test_speech_channels_rest_in_gaps(tmp_path):
                 gap = frame_at((a["end_s"] + b["start_s"]) / 2, cues["fps"], cues["lead_s"])
                 if points[0][0] <= gap <= points[-1][0]:
                     assert value_at(points, gap) == spec["rest"], (actor, name, gap)
+
+
+def test_envelope_pulse_stays_local(tmp_path):
+    cues = make_cues(tmp_path)
+    turn = next(t for t in cues["turns"] if t["actor"] == "nine")
+    env = cues["envelope"]["nine"]
+    env[:] = [0.0] * 1200
+    pulse_at = turn["speech_start_s"] + 0.5
+    env[int(pulse_at * 100)] = 1.0
+    optic = build_performance(cues)["actors"]["nine"]["optic"]
+    fps, lead = cues["fps"], cues["lead_s"]
+    at = frame_at(pulse_at, fps, lead)
+    early = frame_at(turn["speech_start_s"] + 0.1, fps, lead)
+    assert value_at(optic, at) > 0.0
+    assert value_at(optic, early) == 0.0  # a short pulse stays short
+
+
+def test_accents_retrigger(tmp_path):
+    cues = make_cues(tmp_path)
+    perf = build_performance(cues)
+    for actor, channel in (("nine", "tilt"), ("ferrum", "head_lift")):
+        points = perf["actors"][actor][channel]
+        assert any(v > 0.0 for _, v in points)
+        # Accents decay between words instead of holding for the whole turn.
+        assert any(v == 0.0 for _, v in points)
+
+
+def test_idle_blink_outside_turns(tmp_path):
+    cues = make_cues(tmp_path)
+    perf = build_performance(cues)["actors"]["ferrum"]
+    turns = [t for t in cues["turns"] if t["actor"] == "ferrum"]
+    fps, lead = cues["fps"], cues["lead_s"]
+    gaps = [
+        f
+        for f in range(perf["monocle_iris"][0][0], perf["monocle_iris"][-1][0])
+        if not any(
+            frame_at(t["start_s"], fps, lead) <= f <= frame_at(t["end_s"], fps, lead)
+            for t in turns
+        )
+    ]
+    assert gaps
+    assert any(
+        value_at(perf["monocle_iris"], f) < 0.7
+        and value_at(perf["monocle_lid"], f) > 0.0
+        for f in gaps
+    )
+
+
+def test_cli_rejects_unsupported_version(tmp_path):
+    cues = make_cues(tmp_path)
+    cues["version"] = 2
+    path = tmp_path / "cues.json"
+    path.write_text(json.dumps(cues), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-m", "slate_stage.perform", str(path), "--out", str(tmp_path / "p.json")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "version" in result.stderr
+    assert not (tmp_path / "p.json").exists()

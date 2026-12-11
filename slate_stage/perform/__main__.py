@@ -19,6 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     cues = json.loads(args.cues.read_text(encoding="utf-8"))
+    if cues.get("version") != 1:
+        parser.error(f"unsupported cues version {cues.get('version')!r}; expected 1")
     emotions = None
     if args.scene is not None:
         scene = yaml.safe_load(args.scene.read_text(encoding="utf-8"))

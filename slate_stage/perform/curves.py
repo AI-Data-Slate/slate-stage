@@ -45,16 +45,25 @@ def key_at(keys: dict[int, float], frame: int, value: float) -> None:
 
 
 def ease_to(
-    keys: dict[int, float], frame: int, target: float, start: float, length: int = 2
+    keys: dict[int, float],
+    frame: int,
+    target: float,
+    start: float,
+    length: int = 2,
+    min_frame: int | None = None,
 ) -> None:
     """Ease into `target` over the `length` frames ending at `frame`.
 
     The onset key carries the target value (the sync gate checks onsets); earlier
     keys interpolate from `start` upward, so the result is a ramp, not a dip.
+    Ramp keys before `min_frame` are skipped (no motion before the actor's turn).
     """
     key_at(keys, frame, target)
     for i in range(1, length):
-        key_at(keys, frame - i, start + (target - start) * i / length)
+        f = frame - i
+        if min_frame is not None and f < min_frame:
+            continue
+        key_at(keys, f, start + (target - start) * i / length)
 
 
 def held(

@@ -19,6 +19,7 @@ NINE_JAW_SHAPES: dict[str, float] = {
     "H": 0.45,
 }
 JAW_EASE_FRAMES = 2
+ACCENT_RELEASE_FRAMES = 3  # word-onset accents fall back to rest over 3 frames
 OPTIC_ATTACK_S = 0.08
 OPTIC_RELEASE_S = 0.25
 NINE_TILT_DEG = 2.5  # accent amplitude, clamped against the limit below
