@@ -1,34 +1,36 @@
 """Stage geometry shared by blocking view and bbox overlay (pure Python, no bpy).
 
 Mirrors blender/director.py: actors stand on cards (1 m) at x=-2 (facing right) or
-x=+2 (otherwise); the camera comes from the first setup (stub convention: zero
-rotation -> (0,-8,1.6) looking at the origin).
+x=+2 (otherwise). The camera follows the same time-based camera program the
+director keyframes (beats cut to setups, camera_moves interpolate). Zero
+rotation aims at the origin, with the stub -Y pull-back from the setup station.
 """
 
 from __future__ import annotations
 
 import math
+import re
 
+from slate_stage.camera_program import camera_state_at
 from slate_stage.qa.gates import Box
 from slate_stage.schema import Scene
 
 CARD_SIZE = 1.0
 SENSOR_MM = 36.0
 FOCAL_MM = 50.0
+_FRAME_RE = re.compile(r"preview.*?(\d+)\.png$")
 
 
 def actor_x(facing: str) -> float:
     return -2.0 if facing == "right" else 2.0
 
 
-def camera_pose(scene: Scene) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    """Return (position, rotation_deg) as the director would place the camera."""
-    if not scene.setups:
-        return (0.0, -8.0, 1.6), (0.0, 0.0, 0.0)
-    s = scene.setups[0]
-    if all(abs(r) < 1e-3 for r in s.camera_rotation):
-        return (0.0, -8.0, 1.6), (0.0, 0.0, 0.0)
-    return s.camera_pos, s.camera_rotation
+def camera_pose(
+    scene: Scene, t: float = 0.0
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Return (position, rotation_deg) from the same program the director uses."""
+    state = camera_state_at(scene, t)
+    return state.position, state.rotation
 
 
 def _sub(a, b):
@@ -87,9 +89,11 @@ def project(point, pos, basis, width: int, height: int):
     return width / 2 + f * _dot(d, right) / z, height / 2 - f * _dot(d, up) / z
 
 
-def actor_boxes(scene: Scene, width: int, height: int) -> list[Box]:
-    """Screen-space bounding boxes of each actor's placeholder card."""
-    pos, rot = camera_pose(scene)
+def actor_boxes(
+    scene: Scene, width: int, height: int, t: float = 0.0
+) -> list[Box]:
+    """Screen-space bounding boxes of each actor's placeholder card at time t."""
+    pos, rot = camera_pose(scene, t)
     basis = camera_basis(pos, rot)
     h = CARD_SIZE / 2
     boxes = []

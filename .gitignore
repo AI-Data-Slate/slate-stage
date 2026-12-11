@@ -8,7 +8,9 @@ __pycache__/
 # build outputs
 renders/
 out/
+/qa*/
 cache/
+.bsite/
 *.blend1
 *.exr
 *.mp4
