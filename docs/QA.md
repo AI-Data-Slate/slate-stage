@@ -38,6 +38,31 @@ Workflow for agents iterating on a scene before any full render.
    or `--boxes boxes.json` (list of `{x0,y0,x1,y1,label}`). Gates: black/empty frame, actor
    boxes inside the 5% safe area, no actor-actor overlap unless allowed, safe-zone (stub, always passes).
 
+2b. **Lip-sync timing gate** (no model needed; exit 0 pass / 1 fail, reasons printed):
+
+   ```sh
+   uv run python -m slate_stage.qa.sync scenes/ep09_s02/cues.json scenes/ep09_s02/performance.json \
+     [--json] [--tolerance-frames 1]
+   ```
+
+   Checks: (1) every Rhubarb viseme's jaw target lands within `--tolerance-frames`
+   (default 1) of `round((t0 + lead_s) * fps)` — the baked step curve's held value counts,
+   and visemes colliding on one frame accept any colliding shape's target; (2) speech
+   channels (Nine `jaw`/`optic`, Ferrum `grille`/`head_lift`) stay at rest outside their actor's
+   turns with a 2-frame ease allowance (idle channels exempt); checks 2 and 3 sample the
+   *baked* curve frame by frame across the full keyed span, so a value held non-zero with
+   no key in the gap — including before the first or after the last turn — still fails;
+   (3) speaker glow rises within ~80 ms (+1 frame) of each own turn's speech start and decays
+   within ~250 ms (+1 frame) after speech end (Nine `optic`, Ferrum `grille`); the rise must
+   be an actual transition from rest, not a glow already held high. (4) each turn has at least
+   one non-X viseme or non-zero grille value in the performance, catching dropped turns; a
+   Nine turn whose only viseme is A (jaw target 0) is a valid closed-jaw beat. `words.json` is
+   never used here: Rhubarb is the sync reference. Exit 2 (with `input error:` on stderr)
+   means bad input: wrong/missing fields, a malformed, unsorted or duplicated channel curve,
+   an unsupported actor, undecodable UTF-8, or `fps` that disagrees between cues and
+   performance. One reason per line on failure, naming the turn and time. See [`CUES_FORMAT.md`](CUES_FORMAT.md) and
+   [`PERFORMANCE_FORMAT.md`](PERFORMANCE_FORMAT.md) for the input formats.
+
 3. **Vision check**: run `vision_analyze` on both artifacts. Use the contact-sheet
    prompt for `contact_sheet.png` and the blocking prompt for `blocking.png`.
 
