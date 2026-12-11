@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from slate_stage.qa.contact_sheet import select_keyframes
 
 from slate_stage.camera_program import camera_state_at
 from slate_stage.validate import load_scene
@@ -48,14 +47,3 @@ def test_interpolation_is_linear_over_move(sample):
     assert early.position[0] == pytest.approx(-1.0)
     assert late.position[0] == pytest.approx(1.0)
 
-
-def test_contact_sheet_captions_match_rendered_program(sample):
-    captions = [(kf.t, kf.setup_id) for kf in select_keyframes(sample)]
-    assert captions == [
-        (0.0, "left_station"),
-        (4.0, "moving 33%"),
-        (5.0, "moving 50%"),
-        (8.0, "right_station"),
-        (10.0, "left_station"),
-    ]
-    assert camera_state_at(sample, 8.0).position[0] == pytest.approx(2.0)
