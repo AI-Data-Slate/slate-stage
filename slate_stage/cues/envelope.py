@@ -11,10 +11,14 @@ DEFAULT_RATE = 100
 
 
 def rms_frames(path: Path | str, rate: int = DEFAULT_RATE) -> list[float]:
-    """Compute RMS at `rate` Hz from a mono PCM WAV; returns values in 0..1 rounded to 3 dp."""
+    """Compute mono RMS at `rate` Hz from a PCM WAV; returns values in 0..1 rounded to 3 dp.
+
+    Multi-channel WAVs (e.g. stereo rendered mixes) are averaged per frame to mono.
+    """
     with wave.open(str(path), "rb") as wav:
-        if wav.getnchannels() != 1:
-            raise ValueError("envelope expects mono WAV")
+        nch = wav.getnchannels()
+        if nch < 1:
+            raise ValueError(f"Unsupported WAV channel count: {nch}")
         sampwidth = wav.getsampwidth()
         if sampwidth not in (1, 2, 4):
             raise ValueError(f"Unsupported WAV sample width: {sampwidth}")
@@ -36,13 +40,21 @@ def rms_frames(path: Path | str, rate: int = DEFAULT_RATE) -> list[float]:
     window = frame_rate / rate
     out: list[float] = []
     cursor = 0
-    total = len(samples)
+    total = len(samples) // nch
     while cursor < total:
         end = min(total, int(round((len(out) + 1) * window)))
-        chunk = samples[cursor:end]
-        if not chunk:
+        if end <= cursor:
             break
-        rms = math.sqrt(sum(float(s) * s for s in chunk) / len(chunk)) / max_val
+        chunk = samples[cursor * nch : end * nch]
+        if nch == 1:
+            rms = math.sqrt(sum(float(s) * s for s in chunk) / len(chunk)) / max_val
+        else:
+            sum_sq = 0.0
+            count = end - cursor
+            for k in range(0, len(chunk), nch):
+                mono = sum(chunk[k : k + nch]) / nch
+                sum_sq += mono * mono
+            rms = math.sqrt(sum_sq / count) / max_val
         out.append(round(rms, 3))
         cursor = end
     return out
@@ -86,14 +98,15 @@ def measure_lead(
     scene = rms_frames(scene_wav, rate)
     mix = rms_frames(mix_wav, rate)
     max_lag = int(round(max_lag_s * rate))
-    n = min(len(scene), len(mix))
+    n = len(scene)
+    m = len(mix)
     best_lag = 0
     best_score = float("-inf")
     for lag in range(-max_lag, max_lag + 1):
         score = 0.0
         for i in range(n):
             j = i - lag
-            if 0 <= j < n:
+            if 0 <= j < m:
                 score += scene[i] * mix[j]
         if score > best_score:
             best_score = score
