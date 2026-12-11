@@ -61,11 +61,27 @@ Blocking rules: Nine left facing right, Ferrum right facing left. See PLAN.md.
 
 | Field | Type | Description |
 |---|---|---|
-| `pose` | string \| null | Pose library reference |
-| `emotion` | string \| null | Emotion tag (`curious`, `ominous`, …) |
+| `pose` | string \| null | Explicit pose name from `assets/poses/<character>.yaml` (see below); wins over `emotion`; unknown names are a validation error |
+| `emotion` | string \| null | Free-text emotion tag (`thrilled`, `dry`, `ominous`, …); looked up in the rig's `emotion_aliases`; unknown/missing maps to `rest`, never an error |
 | `look_at` | string \| null | Actor id to look at (must exist) |
 | `move_to` | [float, float, float] \| null | Target position (x, y, z) |
 | `gesture` | string \| null | Gesture library reference |
+
+### Pose + mood library
+
+`assets/poses/ferrum.yaml` (`adept_v3`) and `assets/poses/nine.yaml` (`skull_mk3`) define
+named poses as **absolute SS-PERF channel targets**, all inside the rig clamps
+(`slate_stage.perform.channels`, STYLE_GUIDE §6). Ferrum has `rest`, `speak`, `alarm`,
+`smug`, `droop`; Nine has `rest`, `speak`, `alarm`, `droop`, `hover`, `perch`,
+`lean_forward` (the sample scene's blocking pose). Each file carries an
+`emotion_aliases` table: free-text emotions such as `thrilled`, `ominous` and
+`authoritative` map to a pose; anything unlisted falls back to `rest`.
+
+Poses are a steady **base offset** only. `performance.json` remains byte-identical and
+the SS-PERF curves are layered additively on top, then clamped; speech channels
+(`jaw`, `optic`, `grille`, `head_lift`) are never shifted by a pose, so `qa.sync` still
+reads the original lip-sync curves. Every library pose is also baked to a named
+`POSE_<rig>_<name>` Action in `scene.glb` for Godot consumers.
 
 ## `camera_moves[]`
 

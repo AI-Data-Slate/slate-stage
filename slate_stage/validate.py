@@ -123,6 +123,12 @@ def validate_semantics(scene: Scene, scene_path: Path) -> list[str]:
                 f"Beat '{beat.id}' look_at references unknown actor '{beat.actions.look_at}'"
             )
 
+    # Explicit pose references must exist for the actor's rig. Free-text
+    # emotions are aliases (unknown -> rest), never validation failures.
+    from slate_stage.rigs.poses import validate_scene_poses
+
+    errors.extend(validate_scene_poses(scene))
+
     return errors
 
 

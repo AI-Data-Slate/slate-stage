@@ -194,19 +194,6 @@ def render_frames(
     bpy.ops.render.render(animation=True)
 
 
-def export_glb(out_dir: Path):
-    """Export the scene to GLB for Godot-readiness smoke testing."""
-    if not HAS_BPY:
-        print("Blender (bpy) not available; skipping export.", file=sys.stderr)
-        return
-
-    out_path = out_dir / "scene.glb"
-    bpy.ops.export_scene.gltf(
-        filepath=str(out_path), export_format="GLB", export_animations=True
-    )
-    print(f"Exported {out_path}")
-
-
 def resolve_bake_inputs(
     cues_path: Path | None, explicit: Path | None, expected_fps: int | None = None
 ):
@@ -339,9 +326,10 @@ def main():
         if card is not None:
             actor_objects[actor.id] = card
 
-    # Bake performance curves as keyed custom properties on the actor cards.
-    # Scenes without a cues_ref/performance.json skip this entirely (CI smoke).
-    from ops_perform import bake_performance, scene_start_frame
+    # Resolve performance inputs and bake the layered pose + performance onto
+    # the actor cards. Scenes without cues_ref/performance.json skip the bake.
+    from ops_perform import scene_start_frame
+    from rigs.poses import director_bake_and_export
 
     cues_path = None
     if scene.audio is not None and scene.audio.cues_ref is not None:
@@ -349,21 +337,14 @@ def main():
     perf_path, lead_s, perf = resolve_bake_inputs(
         cues_path, args.performance, expected_fps=scene.meta.fps
     )
-    if perf_path is not None:
-        # Performance frames are in video time: scene time + cues.lead_s,
-        # 0-based. Render frame 1 samples that frame; the camera above is
-        # keyed from the same --start scene time, so both stay in lockstep.
-        start_frame = scene_start_frame(args.start, scene.meta.fps, lead_s)
-        baked = bake_performance(
-            actor_objects,
-            perf_path,
-            start_frame,
-            args.frames,
-            expected_fps=scene.meta.fps,
-            perf=perf,
-        )
-        if baked:
-            print(f"Baked performance: {baked} actors from {perf_path}")
+    start_frame = scene_start_frame(args.start, scene.meta.fps, lead_s)
+    baked = director_bake_and_export(
+        out_dir, scene, actor_objects, scene.meta.fps,
+        start_frame, args.frames, lead_s, cues_path, perf_path, perf,
+        bool(perf_path), repo_root,
+    )
+    if baked:
+        print(f"Baked pose Actions: {', '.join(baked)}")
 
     # Render preview frames
     resolution = None
@@ -371,9 +352,6 @@ def main():
         w, h = args.resolution.lower().split("x")
         resolution = (int(w), int(h))
     render_frames(out_dir, args.frames, scene.meta.fps, args.fast, resolution)
-
-    # Export GLB
-    export_glb(out_dir)
 
     if args.qa:
         from slate_stage.qa.blocking import build_bbox_overlays, build_blocking_image

@@ -287,8 +287,14 @@ def _pivot_world(
     return (x, 0.0, z)
 
 
-def build(actor, art_dir: Path, manifest: RigManifest):
-    """Build the layered R045 cut-out on a card-plane Armature."""
+def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = None):
+    """Build the layered R045 cut-out on a card-plane Armature.
+
+    ``variant`` is accepted for the shared rig-registry contract (Ferrum uses
+    it to pick staff/nostaff). Mk III has exactly one approved view, R045, so
+    any variant name still builds that view; the manifest validator rejects
+    unknown variants before the director runs.
+    """
     if not HAS_BPY:
         return None
     from .cards import build_card

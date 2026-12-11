@@ -1,0 +1,63 @@
+# Ferrum (adept_v3, Ferrum 2.5D rig) pose + mood library.
+# Values are ABSOLUTE channel targets (not deltas) in the documented SS-PERF
+# units; every value is inside the rig clamp from slate_stage/perform/channels.py.
+# STYLE_GUIDE §6 limits: head tilt <= 5 deg, staff <= 1.2 deg / 1.8 % lift,
+# servo 8 / 12 deg. Bigger poses need new painted art, never bigger numbers.
+#
+# Applicable poses for Ferrum: rest, speak, alarm, smug, droop.
+# hover/perch are Nine's skull-stage states and deliberately NOT defined here;
+# asking for them on Ferrum is a validator error.
+rig_ref: adept_v3
+poses:
+  rest:
+    description: "Pixel-faithful neutral: monocle iris at its documented rest."
+    offsets:
+      monocle_iris: 0.7
+  speak:
+    description: "Upright orator: small head lift and staff tip; grille speech is additive."
+    offsets:
+      head_lift: 0.15
+      staff_tip: 0.6
+  alarm:
+    description: "Iris wide, servo lamp up, staff pulled in (STYLE_GUIDE §6 mood)."
+    offsets:
+      monocle_iris: 0.95
+      servo_b: 6.0
+      staff_lift: 0.014
+      staff_tip: -0.6
+      head_tilt: 1.0
+  smug:
+    description: "Half-lidded monocle, head cocked, servo arm raised; no mouth."
+    offsets:
+      monocle_lid: 0.5
+      monocle_iris: 0.7
+      head_tilt: 4.0
+      servo_a: 3.0
+  droop:
+    description: "Half-lidded, lamp down and dim; shoulders slack."
+    offsets:
+      monocle_lid: 0.5
+      monocle_iris: 0.5
+      servo_b: -6.0
+      head_tilt: -2.0
+# Free-text scene emotions -> pose; unlisted emotions fall back to rest.
+# ep09_s02 uses thrilled/dry/ominous/calm/sulking/authoritative/smug/droop.
+emotion_aliases:
+  neutral: rest
+  calm: rest
+  dry: rest
+  ominous: droop
+  sulking: droop
+  threatening: alarm
+  authoritative: alarm
+  alarmed: alarm
+  shocked: alarm
+  alarm: alarm
+  smug: smug
+  gloating: smug
+  smirking: smug
+  droop: droop
+  weary: droop
+  sad: droop
+  thrilled: alarm
+  speaking: speak

@@ -1,0 +1,69 @@
+# Nine Mk III R045 (skull_mk3) pose + mood library.
+# Values are ABSOLUTE SS-PERF channel targets, all inside the clamp table.
+# Applicable poses for Nine: rest, speak, alarm, droop, hover, perch.
+# `smug` is Ferrum's monocle/servo mood and deliberately not defined for the
+# skull; `alarm` here is a hot optic + lifted hover, `droop` a dim, low hover.
+# `hover`/`perch` are the Stage.skull_state staging modes from youtube-pilot.
+# Bigger poses need new painted art, never bigger channel numbers.
+rig_ref: skull_mk3
+poses:
+  rest:
+    description: "Neutral R045: push at rest, no tilt or hover."
+    offsets:
+      push: 1.0
+  speak:
+    description: "Own-line read: small push in and a slight tilt; jaw/optic are speech-driven."
+    offsets:
+      push: 1.03
+      tilt: 1.0
+  alarm:
+    description: "Hot optic and a lifted, tilted skull; 'thrilled'/'ominous' alias here."
+    offsets:
+      optic: 0.6
+      hover: 0.25
+      tilt: 2.0
+      push: 1.03
+  droop:
+    description: "Dim optic, low bob; sulking/weariness alias here."
+    offsets:
+      optic: 0.15
+      hover: -0.2
+      tilt: -1.5
+      push: 1.0
+  hover:
+    description: "Free-floating skull at his elbow (Stage.skull_state=hover)."
+    offsets:
+      hover: 0.15
+      tilt: 0.0
+      push: 1.0
+  perch:
+    description: "Still, perched skull that nods on its own lines (skull_state=perch)."
+    offsets:
+      hover: -0.05
+      tilt: 0.0
+      push: 1.0
+  lean_forward:
+    description: "Sample-scene blocking pose: a small, in-plane push toward the reader."
+    offsets:
+      push: 1.05
+      tilt: 2.0
+      hover: 0.1
+# Free-text scene emotions -> pose; unlisted emotions fall back to rest.
+emotion_aliases:
+  neutral: rest
+  calm: rest
+  dry: rest
+  smug: rest
+  thrilled: alarm
+  alarmed: alarm
+  ominous: alarm
+  angry: alarm
+  alarm: alarm
+  sulking: droop
+  weary: droop
+  sad: droop
+  droop: droop
+  hovering: hover
+  floating: hover
+  perched: perch
+  speaking: speak
