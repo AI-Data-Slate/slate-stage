@@ -82,7 +82,7 @@ def load_performance(path: Path) -> Performance:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path}: performance.json must be a JSON object")
-    if data.get("version") != 1:
+    if data.get("version") != 1 or isinstance(data.get("version"), bool):
         raise ValueError(
             f"{path}: unsupported performance version {data.get('version')!r}; expected 1"
         )
@@ -127,45 +127,79 @@ def load_performance(path: Path) -> Performance:
     return Performance(fps=fps, actors=actors)
 
 
-def channel_value_at(keys: list[tuple[int, float]], frame: int) -> float:
-    """Sample a key curve: zero before the first key, hold after the last.
+def channel_rest(actor: str, channel: str) -> float:
+    """Rest value for a channel, from the same spec table the producer uses.
 
-    Performance curves start when an actor first appears (e.g. Ferrum's first
-    key is frame 333). Holding that value backwards would light Ferrum's grille
-    during Nine's opening turn, so the pre-key default is the speech rest (0).
-    Uses binary search so full-scene bakes are not O(frames x keys).
+    Curves are sample-and-hold step curves: frames before the first key carry
+    the channel's rest (Nine ``push`` rests at 1.0, Ferrum ``monocle_iris`` at
+    0.7). Falling back to 0.0 would bake a collapsed push proxy and a closed
+    iris where the source artifact is neutral.
+    """
+    try:
+        from slate_stage.perform.channels import CHANNEL_SPECS
+
+        return float(CHANNEL_SPECS[actor][channel]["rest"])
+    except (ImportError, KeyError):
+        return 0.0
+
+
+def channel_value_at(
+    keys: list[tuple[int, float]], frame: int, rest: float = 0.0
+) -> float:
+    """Sample a step curve: ``rest`` before the first key, hold after each key.
+
+    The producer (``slate_stage.perform.curves.held``) and the sync gate
+    (``slate_stage.qa.sync.value_at``) both treat keys as absolute values
+    held until the next key; interpolating here would bake values the source
+    artifact never had (review round 2, EP09 frames 316/620).
     """
     if not keys or frame < keys[0][0]:
-        return 0.0
+        return rest
     frames = [pair[0] for pair in keys]
     idx = bisect.bisect_right(frames, frame) - 1
     if idx < 0:
-        return 0.0
-    if idx >= len(keys) - 1:
-        return keys[-1][1]
-    f0, v0 = keys[idx]
-    f1, v1 = keys[idx + 1]
-    span = f1 - f0
-    if span <= 0:
-        return v1
-    return v0 + (v1 - v0) * ((frame - f0) / span)
+        return rest
+    return keys[idx][1]
+
+
+@dataclass(frozen=True)
+class StepCurve:
+    """Pre-indexed sample-and-hold curve: O(log keys) per lookup."""
+
+    frames: tuple[int, ...]
+    values: tuple[float, ...]
+    rest: float = 0.0
+
+    @classmethod
+    def from_keys(cls, keys: list[tuple[int, float]], rest: float = 0.0) -> StepCurve:
+        return cls(
+            frames=tuple(k for k, _ in keys),
+            values=tuple(v for _, v in keys),
+            rest=rest,
+        )
+
+    def at(self, frame: int) -> float:
+        idx = bisect.bisect_right(self.frames, frame) - 1
+        return self.values[idx] if idx >= 0 else self.rest
 
 
 def build_bake_plan(
     perf: Performance, start_frame: int, frame_count: int
 ) -> dict[tuple[str, str], list[tuple[int, float]]]:
-    """Map performance frames to render frames, keeping only the rendered window.
+    """Sample the rendered window, keyed by 0-based video (performance) frame.
 
     ``start_frame`` is the 0-based performance frame sampled by render frame 1
-    (see ``scene_start_frame``). Keys are sampled every rendered frame so
-    interpolation is exact and no driver or expression survives export.
+    (see ``scene_start_frame``). Returned frame numbers are video frames, so
+    a baked plan can be fed straight into ``slate_stage.qa.sync.check_sync``;
+    ``bake_actor_action`` adds one when inserting Blender's 1-based keys.
     """
     plan: dict[tuple[str, str], list[tuple[int, float]]] = {}
     for actor, channels in perf.actors.items():
         for channel, keys in channels.items():
+            curve = StepCurve.from_keys(keys, channel_rest(actor, channel))
             baked = [
-                (render_frame, channel_value_at(keys, start_frame + render_frame - 1))
-                for render_frame in range(1, frame_count + 1)
+                (start_frame + i, curve.at(start_frame + i))
+                for i in range(frame_count)
             ]
             if baked:
                 plan[(actor, channel)] = baked
@@ -216,7 +250,7 @@ def create_proxies(actor_obj, actor_id: str, channels: list[str]):
         proxies["jaw"] = _slab(
             f"Proxy_{actor_id}_jaw",
             (base.x, front, base.z + 0.16),
-            (0.36, 0.03, 0.10),
+            (0.44, 0.03, 0.10),
             (1.0, 0.82, 0.15),
         )
     if "push" in channels:
@@ -232,7 +266,7 @@ def create_proxies(actor_obj, actor_id: str, channels: list[str]):
         proxies["grille"] = _slab(
             f"Proxy_{actor_id}_grille",
             (base.x, front, base.z + GRILLE_BASE_Z + 0.01),
-            (0.30, 0.03, 0.02),
+            (0.42, 0.03, 0.02),
             (0.15, 0.92, 1.0),
         )
     if "head_lift" in channels:
@@ -252,6 +286,7 @@ def bake_actor_action(actor_obj, actor_id: str, plan, proxies: dict[str, object]
     for channel, values in plan.items():
         prop = _prop_name(channel)
         for frame, value in values:
+            frame += 1  # video frames are 0-based; Blender frames start at 1
             actor_obj[prop] = float(value)
             actor_obj.keyframe_insert(data_path=f'["{prop}"]', frame=frame)
 
@@ -259,14 +294,15 @@ def bake_actor_action(actor_obj, actor_id: str, plan, proxies: dict[str, object]
         if proxy is None:
             continue
         for frame, value in values:
+            frame += 1  # video frames are 0-based; Blender frames start at 1
             v = float(value)
             if channel == "jaw":
-                proxy.location.z = actor_obj.location.z + 0.16 - v * 0.16
-                proxy.scale.z = 0.10 + v * 0.18
+                proxy.location.z = actor_obj.location.z + 0.16 - v * 0.24
+                proxy.scale.z = 0.16 + v * 0.44
                 proxy.keyframe_insert(data_path="location", frame=frame)
                 proxy.keyframe_insert(data_path="scale", frame=frame)
             elif channel == "grille":
-                h = max(0.02, v * 0.92)
+                h = max(0.03, v * 1.3)  # visibly fills the lower half of the card
                 proxy.scale.z = h
                 proxy.location.z = actor_obj.location.z + GRILLE_BASE_Z + h / 2
                 proxy.keyframe_insert(data_path="scale", frame=frame)
