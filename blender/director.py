@@ -253,11 +253,12 @@ def main():
     extra_site = os.environ.get("SLATE_SITE_PACKAGES")
     if extra_site and extra_site not in sys.path:
         sys.path.insert(0, extra_site)
-    # Import the scene validator (works without Blender).
-    # When run via `blender -P`, sys.path[0] is the script's dir, not the repo root.
+    # Import the scene validator (works without Blender). Blender -P does not
+    # reliably add the script's own dir to sys.path, so add both roots.
     repo_root = Path(__file__).resolve().parent.parent
-    if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
+    for entry in (str(repo_root), str(Path(__file__).resolve().parent)):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
     from slate_stage.camera_program import camera_state_at
     from slate_stage.validate import load_scene, validate_semantics
 
