@@ -1,0 +1,9 @@
+{
+  "mouthCues": [
+    {"start": 0.0, "end": 0.10, "value": "X"},
+    {"start": 0.10, "end": 0.25, "value": "F"},
+    {"start": 0.25, "end": 0.45, "value": "G"},
+    {"start": 0.45, "end": 0.60, "value": "H"},
+    {"start": 0.60, "end": 0.88, "value": "X"}
+  ]
+}

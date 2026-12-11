@@ -16,6 +16,12 @@ locked script -> TTS stems + timings (youtube-pilot)
 scene.yaml  -> blender -b -P director.py -> contact sheet (QA) -> shot.mp4 -> youtube-pilot assemble
 ```
 
+## Data formats
+
+- [Scene format (`scene.yaml`)](docs/SCENE_FORMAT.md)
+- [Cues format (`cues.json` v1)](docs/CUES_FORMAT.md) — turns, words, visemes and voice envelopes
+  produced from youtube-pilot voice inputs by the pure-Python `slate_stage.cues` builders.
+
 ## License
 
 MIT. See [LICENSE](LICENSE). Cast and world: AI Data Slate (original IP).

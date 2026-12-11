@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Slate Stage cues.json v1",
+  "description": "Per-scene performance cues: turns, words, visemes and voice envelopes. Times are scene-audio seconds; lead_s maps them to video time. Documentation only: slate_stage.cues.validate_cues is the runtime validator (no jsonschema dependency).",
+  "type": "object",
+  "required": ["version", "fps", "lead_s", "duration", "source", "cast_map", "turns", "words", "visemes", "envelope"],
+  "properties": {
+    "version": {"const": 1, "description": "Format version"},
+    "fps": {"type": "integer", "minimum": 1, "maximum": 120, "description": "Video frame rate"},
+    "lead_s": {"type": "number", "minimum": 0, "description": "Measured audio lead offset (scene seconds -> video time)"},
+    "duration": {"type": "number", "minimum": 0, "description": "Scene audio duration; kept so validate._read_audio_end works"},
+    "source": {
+      "type": "object",
+      "required": ["wav", "wav_sha256", "timings", "words"],
+      "properties": {
+        "wav": {"type": "string", "description": "Scene WAV basename (never committed)"},
+        "wav_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the scene WAV"},
+        "timings": {"type": "string", "description": "Path/name of source timings.json"},
+        "words": {"type": "string", "description": "Path/name of source words.json"}
+      }
+    },
+    "cast_map": {
+      "type": "object",
+      "description": "Speaker id -> actor id (DRONE: nine, ADEPT: ferrum)",
+      "additionalProperties": {"type": "string"}
+    },
+    "turns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["i", "speaker", "actor", "start_s", "end_s", "speech_start_s", "speech_end_s", "text"],
+        "properties": {
+          "i": {"type": "integer", "minimum": 0, "description": "Turn index in the scene"},
+          "speaker": {"type": "string", "description": "Source speaker id, e.g. DRONE"},
+          "actor": {"type": "string", "description": "Actor id from cast_map"},
+          "start_s": {"type": "number", "minimum": 0, "description": "Turn start, absolute scene-audio seconds"},
+          "end_s": {"type": "number", "minimum": 0, "description": "Turn end, absolute scene-audio seconds"},
+          "speech_start_s": {"type": "number", "minimum": 0, "description": "Audible start, ABSOLUTE scene seconds (source stores it relative to start_s)"},
+          "speech_end_s": {"type": "number", "minimum": 0, "description": "Audible end, ABSOLUTE scene seconds (source stores it relative to start_s)"},
+          "text": {"type": "string", "description": "Locked spoken text"}
+        }
+      }
+    },
+    "words": {
+      "type": "array",
+      "description": "Whisper word timings, already scene-absolute, each assigned to its containing turn",
+      "items": {
+        "type": "object",
+        "required": ["t0", "t1", "w", "turn"],
+        "properties": {
+          "t0": {"type": "number", "minimum": 0},
+          "t1": {"type": "number", "minimum": 0},
+          "w": {"type": "string"},
+          "turn": {"type": "integer", "minimum": 0, "description": "Index of the turn whose [start_s, end_s] contains the word midpoint"}
+        }
+      }
+    },
+    "visemes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["actor", "t0", "t1", "shape"],
+        "properties": {
+          "actor": {"type": "string"},
+          "t0": {"type": "number", "description": "Scene-audio seconds (Rhubarb relative time + slice offset)"},
+          "t1": {"type": "number"},
+          "shape": {"type": "string", "enum": ["A", "B", "C", "D", "E", "F", "G", "H", "X"], "description": "Rhubarb extended shapes A-H + X (silence)"}
+        }
+      }
+    },
+    "envelope": {
+      "type": "object",
+      "description": "Per-actor RMS at rate Hz, zero outside the actor's own turns",
+      "required": ["rate"],
+      "properties": {
+        "rate": {"const": 100, "description": "Samples per second"}
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {"type": "integer", "const": 100},
+          {"type": "array", "items": {"type": "number", "minimum": 0}}
+        ]
+      }
+    }
+  }
+}
