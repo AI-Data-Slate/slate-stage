@@ -17,6 +17,7 @@ from __future__ import annotations
 import bisect
 import json
 import math
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -336,6 +337,28 @@ def bake_actor_action(
         anim.action.name = f"BAKE_{actor_id}"
 
 
+def load_rig_module(rig_ref: str):
+    """Lazy rig import from the registry, never required for placeholder bakes."""
+    from rigs.registry import load_rig_module as _load
+
+    return _load(rig_ref)
+
+
+def dispatch_rig_bake(actor_obj, rig_ref: str, plan: dict[str, list], start_frame: int) -> bool:
+    """Hand channel keys to the rig's bake; False means use proxy slabs."""
+    if "slate_rig" not in actor_obj:
+        return False
+    module = load_rig_module(rig_ref)
+    if module is None or not callable(getattr(module, "bake", None)):
+        return False
+    try:
+        module.bake(actor_obj, plan, start_frame)
+        return True
+    except Exception as exc:  # a rig bug must never kill the render
+        print(f"[ops_perform] rig bake failed for {rig_ref}: {exc}", file=sys.stderr)
+        return False
+
+
 def bake_performance(
     actor_objects: dict[str, object],
     performance: Path,
@@ -366,7 +389,11 @@ def bake_performance(
         actor_plan = {ch: vals for (a, ch), vals in plan.items() if a == actor_id}
         if not actor_plan:
             continue
-        proxies = create_proxies(obj, actor_id, proxies_by_actor.get(actor_id, []))
+        rig_ref = getattr(obj, "get", lambda _k: None)("slate_rig")
+        rigged = bool(rig_ref) and dispatch_rig_bake(obj, str(rig_ref), actor_plan, start_frame)
+        proxies = {} if rigged else create_proxies(
+            obj, actor_id, proxies_by_actor.get(actor_id, [])
+        )
         bake_actor_action(obj, actor_id, actor_plan, proxies, start_frame)
         baked += 1
     return baked

@@ -1,0 +1,23 @@
+rig_ref: _test_card
+description: Synthetic one-card fixture rig; committable stand-in, no real art.
+native_facing: left
+height_m: 2.0
+source_root: .  # synthetic fixture: files live beside this manifest
+files:
+  - path: card.png
+    sha256: c94e41cb1b9c2c9c930beddea39e10192976b7014e69687ba4b2a5da9cd5d681
+    width: 4
+    height: 8
+  - path: rig.json
+    sha256: 944567d605fce6b2d934329ed0ef5dacbb821cb6a588058354e6610fd9788543
+variants:
+  staff:
+    png: card.png
+    rig_json: rig.json
+emitters:
+  - name: grille
+    channel: grille
+    polygon:
+      - [40.0, 20.0]
+      - [60.0, 20.0]
+      - [60.0, 30.0]

@@ -1,0 +1,28 @@
+# Nine (skull_mk3 R045) — approved EP08/EP09 cut-out art; referenced by hash only.
+rig_ref: skull_mk3
+description: "Os Capitis IX Mk III, R045 — only approved view, faces picture-right"
+native_facing: right
+height_m: 1.8
+files:
+  - path: assets/skull_mk3/R045.png
+    sha256: 494ab435bf9ca514ccc465e10d76a55d541c64e6d84dd52ce2405dcac71f80b8
+    width: 887
+    height: 1909
+  - path: assets/skull_mk3/rig_R045.json
+    sha256: f552c1f6a770e4648fa3d4301b3a58cfd0185c9447233f8049304ba4f069964a
+  - path: assets/skull_mk3/views.json
+    sha256: ad3b5a87140edd9f09f3c927dfd27da81c6864cd85ba8971f21c4a2cafb2cb67
+variants:
+  r045:
+    png: assets/skull_mk3/R045.png
+    rig_json: assets/skull_mk3/rig_R045.json
+# Polygons in rig-percent units. Optic from rig_R045.json points.optic +
+# emitters[0].sigma; cranium candle hand-placed over the top hatch in R045.png.
+# Never mirror: only the R045 view exists and the optic would change eyes.
+emitters:
+  - name: optic
+    channel: optic
+    polygon: [[75.18, 27.72], [84.18, 27.72], [84.18, 36.72], [75.18, 36.72]]
+  - name: cranium_candle
+    channel: optic
+    polygon: [[37.0, 1.5], [59.0, 1.5], [59.0, 12.0], [37.0, 12.0]]

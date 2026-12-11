@@ -1,0 +1,42 @@
+# Ferrum (adept_v3) — approved EP08/EP09 cut-out art. Public repo: art is referenced
+# by youtube-pilot-relative path + sha256, never committed. See docs/RIGS.md.
+rig_ref: adept_v3
+description: "Adept Ferrum Vox v3 (candle staff, data slate) — faces picture-left"
+native_facing: left
+height_m: 2.2
+files:
+  - path: assets/adept_v3/adept_full.png
+    sha256: b4ba4f7d35b80659cfe8a3fb3637d252af5ab02c61a28ca803f19b6e21a56032
+    width: 1203
+    height: 2250
+  - path: assets/adept_v3/rig.json
+    sha256: 5a71d58678d302beee2cb59315b0d5a9e2cda8b6e69b3ddf2ecd94a9bb9deb4d
+  - path: assets/adept_v3/adept_full_nostaff.png
+    sha256: b3092a30db358bb52bd4fd52d179bd1bfce40051b4bad1eba84e728258499e94
+    width: 1324
+    height: 2486
+  - path: assets/adept_v3/rig_nostaff.json
+    sha256: a53788c1fd5eddeb034de4c52b98643005551d445a99e4de5a6bc75b9a66beca
+variants:
+  staff:
+    png: assets/adept_v3/adept_full.png
+    rig_json: assets/adept_v3/rig.json
+  nostaff:
+    png: assets/adept_v3/adept_full_nostaff.png
+    rig_json: assets/adept_v3/rig_nostaff.json
+# Polygons are percent of cut-out (x of width, y of height), hand-placed from
+# rig.json: boxes.grille, points.monocle + sizes.monocle_glass, regions.flame /
+# regions.candle. Never mirror this asymmetric character (scale.x > 0).
+emitters:
+  - name: grille
+    channel: grille
+    polygon: [[55.52, 23.93], [61.10, 23.93], [61.10, 29.05], [55.52, 29.05]]
+  - name: monocle
+    channel: monocle_iris
+    polygon: [[60.18, 20.54], [63.56, 20.54], [63.56, 23.92], [60.18, 23.92]]
+  - name: flame
+    channel: staff_tip
+    polygon: [[79.12, 22.86], [82.50, 22.86], [82.50, 26.28], [79.12, 26.28]]
+  - name: candle
+    channel: staff_lift
+    polygon: [[77.60, 23.34], [84.70, 23.34], [84.70, 30.68], [77.60, 30.68]]
