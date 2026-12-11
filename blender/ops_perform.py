@@ -111,64 +111,57 @@ def proxy_plan(actor_ids: set[str]) -> dict[str, list[str]]:
 
 # --- Blender-side operations ------------------------------------------------
 
-# The stub camera sits above each card looking down at the origin, so vertical
-# card-face proxies would be edge-on. Proxies are flat slabs in the XY plane,
-# lifted just above the card, with the acting value mapped to their Y extent.
-PROXY_Z = 0.22
-PROXY_BASE_Y = -0.32
+# The stub camera looks toward -Y from y=-8 with a shallow elevation, so
+# proxies must be upright slabs just in front of the card (negative Y),
+# not horizontal ones (those would be edge-on).
+PROXY_Y_OFFSET = -0.06
+GRILLE_BASE_Z = -0.48
 
 
 def _prop_name(channel: str) -> str:
     return f"perf_{channel}"
 
 
-def _slab(name: str, location, scale, color, emissive: bool = False):
-    """Create a flat, brightly coloured proxy slab in world space."""
+def _slab(name: str, location, scale, color):
+    """Create a brightly coloured upright proxy slab in world space."""
     bpy.ops.mesh.primitive_cube_add(size=1.0, location=location)
     obj = bpy.context.active_object
     obj.name = name
     obj.scale = scale
     mat = bpy.data.materials.new(f"{name}_mat")
     mat.diffuse_color = (*color, 1.0)
-    if emissive:
-        mat.use_nodes = True
-        bsdf = mat.node_tree.nodes.get("Principled BSDF")
-        if bsdf is not None:
-            bsdf.inputs["Emission Color"].default_value = (*color, 1.0)
-            bsdf.inputs["Emission Strength"].default_value = 2.0
     obj.data.materials.append(mat)
     return obj
 
 
 def create_proxies(actor_obj, actor_id: str, channels: list[str]):
-    """Create simple visible proxy meshes next to the actor card."""
+    """Create simple visible proxy meshes in front of the actor card."""
     if not HAS_BPY or actor_obj is None:
         return {}
     proxies: dict[str, object] = {}
     base = actor_obj.location
-    z = base.z + PROXY_Z
+    front = base.y + PROXY_Y_OFFSET
     if "jaw" in channels:
-        # Nine: yellow mouth slab that drops toward the card as the jaw opens.
+        # Nine: yellow mouth bar under the label that drops as the jaw opens.
         proxies["jaw"] = _slab(
             f"Proxy_{actor_id}_jaw",
-            (base.x, base.y + 0.12, z),
-            (0.34, 0.14, 0.02),
+            (base.x, front, base.z + 0.16),
+            (0.36, 0.03, 0.10),
             (1.0, 0.82, 0.15),
         )
     if "grille" in channels:
-        # Ferrum: cyan strip that fills upward (in +Y from the overhead view).
+        # Ferrum: cyan strip that fills upward from the card's lower edge.
         proxies["grille"] = _slab(
             f"Proxy_{actor_id}_grille",
-            (base.x, base.y + PROXY_BASE_Y + 0.01, z),
-            (0.30, 0.02, 0.02),
+            (base.x, front, base.z + GRILLE_BASE_Z + 0.01),
+            (0.30, 0.03, 0.02),
             (0.15, 0.92, 1.0),
-            emissive=True,
         )
     if "head_lift" in channels:
         proxies["head_lift"] = _slab(
             f"Proxy_{actor_id}_head_lift",
-            (base.x, base.y + 0.38, z),
-            (0.24, 0.08, 0.02),
+            (base.x, front, base.z + 0.40),
+            (0.24, 0.03, 0.05),
             (1.0, 0.55, 0.95),
         )
     return proxies
@@ -190,18 +183,18 @@ def bake_actor_action(actor_obj, actor_id: str, plan, proxies: dict[str, object]
         for frame, value in values:
             v = float(value)
             if channel == "jaw":
-                proxy.location.y = actor_obj.location.y + 0.12 - v * 0.22
-                proxy.scale.y = 0.14 + v * 0.14
+                proxy.location.z = actor_obj.location.z + 0.16 - v * 0.16
+                proxy.scale.z = 0.10 + v * 0.18
                 proxy.keyframe_insert(data_path="location", frame=frame)
                 proxy.keyframe_insert(data_path="scale", frame=frame)
             elif channel == "grille":
-                h = max(0.02, v * 0.56)
-                proxy.scale.y = h
-                proxy.location.y = actor_obj.location.y + PROXY_BASE_Y + h / 2
+                h = max(0.02, v * 0.92)
+                proxy.scale.z = h
+                proxy.location.z = actor_obj.location.z + GRILLE_BASE_Z + h / 2
                 proxy.keyframe_insert(data_path="scale", frame=frame)
                 proxy.keyframe_insert(data_path="location", frame=frame)
             elif channel == "head_lift":
-                proxy.location.y = actor_obj.location.y + 0.38 + v * 0.06
+                proxy.location.z = actor_obj.location.z + 0.40 + v * 0.10
                 proxy.keyframe_insert(data_path="location", frame=frame)
             elif channel == "push":
                 proxy.scale.x = v
