@@ -195,7 +195,19 @@ def plan_layout(rig: dict, variant: str = "staff") -> FerrumLayout:
         Card("grille", _box_crop(rig, "grille"), "grille", _order_index("grille"), "grille"),
     ]
 
-    bones: list[Bone] = [Bone(name, pivot) for name, pivot in pivots.items()]
+    # Only the genuinely attached segments are parented. Head, servo mount,
+    # candle and staff are independent pivots: breath/hem moves the body card
+    # without dragging the neck (see channel_plan's body_hem comment).
+    _PARENTS = {
+        "grille": "head",
+        "monocle_iris": "head",
+        "monocle_lid": "head",
+        "servo_lower": "servo_upper",
+        "flame": "candle",
+    }
+    bones: list[Bone] = [
+        Bone(name, pivot, _PARENTS.get(name)) for name, pivot in pivots.items()
+    ]
     if variant == "staff":
         pivots["staff"] = _point(rig, "staff_butt")
         cards.append(
