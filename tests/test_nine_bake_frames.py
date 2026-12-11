@@ -1,0 +1,63 @@
+"""RED regression: Nine's bake keys video frames at render frame = vf-start+1.
+
+This catches the double-offset bug that put every key outside the rendered
+window when cues.lead_s shifts the performance frame index.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
+
+
+def test_nine_bake_maps_absolute_video_frames_to_render_range(monkeypatch):
+    from rigs import nine
+
+    calls: list[tuple[str, int]] = []
+
+    class FakeBone:
+        rotation_euler = type("Euler", (), {"z": 0.0})()
+
+        def keyframe_insert(self, data_path, frame):
+            calls.append((f"bone:{data_path}", frame))
+
+    class FakePose:
+        bones = {"jaw": FakeBone()}
+
+    class FakeArm:
+        pose = FakePose()
+
+    class FakeRoot:
+        animation_data = None
+
+        def __init__(self):
+            self.location = type("Loc", (), {"z": 0.0})()
+            self.rotation_euler = type("Rot", (), {"z": 0.0})()
+            self.scale = (1.0, 1.0, 1.0)
+
+        def get(self, key, default=None):
+            return {
+                "nine_rig": {"gain": 8.0},
+                "nine_parts": {"armature": "arm", "jaw": "jaw", "scroll": "scroll"},
+            }.get(key, default)
+
+        def keyframe_insert(self, data_path, frame):
+            calls.append((f"root:{data_path}", frame))
+
+    monkeypatch.setattr(nine, "HAS_BPY", True)
+    fake_objects = {"arm": FakeArm(), "jaw": None, "scroll": None}
+
+    class FakeData:
+        objects = fake_objects
+
+    monkeypatch.setattr(nine, "bpy", type("Bpy", (), {"data": FakeData()})())
+    root = FakeRoot()
+    plan = {"jaw": [(20, 0.0), (21, 0.5), (27, 1.0)]}
+    nine.bake(root, plan, start_frame=20)
+
+    render_frames = {frame for _, frame in calls}
+    assert render_frames == {1, 2, 8}
+    assert min(render_frames) >= 1
+    assert max(render_frames) <= 8
