@@ -44,6 +44,10 @@ class CastEntry(BaseModel):
         default=False,
         description="True only if symmetric; forbidden for asymmetric rigs",
     )
+    rig_variant: str | None = Field(
+        default=None,
+        description="Optional rig variant (e.g. 'nostaff'); null uses the default variant",
+    )
 
     @model_validator(mode="after")
     def check_mirroring(self) -> CastEntry:

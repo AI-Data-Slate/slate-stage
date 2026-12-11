@@ -1,0 +1,472 @@
+"""Ferrum 2.5D cut-out rig: one armature in the card plane, one bone per moving card.
+
+Implements the docs/RIGS.md contract (``CHANNELS``, ``build``, ``bake``). The
+geometry/layout maths lives in ``slate_stage.rigs.ferrum_layout`` and is tested
+without Blender; this module only translates the plan into bpy objects and
+baked keyframes. No drivers, no expressions: the exported Action is plain keys.
+
+``build(actor, art_dir, manifest, variant=None)`` reads the staging manifest's
+named variant (staff by default, nostaff from ``CastEntry.rig_variant``), builds
+region cards from the same source PNG, and parents each moving card to a bone.
+``bake(root, plan, start_frame, variant=None)`` keys bone transforms and
+emission/overlay channels; it clamps against ``slate_stage.perform.channels``
+so STYLE_GUIDE §6 limits hold even for malformed performance artifacts.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+from pathlib import Path
+
+from slate_stage.perform.channels import CHANNEL_SPECS, clamp
+from slate_stage.rigs.ferrum_layout import channel_plan, plan_layout
+from slate_stage.rigs.manifest import RigManifest
+
+from .cards import HAS_BPY, build_card
+
+CHANNELS: tuple[str, ...] = tuple(CHANNEL_SPECS["ferrum"])
+
+# Re-export for tests and Blender-side callers; keep one source of truth.
+plan_layout = plan_layout
+channel_plan = channel_plan
+
+# Bone-name -> which SS-PERF channel drives its rotation (degrees).
+_BONE_ROTATION = {
+    "head": "head_tilt",
+    "servo_upper": "servo_a",
+    "servo_lower": "servo_b",
+    "staff": "staff_tip",
+}
+
+# Bone-name -> which clamped channel drives its vertical location.
+_BONE_LIFT = {"staff": "staff_lift"}
+
+# Emission socket name prefix used for all custom-property keys.
+_PROP_PREFIX = "ferrum_"
+
+# Amber grille glow, set explicitly rather than relying on Blender defaults.
+EMISSION_COLOR = (1.0, 0.45, 0.05, 1.0)
+
+# Bone-local +Y is world up for a bone built head->tail along world +Z.
+# Lift channels are vertical offsets; keep the mapping testable without bpy.
+LIFT_UP_AXIS = 1
+
+
+def _bpy_module():
+    """Import bpy lazily; overridable in tests."""
+    import bpy
+
+    return bpy
+
+
+def _bpy_objects():
+    """Object registry accessor; overridable in tests."""
+    return _bpy_module().data.objects
+
+
+def _variant_rig(art_dir: Path, manifest: RigManifest, variant: str) -> dict:
+    """Load the staged warp-rig JSON for the chosen variant."""
+    selected = manifest.variants[variant]
+    path = Path(art_dir) / Path(selected.rig_json).name
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _world_xy(pct: tuple[float, float], height_m: float, aspect: float) -> tuple[float, float]:
+    """Rig percent -> card-plane world XY (y grows up, x grows right)."""
+    x = (pct[0] / 100.0 - 0.5) * height_m * aspect
+    z = (0.5 - pct[1] / 100.0) * height_m
+    return x, z
+
+
+def _plane_aspect(art_dir: Path, manifest: RigManifest, variant: str) -> float:
+    """Width/height of the chosen source PNG; Pillow already staged it."""
+    from PIL import Image
+
+    path = Path(art_dir) / Path(manifest.variants[variant].png).name
+    with Image.open(path) as image:
+        width, height = image.size
+    return width / height if height else 1.0
+
+
+def _lift_location(amount: float) -> tuple[float, float, float]:
+    """Vertical offset in bone-local space (local +Y == world up)."""
+    loc = [0.0, 0.0, 0.0]
+    loc[LIFT_UP_AXIS] = amount
+    return tuple(loc)
+
+
+def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = None):
+    """Build the Ferrum rig root object (or None when bpy is unavailable)."""
+    if not HAS_BPY:
+        return None
+    bpy = _bpy_module()
+
+    chosen = variant or next(iter(manifest.variants), None)
+    if chosen is None or chosen not in manifest.variants:
+        raise ValueError(f"unknown Ferrum variant {chosen!r}")
+    rig = _variant_rig(Path(art_dir), manifest, chosen)
+    layout = plan_layout(rig, chosen)
+    aspect = _plane_aspect(Path(art_dir), manifest, chosen)
+    height_m = manifest.height_m
+
+    root = bpy.data.objects.new(f"{actor}_RIG", None)
+    bpy.context.collection.objects.link(root)
+    root["slate_rig"] = "adept_v3"
+    root["ferrum_variant"] = chosen
+    root["ferrum_height_m"] = height_m
+
+    # One armature in the card plane (XZ), with one bone per moving card.
+    arm_data = bpy.data.armatures.new(f"{actor}_armature")
+    arm = bpy.data.objects.new(f"{actor}_armature", arm_data)
+    bpy.context.collection.objects.link(arm)
+    arm.parent = root
+    bpy.context.view_layer.objects.active = arm
+    arm.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    for bone_spec in layout.bones:
+        bone = arm_data.edit_bones.new(bone_spec.name)
+        x, z = _world_xy(bone_spec.pivot, height_m, aspect)
+        bone.head = (x, 0.0, z)
+        bone.tail = (x, 0.0, z + height_m * 0.04)
+        if bone_spec.parent:
+            bone.parent = arm_data.edit_bones[bone_spec.parent]
+            bone.use_connect = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    root["ferrum_armature"] = arm.name
+
+    png = Path(art_dir) / Path(manifest.variants[chosen].png).name
+    overlay_names: list[str] = []
+    for card in layout.cards:
+        pivot = layout.pivots[card.pivot_name]
+        obj = build_card(
+            f"{actor}_{card.name}",
+            png,
+            height_m,
+            origin_pct=pivot,
+            uv_crop=card.crop,
+        )
+        if obj is None:
+            continue
+        # Bone parenting supplies the bone transform; cancel the bone's rest
+        # matrix so the authored XZ mesh stays upright at rest. Without this
+        # the bone's local +Y (world +Z) maps mesh local Z into depth and the
+        # cards lie flat on the ground (reviewer round 2 blocker).
+        obj.parent = arm
+        obj.parent_type = "BONE"
+        obj.parent_bone = card.pivot_name
+        # BONE-parented children are evaluated from the bone tail in bone
+        # space. Cancel the rest matrix and the tail offset so the authored
+        # XZ mesh stays upright and at its exact rest position; bone deltas
+        # (rotation/lift) still move the card about its pivot.
+        bone = arm.data.bones[card.pivot_name]
+        obj.matrix_parent_inverse = bone.matrix_local.inverted()
+        obj.location = (0.0, -bone.length, 0.0)
+        obj["slate_card"] = card.name
+        obj["slate_channel"] = card.channel or ""
+        obj["ferrum_z"] = card.z_order
+        # Emission overlays start at the documented rest strength. Materials
+        # are keyed directly in bake() (no drivers), so the mask animates.
+        if card.channel in ("grille", "monocle_iris", "monocle_lid"):
+            obj[f"{_PROP_PREFIX}{card.channel}"] = CHANNEL_SPECS["ferrum"][card.channel][
+                "rest"
+            ]
+            obj["ferrum_emission_channel"] = card.channel
+            overlay_names.append(obj.name)
+            if card.channel == "grille":
+                for material in obj.data.materials:
+                    if material and material.use_nodes:
+                        principled = material.node_tree.nodes.get("Principled BSDF")
+                        if principled and "Emission Color" in principled.inputs:
+                            principled.inputs["Emission Color"].default_value = (
+                                EMISSION_COLOR
+                            )
+    # Scope overlay collection to this actor's root, not all of bpy.data.
+    root["ferrum_overlay_names"] = overlay_names
+    return root
+
+
+def _overlay_names(root) -> list[str]:
+    """Overlay names bound to this actor only (never a second Ferrum)."""
+    try:
+        names = root.get("ferrum_overlay_names", [])
+    except AttributeError:
+        return []
+    if isinstance(names, (list, tuple)):
+        return list(names)
+    return []
+
+
+def _bone_for(root, bone_name: str):
+    """Return a keyable bone by name from dict fakes or the Blender armature."""
+    bones = getattr(root, "bones", None)
+    if isinstance(bones, dict):
+        return bones.get(bone_name)
+    # Production path: resolve the armature's pose bone by name.
+    try:
+        objects = _bpy_objects()
+    except ImportError:
+        return None
+    arm_name = None
+    with contextlib.suppress(AttributeError):
+        arm_name = root.get("ferrum_armature")
+    if not arm_name:
+        return None
+    armature = objects.get(arm_name)
+    if armature is None or bone_name not in armature.pose.bones:
+        return None
+    return armature.pose.bones[bone_name]
+
+
+def _set_rotation(root, bone_name: str, degrees: float, frame: int) -> None:
+    """Key a bone's Z rotation (radians) for a clamped channel value."""
+    bone = _bone_for(root, bone_name)
+    if bone is None:
+        return
+    bone.rotation_mode = "XYZ"
+    bone.rotation_euler = (0.0, 0.0, math.radians(degrees))
+    bone.keyframe_insert(data_path="rotation_euler", frame=frame)
+
+
+def _set_lift(root, bone_name: str, amount: float, frame: int) -> None:
+    """Key a bone's vertical offset for a clamped lift channel."""
+    bone = _bone_for(root, bone_name)
+    if bone is None:
+        return
+    bone.location = _lift_location(amount)
+    bone.keyframe_insert(data_path="location", frame=frame)
+
+
+class _SimpleCurve:
+    """Duck-typed F-curve used to test interpolation without bpy."""
+
+    keyframe_points: list = []
+
+
+class _SimpleKey:
+    interpolation = "BEZIER"
+
+
+def _set_interpolation(curve, mode: str) -> None:
+    """Force sample-and-hold on every key of a curve; no Bezier overshoot."""
+    for key in getattr(curve, "keyframe_points", ()):
+        key.interpolation = mode
+
+
+def _action_curves(action):
+    """F-curves from classic (<=4.3) or slotted (4.4+) Blender actions."""
+    if hasattr(action, "fcurves"):
+        return list(action.fcurves)
+    return [
+        fc
+        for layer in getattr(action, "layers", [])
+        for strip in getattr(layer, "strips", [])
+        for bag in getattr(strip, "channelbags", [])
+        for fc in getattr(bag, "fcurves", [])
+    ]
+
+
+def _apply_interpolation(root) -> None:
+    """Set CONSTANT on all keyed curves of the armature and root actions."""
+    try:
+        _bpy_module()
+    except ImportError:
+        return
+    arm_name = root.get("ferrum_armature") if hasattr(root, "get") else None
+    objects = [obj for obj in (_bpy_objects().get(arm_name),) if obj]
+    objects.append(root)
+    overlay_names = _overlay_names(root)
+    for obj in objects:
+        animation = getattr(obj, "animation_data", None)
+        action = getattr(animation, "action", None) if animation else None
+        if action is not None:
+            for curve in _action_curves(action):
+                _set_interpolation(curve, "CONSTANT")
+    # Node socket keys live on the material's node tree, not the material.
+    for name in overlay_names:
+        overlay = _bpy_objects().get(name)
+        if overlay is None:
+            continue
+        overlay_animation = getattr(overlay, "animation_data", None)
+        overlay_action = (
+            getattr(overlay_animation, "action", None) if overlay_animation else None
+        )
+        if overlay_action is not None:
+            for curve in _action_curves(overlay_action):
+                _set_interpolation(curve, "CONSTANT")
+        for material in getattr(getattr(overlay, "data", None), "materials", ()):
+            tree = getattr(material, "node_tree", None)
+            animation = getattr(tree, "animation_data", None) if tree else None
+            action = getattr(animation, "action", None) if animation else None
+            if action is None:
+                continue
+            for curve in _action_curves(action):
+                _set_interpolation(curve, "CONSTANT")
+
+
+def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> None:
+    """Key Principled emission strength on this actor's overlay materials.
+
+    Grille's 0..1 fill drives its mask bottom-up through emission strength.
+    A fully closed monocle lid hides the *iris* overlay (which would otherwise
+    show through), leaving the lid card visible. No drivers or expressions:
+    these are plain material keyframes.
+    """
+    names = _overlay_names(root)
+    if not names:
+        return
+    objects = _bpy_objects()
+    for name in names:
+        obj = objects.get(name)
+        if obj is None or obj.get("ferrum_emission_channel") != channel:
+            continue
+        for material in obj.data.materials:
+            principled = None
+            if material and material.use_nodes:
+                principled = material.node_tree.nodes.get("Principled BSDF")
+            if principled is None:
+                continue
+            socket = principled.inputs.get("Emission Strength")
+            if socket is None:
+                continue
+            for frame, value in keyed_frames:
+                socket.default_value = value
+                socket.keyframe_insert(data_path="default_value", frame=frame)
+        if channel == "monocle_lid":
+            # The lid covers the iris when fully closed; hide the iris, not
+            # the lid itself.
+            for iris_name in _overlay_names(root):
+                iris = objects.get(iris_name)
+                if (
+                    iris is None
+                    or iris.get("ferrum_emission_channel") != "monocle_iris"
+                ):
+                    continue
+                for frame, value in keyed_frames:
+                    iris.hide_render = value >= 0.95
+                    iris.keyframe_insert(data_path="hide_render", frame=frame)
+
+
+def _key_overlay_scale(root, channel: str, keyed_frames: list[tuple[int, float]]) -> None:
+    """Key the overlay card's scale (a GLB-exportable facial performance channel).
+
+    Grille fill grows from the bottom slat up, the lid covers the eye downward
+    from the top, and the iris opens/closes about the monocle centre. Object
+    scale survives the production GLB export; material sockets alone do not.
+    """
+    names = _overlay_names(root)
+    if not names:
+        return
+    objects = _bpy_objects()
+    for name in names:
+        obj = objects.get(name)
+        if obj is None or obj.get("ferrum_emission_channel") != channel:
+            continue
+        for frame, value in keyed_frames:
+            if channel == "grille":
+                scale = (1.0, 1.0, max(value, 1e-4))
+            elif channel == "monocle_iris":
+                s = 0.5 + 0.5 * value
+                scale = (s, 1.0, s)
+            else:  # monocle_lid
+                scale = (1.0, 1.0, max(value, 1e-4))
+            obj.scale = scale
+            obj.keyframe_insert(data_path="scale", frame=frame)
+
+
+def bake(
+    root,
+    plan: dict[str, list[tuple[int, float]]],
+    start_frame: int,
+    variant: str | None = None,
+) -> None:
+    """Bake SS-PERF channel curves onto bones and emission/overlay properties.
+
+    ``plan`` maps channel names to ``[(video_frame, value), ...]``. Render frame
+    ``video_frame - start_frame + 1`` matches the director/ops_perform mapping.
+    The ``variant`` argument is optional; when omitted it is read from the
+    root's ``ferrum_variant`` custom property (default ``staff``).
+    """
+    if root is None:
+        return
+    if variant is None:
+        try:
+            variant = root.get("ferrum_variant", "staff")
+        except AttributeError:
+            variant = "staff"
+    is_staff = variant == "staff"
+
+    # Each channel is a step curve: sample-and-hold from its documented rest.
+    for channel in CHANNELS:
+        keys = plan.get(channel, [])
+        if not keys:
+            continue
+        rest = CHANNEL_SPECS["ferrum"][channel]["rest"]
+        keyed_frames: list[tuple[int, float]] = []
+        for video_frame, raw in sorted(keys, key=lambda kv: kv[0]):
+            render_frame = int(video_frame) - int(start_frame) + 1
+            current = clamp(channel, float(raw), "ferrum")
+            keyed_frames.append((render_frame, current))
+
+        if channel in _BONE_ROTATION.values():
+            bone_name = next(
+                name for name, ch in _BONE_ROTATION.items() if ch == channel
+            )
+            if bone_name == "staff" and not is_staff:
+                continue
+            for frame, value in keyed_frames:
+                _set_rotation(root, bone_name, value, frame)
+        if channel in _BONE_LIFT.values():
+            bone_name = next(name for name, ch in _BONE_LIFT.items() if ch == channel)
+            if bone_name == "staff" and not is_staff:
+                continue
+            # staff_lift is documented as a fraction of character height,
+            # not metres. Scale by the rig height so 0.018 == 1.8% of 2.2 m.
+            try:
+                height_m = float(root.get("ferrum_height_m", 2.2))
+            except AttributeError:
+                height_m = 2.2
+            for frame, value in keyed_frames:
+                _set_lift(root, bone_name, value * height_m, frame)
+
+        # Emission/overlay channels and head_lift are also exposed as custom
+        # properties for the director/QA inspector, but the visible motion is
+        # keyed on bones below (no drivers, no orphan properties).
+        final = keyed_frames[-1][1] if keyed_frames else float(rest)
+        for frame, value in keyed_frames:
+            root[f"{_PROP_PREFIX}{channel}"] = value
+            root.keyframe_insert(
+                data_path=f'["{_PROP_PREFIX}{channel}"]', frame=frame
+            )
+        root[f"{_PROP_PREFIX}{channel}"] = final
+        if channel in ("grille", "monocle_iris", "monocle_lid"):
+            _key_emission(root, channel, keyed_frames)
+            _key_overlay_scale(root, channel, keyed_frames)
+
+    # head_lift is a speech channel: word onsets lift the head and shorten
+    # the visible hem. Both must reach bones, not just an orphan property.
+    # channel_plan needs only layout.variant, so a lightweight stand-in works.
+    head_keys = plan.get("head_lift", [])
+    if head_keys:
+        class _VariantOnly:
+            variant = "staff" if is_staff else "nostaff"
+
+        layout = _VariantOnly()
+        rest_values = {
+            name: spec["rest"] for name, spec in CHANNEL_SPECS["ferrum"].items()
+        }
+        for video_frame, raw in sorted(head_keys, key=lambda kv: kv[0]):
+            effective = dict(rest_values)
+            effective["head_lift"] = clamp("head_lift", float(raw), "ferrum")
+            mapped = channel_plan(layout, effective)
+            frame = int(video_frame) - int(start_frame) + 1
+            # Positive head_lift raises the head; body_hem is negative and
+            # shortens the visible hem (breath/lean).
+            _set_lift(root, "head", mapped["head_lift"] * 0.02, frame)
+            _set_lift(root, "body", mapped["body_hem"] * 0.02, frame)
+            root["ferrum_body_hem"] = mapped["body_hem"]
+            root.keyframe_insert(data_path='["ferrum_body_hem"]', frame=frame)
+
+    _apply_interpolation(root)
