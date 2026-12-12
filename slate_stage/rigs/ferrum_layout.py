@@ -17,6 +17,9 @@ from dataclasses import dataclass
 
 from slate_stage.perform.channels import CHANNEL_SPECS, clamp
 
+STAFF_POLE_TOP_PCT = 4.0  # candle head sits ~5.5% from the frame top
+STAFF_POLE_LEFT_PCT = 15.0  # pole leans left of the hand joint up to the candle
+STAFF_POLE_RIGHT_PCT = 3.2  # ferrule width right of staff_butt
 FEATHER_PCT = 1.5  # percent of cut-out added around each region's ellipse/box
 
 # Draw order: body first, moving limbs in front, emission overlays last.
@@ -217,18 +220,24 @@ def plan_layout(rig: dict, variant: str = "staff") -> FerrumLayout:
         Bone(name, pivot, _PARENTS.get(name)) for name, pivot in pivots.items()
     ]
     if variant == "staff":
-        pivots["staff"] = _point(rig, "staff_butt")
+        # The staff tilts about the gripping hand (first staff_arm point), so
+        # the pole stays joined to the body at every staff_tip excursion;
+        # pivoting at the ferrule detached the whole pole from the hand.
+        grip = rig["chains"]["staff_arm"][0]
+        pivots["staff"] = (float(grip[0]), float(grip[1]))
         # The staff chain in the warp JSON only marks the hand joint; the
-        # authored shaft runs from staff_butt to the arm/sleeve points. Cover
-        # all of them so the entire staff moves with the staff bone.
-        staff_span = _chain_bounds(rig, "staff_arm", 6.0)
-        sleeve_span = _chain_bounds(rig, "staff_sleeve", 6.0)
-        butt_x, butt_y = pivots["staff"]
+        # authored shaft is a slanted pole from the candle head (top of the
+        # frame) down to staff_butt. The card is the pole's bounding column,
+        # NOT the sleeve/robe next to it: including them dragged a long strip
+        # of body through every staff_tip excursion. The gripping hand sits on
+        # the pole, inside this column.
+        butt_x, _butt_y = _point(rig, "staff_butt")
+        arm_x = min(float(p[0]) for p in rig["chains"]["staff_arm"])
         staff_crop = (
-            min(staff_span[0], sleeve_span[0], butt_x - 6.0),
-            min(staff_span[1], sleeve_span[1], butt_y - 6.0),
-            max(staff_span[2], sleeve_span[2], butt_x + 6.0),
-            min(100.0, max(staff_span[3], sleeve_span[3], butt_y + 6.0)),
+            max(0.0, min(arm_x, butt_x) - STAFF_POLE_LEFT_PCT),
+            STAFF_POLE_TOP_PCT,
+            min(100.0, butt_x + STAFF_POLE_RIGHT_PCT),
+            100.0,
         )
         cards.append(
             Card(

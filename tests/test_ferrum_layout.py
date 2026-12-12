@@ -47,7 +47,7 @@ def test_staff_layout_exposes_required_cards(staff_rig):
         "grille",
     } <= names
     assert layout.pivots["head"] == tuple(staff_rig["points"]["neck"])
-    assert layout.pivots["staff"] == tuple(staff_rig["points"]["staff_butt"])
+    assert layout.pivots["staff"] == tuple(staff_rig["chains"]["staff_arm"][0])
     assert layout.pivots["servo_upper"] == tuple(staff_rig["points"]["servo_mount"])
     assert layout.pivots["servo_lower"] == tuple(staff_rig["points"]["servo_elbow"])
 

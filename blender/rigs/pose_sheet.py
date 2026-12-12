@@ -164,37 +164,6 @@ def _camera(width: int, height: int, height_m: float, slug: str,
     return camera
 
 
-def _fit_posed_calibration(
-    calibration: tuple[float, float, float], width: int, height: int,
-) -> tuple[float, float, float]:
-    """Expand ortho framing only when a posed card exceeds the rest frame."""
-    scale, cx, cz = calibration
-    aspect = width / height if height else 1.0
-    xs, zs = [], []
-    bpy.context.view_layer.update()
-    for obj in bpy.data.objects:
-        if "slate_card" not in obj or obj.hide_render:
-            continue
-        for corner in obj.bound_box:
-            pt = obj.matrix_world @ Vector(corner)
-            xs.append(pt.x)
-            zs.append(pt.z)
-    if not xs or not zs:
-        return calibration
-    min_x, max_x = min(xs), max(xs)
-    min_z, max_z = min(zs), max(zs)
-    half_h = scale * 0.5
-    half_w = half_h * aspect
-    if (min_x >= cx - half_w and max_x <= cx + half_w
-            and min_z >= cz - half_h and max_z <= cz + half_h):
-        return calibration
-    pad = 1.06
-    need_h = (max_z - min_z) * pad
-    need_w_as_h = ((max_x - min_x) * pad) / aspect if aspect else need_h
-    new_scale = max(scale, need_h, need_w_as_h)
-    return (new_scale, (min_x + max_x) * 0.5, (min_z + max_z) * 0.5)
-
-
 def _render(
     root, spec: dict, out_dir: Path, slug: str,
     width: int, height: int, height_m: float,
@@ -207,10 +176,10 @@ def _render(
     plan = {channel: [(1, value)] for channel, value in spec["values"].items()}
     bake_fn(root, plan, 1)
     bpy.context.scene.frame_set(1)
-    cam_cal = calibration
-    if cam_cal is not None and spec["label"] != "rest":
-        cam_cal = _fit_posed_calibration(cam_cal, width, height)
-    _camera(width, height, height_m, slug, cam_cal)
+    # One fixed camera for every render of a rig: refitting the frame per pose
+    # rescaled/recentred posed renders, so they could not be compared with rest
+    # (and made small excursions look like large displacements).
+    _camera(width, height, height_m, slug, calibration)
     name = f"{slug}_{spec['label']}"
     path = out_dir / f"{name}.png"
     bpy.context.scene.render.filepath = str(path)
