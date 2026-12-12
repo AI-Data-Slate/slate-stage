@@ -24,7 +24,7 @@ from slate_stage.perform.channels import CHANNEL_SPECS, clamp
 from slate_stage.rigs.ferrum_layout import channel_plan, plan_layout
 from slate_stage.rigs.manifest import RigManifest
 
-from .cards import HAS_BPY, build_card
+from .cards import HAS_BPY, build_card, pyramid_fill
 
 CHANNELS: tuple[str, ...] = tuple(CHANNEL_SPECS["ferrum"])
 
@@ -97,6 +97,107 @@ def _lift_location(amount: float) -> tuple[float, float, float]:
     return tuple(loc)
 
 
+FEATHER_PX_FRAC = 0.012  # soft mask edge, fraction of frame width
+SERVO_RADIUS_PCT = 3.5  # servo link half-thickness, percent of frame width
+_BODY_KNOCKOUT_CARDS = frozenset(
+    {"head", "servo_upper", "servo_lower", "staff", "candle", "flame"}
+)
+
+
+def _card_mask(card, layout, size):
+    """Soft silhouette-hugging mask for one moving card (None -> use its rect).
+
+    Ellipse for head/candle/flame, capsule along the chain for the servo links.
+    Moving only the shape (not the crop rectangle) stops straight-edged blocks
+    of neighbouring mantle from travelling with the part.
+    """
+    from PIL import Image, ImageDraw, ImageFilter
+
+    w, h = size
+    rig = layout.rig
+    mask = Image.new("L", (w, h), 0)
+    draw = ImageDraw.Draw(mask)
+    feather = FEATHER_PX_FRAC * w
+    if card.name in ("head", "candle", "flame"):
+        data = rig["regions"][card.name]
+        cx, cy = (float(v) for v in data["c"])
+        rx, ry = (float(v) for v in data["r"])
+        draw.ellipse(
+            (
+                (cx - rx) / 100.0 * w - feather, (cy - ry) / 100.0 * h - feather,
+                (cx + rx) / 100.0 * w + feather, (cy + ry) / 100.0 * h + feather,
+            ),
+            fill=255,
+        )
+    elif card.name in ("servo_upper", "servo_lower"):
+        chain = "servo" if card.name == "servo_upper" else "servo_tip"
+        pts = [(float(x) / 100.0 * w, float(y) / 100.0 * h) for x, y in rig["chains"][chain]]
+        radius = SERVO_RADIUS_PCT / 100.0 * w
+        draw.line(pts, fill=255, width=round(2 * radius), joint="curve")
+        for x, y in pts:
+            draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
+    else:
+        x0, y0, x1, y1 = card.crop
+        draw.rectangle(
+            (x0 / 100.0 * w, y0 / 100.0 * h, x1 / 100.0 * w, y1 / 100.0 * h), fill=255
+        )
+    return mask.filter(ImageFilter.GaussianBlur(max(1.0, feather * 0.6)))
+
+
+def _body_knockout_png(src: Path, layout, dest: Path) -> Path:
+    """Body card with moving shapes replaced by a smooth backing fill.
+
+    The moving cards draw the true pixels on top; where they slide away the
+    body shows a diffused neighbour colour (never a transparent hole, never a
+    duplicated staff/servo). Alpha inside a shape is limited to the original
+    silhouette so the rest-pose outline is unchanged.
+    """
+    from PIL import Image, ImageChops
+
+    src, dest = Path(src), Path(dest)
+    with Image.open(src) as image:
+        rgba = image.convert("RGBA")
+    w, h = rgba.size
+    hole = Image.new("L", (w, h), 0)
+    for card in layout.cards:
+        if card.name in _BODY_KNOCKOUT_CARDS:
+            core = _card_mask(card, layout, (w, h)).point(
+                [255 if v >= 250 else 0 for v in range(256)]
+            )
+            hole = ImageChops.lighter(hole, core)
+    orig_alpha = rgba.getchannel("A")
+    outside = rgba.copy()
+    outside.putalpha(ImageChops.multiply(orig_alpha, ImageChops.invert(hole)))
+    backing = pyramid_fill(outside)
+    # Coverage below ~50% means the shape sat over empty space (e.g. the staff
+    # or servo against the background): keep that transparent so no ghost of
+    # the moved part is left behind; above it, ramp quickly to opaque.
+    coverage = backing.getchannel("A").point(
+        [0 if v < 128 else min(255, round((v - 128) * 3.5)) for v in range(256)]
+    )
+    limited = ImageChops.multiply(orig_alpha, coverage)
+    final_alpha = Image.composite(limited, orig_alpha, hole)
+    result = Image.composite(backing, rgba, hole)
+    result.putalpha(final_alpha)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    result.save(dest)
+    return dest
+
+
+def _feathered_card_png(src: Path, card, layout, dest: Path) -> Path:
+    """Source art whose alpha follows the card's soft silhouette mask."""
+    from PIL import Image, ImageChops
+
+    src, dest = Path(src), Path(dest)
+    with Image.open(src) as image:
+        rgba = image.convert("RGBA")
+    mask = _card_mask(card, layout, rgba.size)
+    rgba.putalpha(ImageChops.multiply(rgba.getchannel("A"), mask))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    rgba.save(dest)
+    return dest
+
+
 def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = None):
     """Build the Ferrum rig root object (or None when bpy is unavailable)."""
     if not HAS_BPY:
@@ -125,9 +226,17 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     bpy.context.view_layer.objects.active = arm
     arm.select_set(True)
     bpy.ops.object.mode_set(mode="EDIT")
+    # Cards stand on the ground (hem at z ~ 0) and are lifted by one bone
+    # length for the bone-parent tail offset plus another for the compensation
+    # in their location; bone heads must sit at the cards' real pivots or every
+    # rotation swings the part about a point ~1 m below it (servo_a at 8 deg
+    # moved ~170 px instead of ~20 px).
+    bone_len = height_m * 0.04
+    card_lift = (layout.pivots["body"][1] - 50.0) / 100.0 * height_m + 2.0 * bone_len
     for bone_spec in layout.bones:
         bone = arm_data.edit_bones.new(bone_spec.name)
         x, z = _world_xy(bone_spec.pivot, height_m, aspect)
+        z += card_lift
         bone.head = (x, 0.0, z)
         bone.tail = (x, 0.0, z + height_m * 0.04)
         if bone_spec.parent:
@@ -138,12 +247,28 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     root["ferrum_armature"] = arm.name
 
     png = Path(art_dir) / Path(manifest.variants[chosen].png).name
+    body_png = _body_knockout_png(
+        png, layout, Path(art_dir) / f"{png.stem}_body_knockout.png",
+    )
     overlay_names: list[str] = []
+    pivots = layout.pivots
+    hem_rest_center = (
+        (pivots["body"][1] - 50.0) / 100.0 * height_m
+        + arm.data.bones["body"].length
+    )
     for card in layout.cards:
         pivot = layout.pivots[card.pivot_name]
+        if card.name == "body":
+            card_png = body_png
+        elif card.name in _BODY_KNOCKOUT_CARDS:
+            card_png = _feathered_card_png(
+                png, card, layout, Path(art_dir) / f"{png.stem}_{card.name}_feather.png"
+            )
+        else:
+            card_png = png
         obj = build_card(
             f"{actor}_{card.name}",
-            png,
+            card_png,
             height_m,
             origin_pct=pivot,
             uv_crop=card.crop,
@@ -158,12 +283,24 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         obj.parent_type = "BONE"
         obj.parent_bone = card.pivot_name
         # BONE-parented children are evaluated from the bone tail in bone
-        # space. Cancel the rest matrix and the tail offset so the authored
-        # XZ mesh stays upright and at its exact rest position; bone deltas
-        # (rotation/lift) still move the card about its pivot.
+        # space. Cancel the rest matrix so the authored XZ mesh stays upright
+        # and at its exact rest position; bone deltas (rotation/lift) still
+        # move the card about its pivot. The card's mesh is authored relative
+        # to its rig-percent pivot, so place it at the CENTER OF ITS UV CROP
+        # in the full source frame: regional cards must overlay the body
+        # pixel-for-pixel at rest, or the extra alpha breaks the silhouette.
         bone = arm.data.bones[card.pivot_name]
         obj.matrix_parent_inverse = bone.matrix_local.inverted()
-        obj.location = (0.0, -bone.length, 0.0)
+        x0, y0, x1, y1 = card.crop
+        pivot_x, pivot_y = pivots[card.pivot_name]
+        # With the bone's rest matrix cancelled, the mesh's local centre is
+        # ((crop centre - pivot)/100 * frame) and location shifts it into the
+        # full-frame coordinate system where the body card already sits.
+        obj.location = (
+            (pivot_x / 100.0 - 0.5) * height_m * aspect,
+            obj.location.y,
+            (hem_rest_center + (50.0 - pivot_y) / 100.0 * height_m),
+        )
         obj["slate_card"] = card.name
         obj["slate_channel"] = card.channel or ""
         obj["ferrum_z"] = card.z_order

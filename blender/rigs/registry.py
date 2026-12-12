@@ -138,7 +138,8 @@ def build_actor(
         if root is None:
             _log_fallback(f"actor {actor_id}: {rig_ref} build returned no root")
             return None
-        root.location = position
+        lift = float(root.get("slate_rest_lift_m", 0.0)) if hasattr(root, "get") else 0.0
+        root.location = (position[0], position[1], position[2] + lift)
         root["slate_rig"] = rig_ref
         return root
     except Exception as exc:  # a rig/art/bpy error must never kill the scene

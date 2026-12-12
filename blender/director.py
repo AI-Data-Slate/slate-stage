@@ -115,7 +115,9 @@ def apply_camera_state(cam, state):
         return
     cam.location = state.position
     if all(abs(deg) < 0.001 for deg in state.rotation):
-        direction = Vector((0.0, 0.0, 0.0)) - cam.location
+        from slate_stage.camera_program import STUB_LOOKAT
+
+        direction = Vector(STUB_LOOKAT) - cam.location
         cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
     else:
         cam.rotation_euler = [math.radians(deg) for deg in state.rotation]
@@ -178,7 +180,7 @@ def render_frames(
     if fast:
         scene.render.engine = "BLENDER_WORKBENCH"
         scene.display.shading.light = "FLAT"
-        scene.display.shading.color_type = "MATERIAL"
+        scene.display.shading.color_type = "TEXTURE"
         scene.display.shading.show_shadows = False
     else:
         engines = {i.identifier for i in scene.render.bl_rna.properties["engine"].enum_items}
@@ -321,7 +323,9 @@ def main():
         card = build_actor(
             actor.id, actor.rig_ref, repo_root, (x, 0.0, 0.0), variant=actor.rig_variant
         ) or create_placeholder_card(
-            f"Actor_{actor.id}", (x, 0.0, 0.0), actor_id=actor.id, facing=actor.facing
+            # Placeholder cards stand ON the floor (centre at half height), like
+            # the rigs, so the shared look-at framing never clips their base.
+            f"Actor_{actor.id}", (x, 0.0, 0.5), actor_id=actor.id, facing=actor.facing
         )
         if card is not None:
             actor_objects[actor.id] = card

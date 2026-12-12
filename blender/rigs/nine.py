@@ -29,6 +29,7 @@ cut out; the moving cards are the only source of those pixels.
 from __future__ import annotations
 
 import bisect
+import contextlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,6 +53,9 @@ except ImportError:  # pytest / non-Blender import
     bpy = None  # type: ignore[assignment]
     HAS_BPY = False
 
+# Scroll tip height above the placed floor at rest. Must exceed the hover clamp
+# (0.5 m, channels.py) so the lowest valid bob (hover_min) still clears the floor.
+NINE_FLOAT_CLEARANCE_M = 0.6
 CHANNELS = ("jaw", "optic", "hover", "tilt", "push")
 GAIN_DEFAULT = 8.0
 EYE_GLOW_MAX = 2.0
@@ -218,6 +222,38 @@ def jaw_masked_png(src: Path, rig: dict, dest: Path, size: tuple[int, int]) -> P
     return dest
 
 
+def backing_png(src: Path, rig: dict, dest: Path, size: tuple[int, int]) -> Path:
+    """Static plate behind skull/jaw/scroll: smooth fill where those cards move.
+
+    The jaw opening and the scroll sway slide card pixels away from the
+    static skull; without this plate the background shows through as a hard
+    crescent/seam. Alpha is limited to the original silhouette, so the rest
+    outline is unchanged and the plate is hidden behind the real cards.
+    """
+    from PIL import Image, ImageChops, ImageDraw
+
+    from .cards import pyramid_fill
+
+    src, dest = Path(src), Path(dest)
+    w, h = size
+    hole = _jaw_alpha_mask(size, rig, inside=True)
+    waist = round(float(rig["levels"]["waist"]) / 100 * h)
+    ImageDraw.Draw(hole).rectangle((0, waist, w - 1, h - 1), fill=255)
+    with Image.open(src) as image:
+        rgba = image.convert("RGBA")
+    orig = rgba.getchannel("A")
+    outside = rgba.copy()
+    outside.putalpha(ImageChops.multiply(orig, ImageChops.invert(hole)))
+    plate = pyramid_fill(outside)
+    coverage = plate.getchannel("A").point(
+        [0 if v < 128 else min(255, round((v - 128) * 3.5)) for v in range(256)]
+    )
+    plate.putalpha(ImageChops.multiply(orig, coverage))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    plate.save(dest)
+    return dest
+
+
 def scroll_masked_png(src: Path, rig: dict, dest: Path, size: tuple[int, int]) -> Path:
     """Derive the scroll card PNG from the waist..hem band of the source."""
     from PIL import Image, ImageChops, ImageDraw
@@ -241,6 +277,7 @@ def glow_png(
     center: tuple[float, float],
     sigma: float,
     rgb: tuple[float, float, float],
+    uv_crop: tuple[float, float, float, float] | None = None,
 ) -> Path:
     """Derive a cached radial glow texture in rig-percent units."""
     import math
@@ -250,20 +287,35 @@ def glow_png(
     w, h = size
     cx = center[0] / 100.0 * w
     cy = center[1] / 100.0 * h
-    sx = sigma / 100.0 * w
-    sy = sigma / 100.0 * h
+    rx = (uv_crop[2] - uv_crop[0]) * 0.5 / 100.0 * w if uv_crop is not None else 0.0
+    ry = (uv_crop[3] - uv_crop[1]) * 0.5 / 100.0 * h if uv_crop is not None else 0.0
+    sx = min(sigma / 100.0 * w, rx / 2.2) if rx > 0.0 else sigma / 100.0 * w
+    sy = min(sigma / 100.0 * h, ry / 2.2) if ry > 0.0 else sigma / 100.0 * h
     image = Image.new("RGBA", size, (0, 0, 0, 0))
     pixels = image.load()
+    assert pixels is not None
     color = tuple(round(max(0.0, min(1.0, c)) * 255) for c in rgb)
     for y in range(h):
         dy = (y - cy) / sy
+        ey = (y - cy) / ry if ry > 0.0 else 0.0
+        if ry > 0.0 and abs(ey) >= 1.0:
+            continue
         for x in range(w):
+            if rx > 0.0:
+                ex = (x - cx) / rx
+                r2 = ex * ex + ey * ey
+                if r2 >= 1.0:
+                    continue
+                edge = 1.0 - r2
+            else:
+                edge = 1.0
             dx = (x - cx) / sx
             d2 = dx * dx + dy * dy
             if d2 > 16.0:
                 continue
-            alpha = round(255 * math.exp(-d2 * 0.5))
-            pixels[x, y] = (*color, alpha)
+            alpha = round(255 * math.exp(-d2 * 0.5) * edge)
+            if alpha > 0:
+                pixels[x, y] = (*color, alpha)
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     image.save(dest)
@@ -393,6 +445,15 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     )
     scroll.parent = root
     scroll.matrix_parent_inverse = root.matrix_world.inverted()
+    plate = build_card(
+        f"{actor}_backing",
+        backing_png(png, rig, art_dir / "R045_backing.png", (width_px, height_px)),
+        height_m,
+        origin_pct=feet,
+        location=(0, 0.008, 0),  # behind the scroll in card depth
+    )
+    plate.parent = root
+    plate.matrix_parent_inverse = root.matrix_world.inverted()
 
     # Emission quads from the manifest polygons, one per emitter.
     emitter_spec = next((e for e in rig["emitters"] if e["name"] == "optic"), {})
@@ -410,6 +471,7 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
             center,
             sigma,
             rgb,
+            uv_crop=(x0, y0, x1, y1),
         )
         emissive = build_card(
             f"{actor}_{quad.name}",
@@ -422,12 +484,27 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         emissive.parent = root
         emissive["emission_channel"] = quad.channel
         emissive.hide_render = True  # visible only when optic drives strength
-        for node in emissive.data.materials[0].node_tree.nodes:
-            if node.type == "BSDF_PRINCIPLED":
-                node.inputs["Emission Color"].default_value = (1.0, 0.42, 0.14, 1.0)
-                node.inputs["Emission Strength"].default_value = 0.0
+        nt = emissive.data.materials[0].node_tree
+        tex_node = next((n for n in nt.nodes if n.type == "TEX_IMAGE"), None)
+        bsdf_node = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf_node is not None:
+            bsdf_node.inputs["Emission Color"].default_value = (*rgb, 1.0)
+            bsdf_node.inputs["Emission Strength"].default_value = 0.0
+            if tex_node is not None:
+                scale_node = nt.nodes.new("ShaderNodeVectorMath")
+                scale_node.operation = "SCALE"
+                nt.links.new(tex_node.outputs["Color"], scale_node.inputs[0])
+                nt.links.new(tex_node.outputs["Alpha"], scale_node.inputs["Scale"])
+                nt.links.new(scale_node.outputs["Vector"], bsdf_node.inputs["Emission Color"])
         emissive["emission_strength_path"] = "Emission Strength"
 
+    # The skull's 'feet' anchor sits ~29% up the card (the scroll hangs below it),
+    # so a root at floor level buried the scroll and the lower skull under the
+    # ground plane. The registry lifts the placed root by this much so the scroll
+    # tip floats NINE_FLOAT_CLEARANCE_M above the floor like Ferrum's boots.
+    root["slate_rest_lift_m"] = (
+        (100.0 - float(feet[1])) / 100.0 * height_m + NINE_FLOAT_CLEARANCE_M
+    )
     root["nine_rig"] = {
         "gain": layout.gain,
         "height_m": height_m,
@@ -456,12 +533,21 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
     # ops_perform.build_bake_plan. Do NOT add start_frame again here: render
     # frame 1 samples video frame start_frame (SS-PERF frame mapping).
     frames = sorted({f for keys in plan.values() for f, _ in keys})
+    # hover is an offset from the placed height, not an absolute world Z:
+    # overwriting location.z dropped Nine to the floor in staged scenes.
+    base_z = root_obj.get("nine_base_z")
+    if base_z is None:
+        base_z = float(root_obj.location.z)
+        # first bake wins; later bakes reuse it (test doubles lack item assignment)
+        with contextlib.suppress(TypeError):
+            root_obj["nine_base_z"] = base_z
+    base_z = float(base_z)
     for video_frame in frames:
         render_frame = video_frame - start_frame + 1
         pose = pose_for_frame(plan, start_frame, render_frame, gain=gain)
         # The cards lie in the XZ plane; world Y is the in-plane rotation
         # axis. Rotating about Z would yaw them edge-on (foreshortening).
-        root_obj.location.z = pose.hover
+        root_obj.location.z = base_z + pose.hover
         root_obj.rotation_euler.y = pose.tilt_deg * 3.141592653589793 / 180.0
         root_obj.scale = scale_from_push(pose.push)
         for path in ("location", "rotation_euler", "scale"):

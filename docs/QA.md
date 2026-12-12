@@ -76,6 +76,27 @@ Workflow for agents iterating on a scene before any full render.
    > 5. Do the labels (time, beat, setup) read legibly at phone size, and do they match the action? During a camera move the setup label reads `moving NN%` to match the interpolated framing.
    > End with `VERDICT: PASS` only if all answers are PASS, else `VERDICT: FAIL`.
 
+   `phone_poses.png` (360 px-wide sheet built by
+   `python -m slate_stage.qa.pose_sheet out/rigs` from the rig pose sheets):
+
+   > You are QA-ing a 360 px-wide phone sheet of rig poses for a 2.5D animated scene.
+   > Answer each question PASS or FAIL with one line of evidence.
+   > 1. Is every cell legible at phone size (label and figure readable, no black or broken cell)?
+   > 2. Does each figure hold together at every channel limit: no new holes, detached fragments, or mirrored figures?
+   > 3. Does each figure read as the aired character (Nine = Mk III skull with optic + scroll, Ferrum = Adept with monocle, grille, servo arm, candle staff)?
+   > End with `VERDICT: PASS` only if all answers are PASS, else `VERDICT: FAIL`.
+
+   Numeric gate: `uv run python -m slate_stage.qa.rig_gates out/rigs` (exit 0 = pass).
+   Rest IoU >= 0.98 vs approved alpha; at each channel limit (posed frame mapped back
+   into the rest frame) new detached-fragment area <= 2% and new enclosed-hole area
+   <= 5% of the rest silhouette, bbox-aligned coverage delta <= 0.40
+   (`--coverage-tolerance`; worst measured 0.34); every scale.x > 0. A fragment or
+   hole is "new" when it overlaps no fragment/hole of the rest silhouette (matched by
+   overlap, so closing a rest hole cannot cancel holes opened elsewhere). The gate
+   also fails unless every declared rig has rendered rest, every library pose and
+   every channel min/max (plan: `slate_stage/rigs/pose_specs.py`), and the rest
+   render must match the approved art's pixel size.
+
    `blocking.png`:
 
    > You are QA-ing a top-down blocking diagram for a 2.5D animated scene. Answer each question PASS or FAIL with one line of evidence.
