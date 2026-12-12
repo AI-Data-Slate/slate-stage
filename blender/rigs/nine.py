@@ -241,6 +241,7 @@ def glow_png(
     center: tuple[float, float],
     sigma: float,
     rgb: tuple[float, float, float],
+    uv_crop: tuple[float, float, float, float] | None = None,
 ) -> Path:
     """Derive a cached radial glow texture in rig-percent units."""
     import math
@@ -250,20 +251,35 @@ def glow_png(
     w, h = size
     cx = center[0] / 100.0 * w
     cy = center[1] / 100.0 * h
-    sx = sigma / 100.0 * w
-    sy = sigma / 100.0 * h
+    rx = (uv_crop[2] - uv_crop[0]) * 0.5 / 100.0 * w if uv_crop is not None else 0.0
+    ry = (uv_crop[3] - uv_crop[1]) * 0.5 / 100.0 * h if uv_crop is not None else 0.0
+    sx = min(sigma / 100.0 * w, rx / 2.2) if rx > 0.0 else sigma / 100.0 * w
+    sy = min(sigma / 100.0 * h, ry / 2.2) if ry > 0.0 else sigma / 100.0 * h
     image = Image.new("RGBA", size, (0, 0, 0, 0))
     pixels = image.load()
+    assert pixels is not None
     color = tuple(round(max(0.0, min(1.0, c)) * 255) for c in rgb)
     for y in range(h):
         dy = (y - cy) / sy
+        ey = (y - cy) / ry if ry > 0.0 else 0.0
+        if ry > 0.0 and abs(ey) >= 1.0:
+            continue
         for x in range(w):
+            if rx > 0.0:
+                ex = (x - cx) / rx
+                r2 = ex * ex + ey * ey
+                if r2 >= 1.0:
+                    continue
+                edge = 1.0 - r2
+            else:
+                edge = 1.0
             dx = (x - cx) / sx
             d2 = dx * dx + dy * dy
             if d2 > 16.0:
                 continue
-            alpha = round(255 * math.exp(-d2 * 0.5))
-            pixels[x, y] = (*color, alpha)
+            alpha = round(255 * math.exp(-d2 * 0.5) * edge)
+            if alpha > 0:
+                pixels[x, y] = (*color, alpha)
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     image.save(dest)
@@ -410,6 +426,7 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
             center,
             sigma,
             rgb,
+            uv_crop=(x0, y0, x1, y1),
         )
         emissive = build_card(
             f"{actor}_{quad.name}",
@@ -422,10 +439,18 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         emissive.parent = root
         emissive["emission_channel"] = quad.channel
         emissive.hide_render = True  # visible only when optic drives strength
-        for node in emissive.data.materials[0].node_tree.nodes:
-            if node.type == "BSDF_PRINCIPLED":
-                node.inputs["Emission Color"].default_value = (1.0, 0.42, 0.14, 1.0)
-                node.inputs["Emission Strength"].default_value = 0.0
+        nt = emissive.data.materials[0].node_tree
+        tex_node = next((n for n in nt.nodes if n.type == "TEX_IMAGE"), None)
+        bsdf_node = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf_node is not None:
+            bsdf_node.inputs["Emission Color"].default_value = (*rgb, 1.0)
+            bsdf_node.inputs["Emission Strength"].default_value = 0.0
+            if tex_node is not None:
+                scale_node = nt.nodes.new("ShaderNodeVectorMath")
+                scale_node.operation = "SCALE"
+                nt.links.new(tex_node.outputs["Color"], scale_node.inputs[0])
+                nt.links.new(tex_node.outputs["Alpha"], scale_node.inputs["Scale"])
+                nt.links.new(scale_node.outputs["Vector"], bsdf_node.inputs["Emission Color"])
         emissive["emission_strength_path"] = "Emission Strength"
 
     root["nine_rig"] = {

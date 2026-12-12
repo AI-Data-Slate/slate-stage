@@ -76,6 +76,16 @@ Workflow for agents iterating on a scene before any full render.
    > 5. Do the labels (time, beat, setup) read legibly at phone size, and do they match the action? During a camera move the setup label reads `moving NN%` to match the interpolated framing.
    > End with `VERDICT: PASS` only if all answers are PASS, else `VERDICT: FAIL`.
 
+   `phone_poses.png` (360 px-wide sheet built by
+   `python -m slate_stage.qa.pose_sheet out/rigs` from the rig pose sheets):
+
+   > You are QA-ing a 360 px-wide phone sheet of rig poses for a 2.5D animated scene.
+   > Answer each question PASS or FAIL with one line of evidence.
+   > 1. Is every cell legible at phone size (label and figure readable, no black or broken cell)?
+   > 2. Does each figure hold together at every channel limit: no new holes, detached fragments, or mirrored figures?
+   > 3. Does each figure read as the aired character (Nine = Mk III skull with optic + scroll, Ferrum = Adept with monocle, grille, servo arm, candle staff)?
+   > End with `VERDICT: PASS` only if all answers are PASS, else `VERDICT: FAIL`.
+
    `blocking.png`:
 
    > You are QA-ing a top-down blocking diagram for a 2.5D animated scene. Answer each question PASS or FAIL with one line of evidence.

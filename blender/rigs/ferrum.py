@@ -97,6 +97,38 @@ def _lift_location(amount: float) -> tuple[float, float, float]:
     return tuple(loc)
 
 
+_BODY_KNOCKOUT_CARDS = frozenset(
+    {"head", "servo_upper", "servo_lower", "staff", "candle", "flame"}
+)
+
+
+def _body_knockout_png(src: Path, layout, dest: Path) -> Path:
+    """Knock out moving regional crops from the static body card with seam inset."""
+    from PIL import Image, ImageChops, ImageDraw
+
+    src, dest = Path(src), Path(dest)
+    with Image.open(src) as image:
+        rgba = image.convert("RGBA")
+    w, h = rgba.size
+    mask = Image.new("L", (w, h), 255)
+    draw = ImageDraw.Draw(mask)
+    inset = 1.5
+    for card in layout.cards:
+        if card.name not in _BODY_KNOCKOUT_CARDS:
+            continue
+        x0, y0, x1, y1 = card.crop
+        ix0 = round(min(x1, x0 + inset) / 100.0 * w)
+        iy0 = round(min(y1, y0 + inset) / 100.0 * h)
+        ix1 = round(max(x0, x1 - inset) / 100.0 * w)
+        iy1 = round(max(y0, y1 - inset) / 100.0 * h)
+        if ix1 > ix0 and iy1 > iy0:
+            draw.rectangle((ix0, iy0, ix1, iy1), fill=0)
+    rgba.putalpha(ImageChops.multiply(rgba.getchannel("A"), mask))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    rgba.save(dest)
+    return dest
+
+
 def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = None):
     """Build the Ferrum rig root object (or None when bpy is unavailable)."""
     if not HAS_BPY:
@@ -138,12 +170,21 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     root["ferrum_armature"] = arm.name
 
     png = Path(art_dir) / Path(manifest.variants[chosen].png).name
+    body_png = _body_knockout_png(
+        png, layout, Path(art_dir) / f"{png.stem}_body_knockout.png",
+    )
     overlay_names: list[str] = []
+    pivots = layout.pivots
+    hem_rest_center = (
+        (pivots["body"][1] - 50.0) / 100.0 * height_m
+        + arm.data.bones["body"].length
+    )
     for card in layout.cards:
         pivot = layout.pivots[card.pivot_name]
+        card_png = body_png if card.name == "body" else png
         obj = build_card(
             f"{actor}_{card.name}",
-            png,
+            card_png,
             height_m,
             origin_pct=pivot,
             uv_crop=card.crop,
@@ -158,12 +199,24 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         obj.parent_type = "BONE"
         obj.parent_bone = card.pivot_name
         # BONE-parented children are evaluated from the bone tail in bone
-        # space. Cancel the rest matrix and the tail offset so the authored
-        # XZ mesh stays upright and at its exact rest position; bone deltas
-        # (rotation/lift) still move the card about its pivot.
+        # space. Cancel the rest matrix so the authored XZ mesh stays upright
+        # and at its exact rest position; bone deltas (rotation/lift) still
+        # move the card about its pivot. The card's mesh is authored relative
+        # to its rig-percent pivot, so place it at the CENTER OF ITS UV CROP
+        # in the full source frame: regional cards must overlay the body
+        # pixel-for-pixel at rest, or the extra alpha breaks the silhouette.
         bone = arm.data.bones[card.pivot_name]
         obj.matrix_parent_inverse = bone.matrix_local.inverted()
-        obj.location = (0.0, -bone.length, 0.0)
+        x0, y0, x1, y1 = card.crop
+        pivot_x, pivot_y = pivots[card.pivot_name]
+        # With the bone's rest matrix cancelled, the mesh's local centre is
+        # ((crop centre - pivot)/100 * frame) and location shifts it into the
+        # full-frame coordinate system where the body card already sits.
+        obj.location = (
+            (pivot_x / 100.0 - 0.5) * height_m * aspect,
+            obj.location.y,
+            (hem_rest_center + (50.0 - pivot_y) / 100.0 * height_m),
+        )
         obj["slate_card"] = card.name
         obj["slate_channel"] = card.channel or ""
         obj["ferrum_z"] = card.z_order

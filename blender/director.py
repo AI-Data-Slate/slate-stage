@@ -115,7 +115,7 @@ def apply_camera_state(cam, state):
         return
     cam.location = state.position
     if all(abs(deg) < 0.001 for deg in state.rotation):
-        direction = Vector((0.0, 0.0, 0.0)) - cam.location
+        direction = Vector((0.0, 0.0, 1.35)) - cam.location
         cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
     else:
         cam.rotation_euler = [math.radians(deg) for deg in state.rotation]
@@ -178,7 +178,7 @@ def render_frames(
     if fast:
         scene.render.engine = "BLENDER_WORKBENCH"
         scene.display.shading.light = "FLAT"
-        scene.display.shading.color_type = "MATERIAL"
+        scene.display.shading.color_type = "TEXTURE"
         scene.display.shading.show_shadows = False
     else:
         engines = {i.identifier for i in scene.render.bl_rna.properties["engine"].enum_items}
