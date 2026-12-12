@@ -164,8 +164,9 @@ def render_frames(
     fps: int = 24,
     fast: bool = False,
     resolution: tuple[int, int] | None = None,
+    profile: str | None = None,
 ):
-    """Render preview frames to out_dir."""
+    """Render preview frames to out_dir (``profile`` is a blender/profiles.py name)."""
     if not HAS_BPY:
         print("Blender (bpy) not available; skipping render.", file=sys.stderr)
         return
@@ -182,6 +183,10 @@ def render_frames(
         scene.display.shading.light = "FLAT"
         scene.display.shading.color_type = "TEXTURE"
         scene.display.shading.show_shadows = False
+    elif profile is not None:
+        import profiles
+
+        profiles.apply(scene, profile)
     else:
         engines = {i.identifier for i in scene.render.bl_rna.properties["engine"].enum_items}
         engine = "BLENDER_EEVEE" if "BLENDER_EEVEE" in engines else "BLENDER_EEVEE_NEXT"
@@ -237,6 +242,9 @@ def main():
         help="Also write blocking.png, bbox_overlay*.png and contact_sheet.png",
     )
     parser.add_argument("--fast", action="store_true", help="Use Workbench instead of EEVEE")
+    parser.add_argument(
+        "--profile", choices=("preview", "show", "hero"), default=None, help="Render profile"
+    )
     parser.add_argument(
         "--start",
         type=float,
@@ -355,7 +363,10 @@ def main():
     if args.resolution:
         w, h = args.resolution.lower().split("x")
         resolution = (int(w), int(h))
-    render_frames(out_dir, args.frames, scene.meta.fps, args.fast, resolution)
+    if args.fast and args.profile:
+        print(f"Warning: --fast wins over --profile {args.profile}", file=sys.stderr)
+        args.profile = None
+    render_frames(out_dir, args.frames, scene.meta.fps, args.fast, resolution, args.profile)
 
     if args.qa:
         from slate_stage.qa.blocking import build_bbox_overlays, build_blocking_image

@@ -28,3 +28,27 @@ media-run run --target gaming --free-gpu --dir <worktree> --sync bench -- \
 media-run run --target mbp   --dir <worktree> --sync bench -- \
   python bench/batch.py mbp
 ```
+
+## Show profile kill line (SS-SET1, 12 lights, 1080p, 48 frames)
+
+`batch.py <host> --profile NAME ... --lights N` runs only the named profiles with an N-light
+bank (total energy constant: per-light energy x `6 / N`; N = 6 is the legacy bank). Runs are
+tagged `<profile>-l<N>`: frames in `bench/out/<host>/<profile>-l<N>/`, result in
+`results/<host>-<profile>-l<N>.json` with `"lights": N`. Without `--profile` the legacy loop runs
+unchanged.
+
+- `eevee_show` — `blender/profiles.py` `show`: EEVEE, 8 TAA samples, 8 volumetric samples at tile
+  size 8, 1 shadow ray / 2 steps, no volumetric shadows, raytracing and fast GI off, DOF on.
+- `eevee_show_ref` — the `eevee_full` scene with Standard view transform and 64 TAA samples (the
+  untuned reference, same colour management).
+
+| Host | `eevee_show` s/f | `eevee_show_ref` s/f | SSIM mean / worst (7 frames) |
+|---|---:|---:|---:|
+| gaming RTX 3080 | 0.3835 | 1.639 | 0.9901 / 0.9887 |
+| mbp M4 Max | 0.574 | 3.962 | 0.9860 / 0.9816 |
+
+Gate (gaming): `sec_per_frame <= 1.0` and SSIM >= 0.97 — passed, and the `<= 0.5` goal is met.
+First tried 16 samples / 16 volumetric samples / tile 4: 0.771 s/f, SSIM 0.9937. Check with
+`python -m slate_stage.qa.ssim --ref bench/out/gaming/eevee_show_ref-l12 --test
+bench/out/gaming/eevee_show-l12 --frames 1,9,17,25,33,41,48 --min 0.97 --json`.
+EEVEE logs "Shadow buffer full" on both profiles at 12 lights; the SSIM gate still passes.

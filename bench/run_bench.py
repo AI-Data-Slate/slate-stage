@@ -24,10 +24,11 @@ import bench_scene  # noqa: E402
 FRAMES = 48
 
 
-def measure(host: str, profile: str, out_dir: Path) -> dict:
-    frames = out_dir / "out" / host / profile
+def measure(host: str, profile: str, out_dir: Path, lights: int | None = None) -> dict:
+    tag = profile if lights is None else f"{profile}-l{lights}"
+    frames = out_dir / "out" / host / tag
     frames.mkdir(parents=True, exist_ok=True)
-    device = bench_scene.build(profile)
+    device = bench_scene.build(profile, 6 if lights is None else lights)
     bpy.context.scene.render.filepath = str(frames / "frame")
     start = time.perf_counter()
     bpy.ops.render.render(animation=True)
@@ -45,13 +46,15 @@ def measure(host: str, profile: str, out_dir: Path) -> dict:
         sec_per_frame=round(wall / FRAMES, 4),
         **device,
     )
+    if lights is not None:
+        record["lights"] = lights
     if sys.platform == "darwin":
         import resource
 
         record["process_peak_rss_kb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     results = out_dir / "results"
     results.mkdir(parents=True, exist_ok=True)
-    (results / f"{host}-{profile}.json").write_text(json.dumps(record, indent=2) + "\n")
+    (results / f"{host}-{tag}.json").write_text(json.dumps(record, indent=2) + "\n")
     print(json.dumps(record), flush=True)
     return record
 
@@ -61,8 +64,9 @@ def main():
     ap.add_argument("--host", required=True)
     ap.add_argument("--profile", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--lights", type=int, default=None, help="N-light bank; tags <profile>-l<N>")
     args = ap.parse_args(sys.argv[sys.argv.index("--") + 1 :])
-    measure(args.host, args.profile, Path(args.out))
+    measure(args.host, args.profile, Path(args.out), args.lights)
 
 
 if __name__ == "__main__":
