@@ -33,10 +33,9 @@ def _setup_path() -> None:
 
 _setup_path()
 
-from slate_stage.perform.channels import CHANNEL_SPECS  # noqa: E402
 from slate_stage.rigs.manifest import load_manifest  # noqa: E402
 from slate_stage.rigs.paths import manifest_path  # noqa: E402
-from slate_stage.rigs.poses import RIG_TO_ACTOR, library_for_rig  # noqa: E402
+from slate_stage.rigs.pose_specs import RIGS, render_specs  # noqa: E402
 
 try:
     import bpy
@@ -48,7 +47,6 @@ except ImportError:  # pytest can exercise the pure helpers without Blender
     Vector = None  # type: ignore[assignment]
     HAS_BPY = False
 
-RIGS = {"ferrum": "adept_v3", "nine": "skull_mk3"}
 
 
 def sheet_metadata(slug: str, manifest, variant, width: int, height: int) -> dict:
@@ -62,41 +60,6 @@ def sheet_metadata(slug: str, manifest, variant, width: int, height: int) -> dic
         "approved": str(Path("cache") / "rig_art" / RIGS[slug] / Path(variant.png).name),
         "rest_alpha": f"{slug}_rest.png",
     }
-
-
-def render_specs(rig_slug: str) -> list[dict]:
-    """Ordered render plan: rest, every library pose, every channel min/max.
-
-    Pure Python: no bpy, no art, so the plan is unit-testable in CI. Values are
-    absolute channel targets, already inside the documented clamp table.
-    """
-    rig_ref = RIGS[rig_slug]
-    actor = RIG_TO_ACTOR[rig_ref]
-    library = library_for_rig(rig_ref, REPO_ROOT / "assets" / "poses")
-    if library is None:
-        raise ValueError(f"no pose library for {rig_slug}")
-    specs = CHANNEL_SPECS[actor]
-    rest = {name: float(spec["rest"]) for name, spec in specs.items()}
-    out = [{"label": "rest", "values": dict(rest)}]
-    for pose_name in library.poses:
-        if pose_name == "rest":
-            continue
-        values = dict(rest)
-        values.update(library.offsets(pose_name))
-        out.append({"label": f"pose_{pose_name}", "values": values})
-    for channel, spec in specs.items():
-        for edge in ("min", "max"):
-            values = dict(rest)
-            values[channel] = float(spec[edge])
-            out.append(
-                {
-                    "label": f"{channel}_{edge}",
-                    "channel": channel,
-                    "value": float(spec[edge]),
-                    "values": values,
-                }
-            )
-    return out
 
 
 def _clear_scene() -> None:

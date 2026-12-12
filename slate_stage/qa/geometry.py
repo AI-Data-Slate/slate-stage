@@ -1,9 +1,9 @@
 """Stage geometry shared by blocking view and bbox overlay (pure Python, no bpy).
 
-Mirrors blender/director.py: actors stand on cards (1 m) at x=-2 (facing right) or
-x=+2 (otherwise). The camera follows the same time-based camera program the
+Mirrors blender/director.py: actors stand on floor-level cards (1 m, z 0..1) at
+x=-2 (facing right) or x=+2 (otherwise). The camera follows the same time-based camera program the
 director keyframes (beats cut to setups, camera_moves interpolate). Zero
-rotation aims at the origin, with the stub -Y pull-back from the setup station.
+rotation aims at STUB_LOOKAT, with the stub -Y pull-back from the setup station.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import re
 
-from slate_stage.camera_program import camera_state_at
+from slate_stage.camera_program import STUB_LOOKAT, camera_state_at
 from slate_stage.qa.gates import Box
 from slate_stage.schema import Scene
 
@@ -55,9 +55,9 @@ def _cross(a, b):
 
 
 def camera_basis(pos, rot_deg):
-    """(right, up, forward) unit vectors. Zero rotation -> look at origin."""
+    """(right, up, forward) unit vectors. Zero rotation -> look at STUB_LOOKAT."""
     if all(abs(r) < 1e-3 for r in rot_deg):
-        fwd = _norm(_sub((0.0, 0.0, 0.0), pos))
+        fwd = _norm(_sub(STUB_LOOKAT, pos))
         right = _norm(_cross(fwd, (0.0, 0.0, 1.0)))
         return right, _cross(right, fwd), fwd
     rx, ry, rz = (math.radians(r) for r in rot_deg)
@@ -102,7 +102,7 @@ def actor_boxes(
         pts = [
             project((x + dx, 0.0, dz), pos, basis, width, height)
             for dx in (-h, h)
-            for dz in (-h, h)
+            for dz in (0.0, CARD_SIZE)  # card stands on the floor
         ]
         pts = [p for p in pts if p is not None]
         if not pts:

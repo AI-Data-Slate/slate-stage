@@ -22,11 +22,14 @@ Input contract (written by ``blender/rigs/pose_sheet.py``)::
 Checks per rig:
   1. rest-pose silhouette IoU vs the approved PNG alpha >= 0.98;
   2. at every channel limit (posed frame mapped back into the rest frame):
-     new detached-fragment area <= MAX_FRAGMENT_FRACTION and new enclosed-hole
-     area <= MAX_HOLE_FRACTION of the rest silhouette (areas beyond what the
-     rest pose already has), and bbox-aligned coverage delta <=
-     DEFAULT_COVERAGE_TOLERANCE (``--coverage-tolerance``);
-  3. every object's scale.x > 0 (never mirrored, including a zero scale).
+     detached fragments / enclosed holes that overlap none at rest ("new") total
+     <= MAX_FRAGMENT_FRACTION / MAX_HOLE_FRACTION of the rest silhouette, and
+     bbox-aligned coverage delta <= DEFAULT_COVERAGE_TOLERANCE
+     (``--coverage-tolerance``);
+  3. every object's scale.x > 0 (never mirrored, including a zero scale);
+  4. completeness: every declared rig rendered rest, every library pose and every
+     channel min/max (``slate_stage.rigs.pose_specs``); the rest render has the
+     approved art's pixel size.
 
 Source art is located through the committed manifest plus ``cache/rig_art/``
 when ``approved`` is absent; ``out/rigs`` renders stay gitignored.
@@ -38,6 +41,7 @@ import argparse
 import json
 import math
 import sys
+from array import array
 from collections import deque
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -208,6 +212,72 @@ def _region_areas(mask: Mask, size: tuple[int, int], foreground: bool) -> list[t
     return areas
 
 
+def _label_regions(
+    mask: Mask, size: tuple[int, int], foreground: bool
+) -> tuple[array, list[tuple[int, bool]]]:
+    """Label 4-connected regions: (per-pixel label array, [(area, border)]).
+
+    Label ``k`` is ``info[k - 1]``; 0 means not part of any region.
+    """
+    width, height = size
+    total = width * height
+    occupied = bytearray(total)
+    if foreground:
+        for x, y in mask:
+            if 0 <= x < width and 0 <= y < height:
+                occupied[y * width + x] = 1
+    else:
+        occupied[:] = b"\x01" * total
+        for x, y in mask:
+            if 0 <= x < width and 0 <= y < height:
+                occupied[y * width + x] = 0
+    labels = array("i", bytes(4 * total))
+    info: list[tuple[int, bool]] = []
+    for start in range(total):
+        if not occupied[start]:
+            continue
+        occupied[start] = 0
+        label = len(info) + 1
+        labels[start] = label
+        queue = deque([start])
+        area = 0
+        border = False
+        while queue:
+            idx = queue.popleft()
+            area += 1
+            x, y = idx % width, idx // width
+            if x == 0 or x == width - 1 or y == 0 or y == height - 1:
+                border = True
+            for j in ((idx - 1 if x else -1), (idx + 1 if x < width - 1 else -1),
+                      idx - width, idx + width):
+                if 0 <= j < total and occupied[j]:
+                    occupied[j] = 0
+                    labels[j] = label
+                    queue.append(j)
+        info.append((area, border))
+    return labels, info
+
+
+def unmatched_region_area(
+    cand_labels: array,
+    cand_info: list[tuple[int, bool]],
+    cand_keep: set[int],
+    ref_labels: array,
+    ref_keep: set[int],
+) -> int:
+    """Area of the ``cand_keep`` regions that share no pixel with any ``ref_keep``
+    region (labels are 1-based; both arrays share one canvas).
+
+    Matching by overlap, not by net area, stops a region closed at rest from
+    cancelling new regions opened elsewhere.
+    """
+    hit: set[int] = set()
+    for idx, label in enumerate(cand_labels):
+        if label in cand_keep and ref_labels[idx] in ref_keep:
+            hit.add(label)
+    return sum(cand_info[k - 1][0] for k in cand_keep if k not in hit)
+
+
 def _bbox(mask: Mask) -> tuple[int, int, int, int] | None:
     if not mask:
         return None
@@ -321,27 +391,41 @@ def check_limits_record(
     # rest canvas is still analysed in full.
     mask, size = _tight(mask)
     rest_mask, rest_size = _tight(rest_mask)
-    fg = sorted((a for a, _ in _region_areas(mask, size, foreground=True)), reverse=True)
-    rest_fg = sorted(
-        (a for a, _ in _region_areas(rest_mask, rest_size, foreground=True)), reverse=True
+    # Both silhouettes are analysed on one shared canvas (each shifted so its
+    # bbox sits at the same origin) so regions can be matched by overlap.
+    canvas = (max(size[0], rest_size[0]), max(size[1], rest_size[1]))
+    pose_fg = _label_regions(mask, canvas, foreground=True)
+    rest_fg = _label_regions(rest_mask, canvas, foreground=True)
+    largest_rest = max((a for a, _ in rest_fg[1]), default=0)
+
+    def detached(info: list[tuple[int, bool]]) -> set[int]:
+        if not info:
+            return set()
+        main = max(range(len(info)), key=lambda i: info[i][0])
+        return {i + 1 for i in range(len(info)) if i != main}
+
+    # Detached pieces that overlap no detached piece at rest (a staff or cable
+    # that is already separate at rest is not a new defect, but it cannot hide
+    # a new fragment elsewhere either).
+    extra_fragment = unmatched_region_area(
+        pose_fg[0], pose_fg[1], detached(pose_fg[1]), rest_fg[0], detached(rest_fg[1])
     )
-    largest_rest = rest_fg[0] if rest_fg else 0
-    # Detached area beyond what the rest silhouette already has (fragments
-    # present at rest, e.g. a staff or cable, are not new defects).
-    extra_fragment = max(0, sum(fg[1:]) - sum(rest_fg[1:]))
     if extra_fragment > largest_rest * MAX_FRAGMENT_FRACTION:
         result.fail(
             f"{name}: new detached fragments {extra_fragment} px exceed "
             f"{MAX_FRAGMENT_FRACTION:.0%} of rest silhouette"
         )
-    holes = [a for a, border in _region_areas(mask, size, foreground=False) if not border]
-    rest_holes = [
-        a for a, border in _region_areas(rest_mask, rest_size, foreground=False)
-        if not border
-    ]
-    # Total enclosed-hole area beyond the rest pose's own holes: many small
-    # new holes add up and cannot hide behind one large rest hole.
-    new_holes = max(0, sum(holes) - sum(rest_holes))
+    pose_bg = _label_regions(mask, canvas, foreground=False)
+    rest_bg = _label_regions(rest_mask, canvas, foreground=False)
+
+    def enclosed(info: list[tuple[int, bool]]) -> set[int]:
+        return {i + 1 for i, (_, border) in enumerate(info) if not border}
+
+    # Enclosed holes overlapping no rest hole. Matching by overlap (not by net
+    # area) keeps a hole closed at rest from cancelling new ones elsewhere.
+    new_holes = unmatched_region_area(
+        pose_bg[0], pose_bg[1], enclosed(pose_bg[1]), rest_bg[0], enclosed(rest_bg[1])
+    )
     if new_holes > largest_rest * MAX_HOLE_FRACTION:
         result.fail(
             f"{name}: new holes {new_holes} px exceed "
@@ -412,6 +496,38 @@ def _approved_paths(data: dict, out_dir: Path) -> dict[str, Path]:
     return paths
 
 
+def required_labels(rig: str) -> list[str]:
+    """Labels a complete render of ``rig`` must contain (rest alone if unknown)."""
+    from slate_stage.rigs.pose_specs import RIGS, expected_labels
+
+    return expected_labels(rig) if rig in RIGS else ["rest"]
+
+
+def completeness_check(data: dict) -> GateResult:
+    """Every declared rig must have rendered rest, every pose and every limit.
+
+    Without this an empty or rest-only limits.json would report PASS.
+    """
+    result = GateResult()
+    renders = data.get("renders") or []
+    rigs = {str(r) for r in (data.get("rigs") or {})} | {
+        str(rec.get("rig")) for rec in renders
+    }
+    if not renders or not rigs:
+        result.fail("limits.json has no renders")
+        return result
+    for rig in sorted(rigs):
+        have = {str(rec.get("label")) for rec in renders if str(rec.get("rig")) == rig}
+        missing = [label for label in required_labels(rig) if label not in have]
+        if missing:
+            result.fail(
+                f"{rig}: missing {len(missing)} expected render(s): "
+                + ", ".join(missing[:6])
+                + (" ..." if len(missing) > 6 else "")
+            )
+    return result
+
+
 def render_checks(
     renders: list[dict],
     out_dir: Path,
@@ -421,6 +537,7 @@ def render_checks(
 ) -> GateResult:
     """Run all gates over the generated render records."""
     result = check_limits({"renders": renders})
+    result.merge(completeness_check({"renders": renders, "rigs": {r: {} for r in sizes}}))
     rests: dict[str, tuple[Mask, tuple[int, int], object]] = {}
     for record in renders:
         if record.get("label") != "rest":
@@ -468,6 +585,9 @@ def rest_iou_check(
         if image.size != size:
             result.fail(f"{rig}: source size {image.size} != render size {size}")
         source_mask = alpha_mask(image)
+    with Image.open(path) as rendered:
+        if rendered.size != size:
+            result.fail(f"{rig}/rest: render size {rendered.size} != approved size {size}")
     rest_mask = load_mask(path)
     score = iou(source_mask, rest_mask)
     if score < REST_IOU_MIN:
@@ -503,6 +623,10 @@ def main(argv: list[str] | None = None) -> int:
     checks = check_limits(data)
     print(f"{'mirror (scale.x > 0)':<28} {'PASS' if checks.passed else 'FAIL':<6} "
           f"{'; '.join(checks.reasons[:2])}")
+    completeness = completeness_check(data)
+    print(f"{'completeness (all renders)':<28} "
+          f"{'PASS' if completeness.passed else 'FAIL':<6} "
+          f"{'; '.join(completeness.reasons[:2])}")
     sizes = {
         str(rig): (int(info.get("width", 0)), int(info.get("height", 0)))
         for rig, info in (data.get("rigs") or {}).items()
@@ -541,6 +665,7 @@ def main(argv: list[str] | None = None) -> int:
           f"{'; '.join(gates.reasons[:2])}")
     result = GateResult()
     result.merge(checks)
+    result.merge(completeness)
     result.merge(gates)
     if result.passed:
         print("VERDICT: PASS")

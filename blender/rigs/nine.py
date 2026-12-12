@@ -53,7 +53,9 @@ except ImportError:  # pytest / non-Blender import
     bpy = None  # type: ignore[assignment]
     HAS_BPY = False
 
-NINE_FLOAT_CLEARANCE_M = 0.3  # scroll tip height above the placed floor
+# Scroll tip height above the placed floor at rest. Must exceed the hover clamp
+# (0.5 m, channels.py) so the lowest valid bob (hover_min) still clears the floor.
+NINE_FLOAT_CLEARANCE_M = 0.6
 CHANNELS = ("jaw", "optic", "hover", "tilt", "push")
 GAIN_DEFAULT = 8.0
 EYE_GLOW_MAX = 2.0

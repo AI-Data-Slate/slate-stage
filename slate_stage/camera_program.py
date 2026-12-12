@@ -22,6 +22,10 @@ if TYPE_CHECKING:
     from slate_stage.schema import Scene, Setup
 
 STUB_Y = -8.0
+# World point a zero-rotation (stub) camera aims at. Shared by the Blender
+# director and the QA projection (slate_stage.qa.geometry) so bbox overlays
+# and bounds gates see the same frame the renderer produces.
+STUB_LOOKAT: tuple[float, float, float] = (0.0, 0.0, 1.35)
 Vec3 = tuple[float, float, float]
 
 

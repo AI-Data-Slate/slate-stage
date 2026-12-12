@@ -89,8 +89,13 @@ Workflow for agents iterating on a scene before any full render.
    Numeric gate: `uv run python -m slate_stage.qa.rig_gates out/rigs` (exit 0 = pass).
    Rest IoU >= 0.98 vs approved alpha; at each channel limit (posed frame mapped back
    into the rest frame) new detached-fragment area <= 2% and new enclosed-hole area
-   <= 5% of the rest silhouette (beyond what rest already has), bbox-aligned coverage
-   delta <= 0.40 (`--coverage-tolerance`; worst measured 0.34); every scale.x > 0.
+   <= 5% of the rest silhouette, bbox-aligned coverage delta <= 0.40
+   (`--coverage-tolerance`; worst measured 0.34); every scale.x > 0. A fragment or
+   hole is "new" when it overlaps no fragment/hole of the rest silhouette (matched by
+   overlap, so closing a rest hole cannot cancel holes opened elsewhere). The gate
+   also fails unless every declared rig has rendered rest, every library pose and
+   every channel min/max (plan: `slate_stage/rigs/pose_specs.py`), and the rest
+   render must match the approved art's pixel size.
 
    `blocking.png`:
 

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from PIL import Image
 
+from slate_stage.qa import rig_gates
 from slate_stage.qa.rig_gates import (
     DEFAULT_COVERAGE_TOLERANCE,
     alpha_mask,
@@ -317,3 +319,87 @@ def test_main_cli_pass_and_fail(tmp_path, capsys):
 
 def test_main_missing_limits_is_failure(tmp_path):
     assert main([str(tmp_path)]) == 2
+
+
+# --- review round 2 -------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _rest_only_labels(request, monkeypatch):
+    """Synthetic fixtures carry only a rest render; real-label tests opt out."""
+    if "real_labels" not in request.node.name:
+        monkeypatch.setattr(rig_gates, "required_labels", lambda rig: ["rest"])
+
+
+def test_closing_a_rest_hole_cannot_cancel_new_holes_elsewhere(tmp_path):
+    body = [(2, 2, 58, 58)]
+    _save_rect(tmp_path / "rest.png", (60, 60), body, [(10, 10, 20, 20)])  # 100 px
+    # Rest hole closed; two new 6x16 holes (96 px each... 192 px = 6.1% > 5%).
+    new = [(30, 10, 36, 26), (30, 35, 36, 51)]
+    _save_rect(tmp_path / "limit.png", (60, 60), body, new)
+    result = check_limits_record(_record(), tmp_path, (60, 60), 0.75)
+    assert not result.passed
+    assert any("new holes" in reason for reason in result.reasons)
+
+
+def test_moved_fragment_cannot_hide_new_fragment(tmp_path):
+    body = (2, 2, 40, 40)
+    _save_rect(tmp_path / "rest.png", (80, 80), [body, (50, 5, 54, 9)])  # 16 px piece
+    # The rest piece vanished; two new pieces appear elsewhere (2 x 64 px).
+    _save_rect(tmp_path / "limit.png", (80, 80), [body, (50, 45, 58, 53), (50, 60, 58, 68)])
+    result = check_limits_record(_record(), tmp_path, (80, 80), 0.75)
+    assert not result.passed
+    assert any("fragment" in reason for reason in result.reasons)
+
+
+def test_real_labels_empty_limits_do_not_pass(tmp_path, capsys):
+    (tmp_path / "limits.json").write_text(json.dumps({"renders": [], "rigs": {}}))
+    assert main([str(tmp_path)]) == 1
+    assert "no renders" in capsys.readouterr().out
+
+
+def test_real_labels_rest_only_does_not_pass(tmp_path, capsys):
+    image = Image.new("RGBA", (20, 20), (255, 255, 255, 255))
+    image.save(tmp_path / "rest.png")
+    image.save(tmp_path / "approved.png")
+    limits = {
+        "renders": [{"rig": "nine", "label": "rest", "alpha": "rest.png",
+                     "scales_x": {"root": 1.0}}],
+        "rigs": {"nine": {"width": 20, "height": 20}},
+        "approved": {"nine": "approved.png"},
+    }
+    (tmp_path / "limits.json").write_text(json.dumps(limits))
+    assert main([str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "missing" in out and "pose_speak" in out
+
+
+def test_real_labels_complete_plan_is_accepted():
+    from slate_stage.rigs.pose_specs import expected_labels
+
+    data = {"rigs": {"nine": {}, "ferrum": {}}, "renders": [
+        {"rig": rig, "label": label}
+        for rig in ("nine", "ferrum") for label in expected_labels(rig)
+    ]}
+    assert rig_gates.completeness_check(data).passed
+    data["renders"].pop()
+    assert not rig_gates.completeness_check(data).passed
+
+
+def test_rest_render_size_must_match_approved_art(tmp_path):
+    approved = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
+    for x in range(10, 30):
+        for y in range(10, 30):
+            approved.putpixel((x, y), (255, 255, 255, 255))
+    approved.save(tmp_path / "approved.png")
+    big = Image.new("RGBA", (80, 80), (0, 0, 0, 0))  # same silhouette, larger canvas
+    for x in range(10, 30):
+        for y in range(10, 30):
+            big.putpixel((x, y), (255, 255, 255, 255))
+    big.save(tmp_path / "rest.png")
+    result = render_checks(
+        [{"rig": "nine", "label": "rest", "alpha": "rest.png", "scales_x": {}}],
+        tmp_path, {"nine": (40, 40)}, {"nine": tmp_path / "approved.png"},
+    )
+    assert not result.passed
+    assert any("render size" in reason for reason in result.reasons)
