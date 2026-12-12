@@ -24,7 +24,7 @@ from slate_stage.perform.channels import CHANNEL_SPECS, clamp
 from slate_stage.rigs.ferrum_layout import channel_plan, plan_layout
 from slate_stage.rigs.manifest import RigManifest
 
-from .cards import HAS_BPY, build_card
+from .cards import HAS_BPY, build_card, pyramid_fill
 
 CHANNELS: tuple[str, ...] = tuple(CHANNEL_SPECS["ferrum"])
 
@@ -104,18 +104,6 @@ _BODY_KNOCKOUT_CARDS = frozenset(
 )
 
 
-def _pyramid_fill(img):
-    """Push-pull fill: smooth colour diffused from opaque pixels into transparency."""
-    from PIL import Image
-
-    w, h = img.size
-    if min(w, h) <= 8:
-        return img
-    small = img.resize((max(1, w // 2), max(1, h // 2)), Image.BOX)
-    up = _pyramid_fill(small).resize((w, h), Image.BILINEAR)
-    return Image.alpha_composite(up, img)
-
-
 def _card_mask(card, layout, size):
     """Soft silhouette-hugging mask for one moving card (None -> use its rect).
 
@@ -180,7 +168,7 @@ def _body_knockout_png(src: Path, layout, dest: Path) -> Path:
     orig_alpha = rgba.getchannel("A")
     outside = rgba.copy()
     outside.putalpha(ImageChops.multiply(orig_alpha, ImageChops.invert(hole)))
-    backing = _pyramid_fill(outside)
+    backing = pyramid_fill(outside)
     # Coverage below ~50% means the shape sat over empty space (e.g. the staff
     # or servo against the background): keep that transparent so no ghost of
     # the moved part is left behind; above it, ramp quickly to opaque.

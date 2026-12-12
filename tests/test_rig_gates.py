@@ -166,6 +166,87 @@ def test_check_limits_record_coverage_tolerance(tmp_path):
     assert check_limits_record(record, tmp_path, (20, 20), DEFAULT_COVERAGE_TOLERANCE).passed
 
 
+def _save_rect(path, size, rects, holes=()):
+    image = Image.new("RGBA", size, (0, 0, 0, 0))
+    for x0, y0, x1, y1 in rects:
+        for x in range(x0, x1):
+            for y in range(y0, y1):
+                image.putpixel((x, y), (255, 255, 255, 255))
+    for x0, y0, x1, y1 in holes:
+        for x in range(x0, x1):
+            for y in range(y0, y1):
+                image.putpixel((x, y), (0, 0, 0, 0))
+    image.save(path)
+
+
+def _record(label="jaw_max", **extra):
+    return {"rig": "nine", "label": label, "alpha": "limit.png",
+            "scales_x": {"root": 1.0}, **extra}
+
+
+def test_large_silhouette_loss_fails_and_tolerance_is_honoured(tmp_path):
+    _save_rect(tmp_path / "rest.png", (40, 40), [(5, 5, 35, 35)])
+    # 60% of the rest silhouette removed (still one component, no holes).
+    _save_rect(tmp_path / "limit.png", (40, 40), [(5, 5, 35, 17)])
+    record = _record()
+    # delta = 0.6 -> passes a loose tolerance, fails a tight one.
+    assert check_limits_record(record, tmp_path, (40, 40), 0.75).passed
+    assert not check_limits_record(
+        record, tmp_path, (40, 40), DEFAULT_COVERAGE_TOLERANCE
+    ).passed
+    tight = check_limits_record(record, tmp_path, (40, 40), 0.06)
+    assert not tight.passed
+    assert any("coverage delta" in reason for reason in tight.reasons)
+
+
+def test_many_new_holes_cannot_hide_behind_a_larger_rest_hole(tmp_path):
+    rest_hole = [(10, 10, 20, 20)]  # 100 px at rest
+    _save_rect(tmp_path / "rest.png", (60, 60), [(2, 2, 58, 58)], rest_hole)
+    new = [(10, 10, 20, 20), (30, 30, 39, 39), (30, 45, 39, 54), (45, 30, 54, 39)]
+    _save_rect(tmp_path / "limit.png", (60, 60), [(2, 2, 58, 58)], new)
+    # 243 new hole px of 3136 rest px = 7.7% > 5%.
+    result = check_limits_record(_record(), tmp_path, (60, 60), 0.75)
+    assert not result.passed
+    assert any("new holes" in reason for reason in result.reasons)
+
+
+def test_rest_fragments_are_not_counted_as_new(tmp_path):
+    rect = [(2, 2, 40, 40), (45, 45, 48, 48)]  # body plus a rest-time gap piece
+    _save_rect(tmp_path / "rest.png", (60, 60), rect)
+    _save_rect(tmp_path / "limit.png", (60, 60), rect)
+    assert check_limits_record(_record(), tmp_path, (60, 60), 0.06).passed
+
+
+def test_to_rest_frame_undoes_a_widened_posed_frame():
+    from slate_stage.qa.rig_gates import to_rest_frame
+
+    rest_frame = (10.0, 0.0, 5.0)
+    posed_frame = (20.0, 0.0, 5.0)  # twice as wide: figure renders half size
+    size = (20, 20)
+    rest = _rect(4, 4, 16, 16)
+    half = _rect(7, 7, 13, 13)  # same figure rendered at half scale
+    mapped = to_rest_frame(half, size, posed_frame, rest_frame)
+    assert iou(rest, mapped) > 0.95
+    assert to_rest_frame(rest, size, rest_frame, rest_frame) != frozenset()
+
+
+def test_cli_coverage_tolerance_flag_is_applied(tmp_path):
+    _save_rect(tmp_path / "rest.png", (40, 40), [(5, 5, 35, 35)])
+    _save_rect(tmp_path / "limit.png", (40, 40), [(5, 5, 35, 17)])
+    _save_rect(tmp_path / "approved.png", (40, 40), [(5, 5, 35, 35)])
+    limits = {
+        "renders": [
+            {"rig": "nine", "label": "rest", "alpha": "rest.png", "scales_x": {"r": 1.0}},
+            _record(),
+        ],
+        "rigs": {"nine": {"width": 40, "height": 40}},
+        "approved": {"nine": str(tmp_path / "approved.png")},
+    }
+    (tmp_path / "limits.json").write_text(json.dumps(limits))
+    assert main([str(tmp_path), "--coverage-tolerance", "0.75"]) == 0
+    assert main([str(tmp_path), "--coverage-tolerance", "0.06"]) == 1
+
+
 def test_render_checks_rest_iou_uses_approved_alpha(tmp_path):
     """Rest IoU compares the rendered rest alpha to the approved source PNG."""
     approved = Image.new("RGBA", (20, 20), (0, 0, 0, 0))

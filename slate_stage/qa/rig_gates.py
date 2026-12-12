@@ -21,8 +21,11 @@ Input contract (written by ``blender/rigs/pose_sheet.py``)::
 
 Checks per rig:
   1. rest-pose silhouette IoU vs the approved PNG alpha >= 0.98;
-  2. every channel limit keeps the connected-component count and hole count
-     unchanged vs rest, with coverage delta <= DEFAULT_COVERAGE_TOLERANCE;
+  2. at every channel limit (posed frame mapped back into the rest frame):
+     new detached-fragment area <= MAX_FRAGMENT_FRACTION and new enclosed-hole
+     area <= MAX_HOLE_FRACTION of the rest silhouette (areas beyond what the
+     rest pose already has), and bbox-aligned coverage delta <=
+     DEFAULT_COVERAGE_TOLERANCE (``--coverage-tolerance``);
   3. every object's scale.x > 0 (never mirrored, including a zero scale).
 
 Source art is located through the committed manifest plus ``cache/rig_art/``
@@ -33,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections import deque
 from dataclasses import dataclass, field
@@ -41,19 +45,21 @@ from pathlib import Path
 
 from PIL import Image
 
-# Documented tolerance: extreme poses may grow/shrink the silhouette by at
-# most 6% of the rest area (sub-pixel card seams, small pivots and glow edges).
-DEFAULT_COVERAGE_TOLERANCE = 0.06
 REST_IOU_MIN = 0.98
 ALPHA_THRESHOLD = 0.5
-# A channel limit may translate or scale the whole figure (hover, push, tilt),
-# so raw pixel coverage is not comparable. The documented tolerance applies
-# to bbox-aligned coverage; 0.75 admits a full-figure translation while still
-# catching large silhouette loss.
-EXTREME_POSE_COVERAGE_TOLERANCE = 0.75
-# Thin cables and antialiased seams can detach when a card rotates. Fragment
-# and hole checks ignore areas below these documented fractions of the rest
-# silhouette; larger separations still fail.
+# Coverage tolerance: after mapping the posed frame back into the rest frame
+# and translating the bbox onto the rest bbox (a channel may move the whole
+# figure: hover, push), the symmetric difference may be at most this fraction
+# of the rest area. Whole-figure rotations (Nine tilt) and limb swings move
+# real area: the worst measured delta on the approved rigs is 0.34 (nine
+# tilt_min), so 0.40 leaves a small margin while still failing a silhouette
+# that has largely vanished or been replaced. Tunable with
+# --coverage-tolerance.
+DEFAULT_COVERAGE_TOLERANCE = 0.40
+# New detached-fragment area and new enclosed-hole area (summed, beyond what
+# the rest pose already has) must stay below these fractions of the rest
+# silhouette. Thin cables and antialiased seams can separate slightly when a
+# card rotates; larger separations fail.
 MAX_FRAGMENT_FRACTION = 0.02
 MAX_HOLE_FRACTION = 0.05
 Mask = frozenset[tuple[int, int]]
@@ -222,6 +228,57 @@ def aligned_coverage_delta(reference: Mask, candidate: Mask) -> float:
     return len(reference ^ moved) / len(reference) if reference else 0.0
 
 
+def to_rest_frame(
+    mask: Mask,
+    size: tuple[int, int],
+    frame: list[float] | tuple[float, ...],
+    rest_frame: list[float] | tuple[float, ...],
+) -> Mask:
+    """Map a mask rendered with ortho ``frame`` into ``rest_frame`` pixels.
+
+    ``frame`` is ``(ortho_scale, cx, cz)``: ortho_scale is the vertical extent
+    in world units (portrait renders), cx/cz the world point at the centre.
+    A posed render may use a wider frame so a hover/push stays in view; this
+    undoes that so silhouettes are compared at the same scale and offset.
+    """
+    width, height = size
+    s_p, cx_p, cz_p = (float(v) for v in frame)
+    s_r, cx_r, cz_r = (float(v) for v in rest_frame)
+    if min(s_p, s_r) <= 0 or not width or not height:
+        return mask
+    ppu_p, ppu_r = height / s_p, height / s_r
+    k = ppu_r / ppu_p  # rest pixels per posed pixel
+
+    def to_x(px: float) -> float:
+        return ((px - width / 2) / ppu_p + cx_p - cx_r) * ppu_r + width / 2
+
+    def to_y(py: float) -> float:
+        return (cz_r - (cz_p - (py - height / 2) / ppu_p)) * ppu_r + height / 2
+
+    out = set()
+    for x, y in mask:
+        x0, x1 = math.floor(to_x(x)), math.floor(to_x(x + 1))
+        y0, y1 = math.floor(to_y(y)), math.floor(to_y(y + 1))
+        # An upscaled pixel covers a k x k footprint; a downscaled one lands
+        # on a single pixel (many-to-one, so no gaps appear).
+        for nx in range(x0, max(x1, x0 + 1) if k > 1 else x0 + 1):
+            for ny in range(y0, max(y1, y0 + 1) if k > 1 else y0 + 1):
+                # Deliberately not clipped: a hover/push can land outside the
+                # rest canvas and must not be mistaken for silhouette loss.
+                out.add((nx, ny))
+    return frozenset(out)
+
+
+def _tight(mask: Mask) -> tuple[Mask, tuple[int, int]]:
+    """Shift a mask into a 1px-margin canvas (region maths is shift-invariant)."""
+    box = _bbox(mask)
+    if box is None:
+        return mask, (1, 1)
+    x0, y0, x1, y1 = box
+    shifted = frozenset((x - x0 + 1, y - y0 + 1) for x, y in mask)
+    return shifted, (x1 - x0 + 3, y1 - y0 + 3)
+
+
 def coverage_delta(reference: Mask, candidate: Mask) -> float:
     """Symmetric-difference area as a fraction of the reference area."""
     if not reference:
@@ -256,43 +313,45 @@ def check_limits_record(
             return result
         rest_mask = load_mask(rest_path)
     mask = load_mask(path)
+    frame, rest_frame = record.get("frame"), record.get("rest_frame")
+    if frame and rest_frame and list(frame) != list(rest_frame):
+        mask = to_rest_frame(mask, size, frame, rest_frame)
+    delta = aligned_coverage_delta(rest_mask, mask)
+    # Region analysis runs on tight canvases so a mapped mask that left the
+    # rest canvas is still analysed in full.
+    mask, size = _tight(mask)
+    rest_mask, rest_size = _tight(rest_mask)
     fg = sorted((a for a, _ in _region_areas(mask, size, foreground=True)), reverse=True)
-    rest_fg = sorted((a for a, _ in _region_areas(rest_mask, size, foreground=True)), reverse=True)
+    rest_fg = sorted(
+        (a for a, _ in _region_areas(rest_mask, rest_size, foreground=True)), reverse=True
+    )
     largest_rest = rest_fg[0] if rest_fg else 0
-    extra_fragment = sum(fg[1:]) if len(fg) > 1 else 0
+    # Detached area beyond what the rest silhouette already has (fragments
+    # present at rest, e.g. a staff or cable, are not new defects).
+    extra_fragment = max(0, sum(fg[1:]) - sum(rest_fg[1:]))
     if extra_fragment > largest_rest * MAX_FRAGMENT_FRACTION:
         result.fail(
-            f"{name}: detached fragments {extra_fragment} px exceed "
+            f"{name}: new detached fragments {extra_fragment} px exceed "
             f"{MAX_FRAGMENT_FRACTION:.0%} of rest silhouette"
         )
-    holes = sorted(
-        (a for a, border in _region_areas(mask, size, foreground=False) if not border),
-        reverse=True,
-    )
-    rest_holes = sorted(
-        (a for a, border in _region_areas(rest_mask, size, foreground=False) if not border),
-        reverse=True,
-    )
-    new_holes = sum(a for a in holes if a > (rest_holes[0] if rest_holes else 0))
+    holes = [a for a, border in _region_areas(mask, size, foreground=False) if not border]
+    rest_holes = [
+        a for a, border in _region_areas(rest_mask, rest_size, foreground=False)
+        if not border
+    ]
+    # Total enclosed-hole area beyond the rest pose's own holes: many small
+    # new holes add up and cannot hide behind one large rest hole.
+    new_holes = max(0, sum(holes) - sum(rest_holes))
     if new_holes > largest_rest * MAX_HOLE_FRACTION:
         result.fail(
             f"{name}: new holes {new_holes} px exceed "
             f"{MAX_HOLE_FRACTION:.0%} of rest silhouette"
         )
-    delta = aligned_coverage_delta(rest_mask, mask)
-    if delta > EXTREME_POSE_COVERAGE_TOLERANCE:
+    if delta > tolerance:
         result.fail(
             f"{name}: aligned alpha coverage delta {delta:.4f} > tolerance "
-            f"{EXTREME_POSE_COVERAGE_TOLERANCE:.4f}"
+            f"{tolerance:.4f}"
         )
-    for obj, scale in sorted((record.get("scales_x") or {}).items()):
-        try:
-            value = float(scale)
-        except (TypeError, ValueError):
-            result.fail(f"{name}: {obj} scale.x is not numeric: {scale!r}")
-            continue
-        if value <= 0:
-            result.fail(f"{name}: {obj} scale.x={value:g} is not positive (mirrored)")
     return result
 
 
@@ -361,34 +420,16 @@ def render_checks(
     tolerance: float = DEFAULT_COVERAGE_TOLERANCE,
 ) -> GateResult:
     """Run all gates over the generated render records."""
-    result = GateResult()
-    rests: dict[str, tuple[Mask, tuple[int, int]]] = {}
+    result = check_limits({"renders": renders})
+    rests: dict[str, tuple[Mask, tuple[int, int], object]] = {}
     for record in renders:
         if record.get("label") != "rest":
             continue
         rig = str(record.get("rig"))
-        path = out_dir / str(record.get("alpha", ""))
-        source = approved.get(rig)
-        if source is None or not source.is_file():
-            result.fail(f"{rig}: approved source art unavailable for rest IoU")
-            continue
-        if not path.is_file():
-            result.fail(f"{rig}/rest: missing alpha image {path}")
-            continue
-        with Image.open(source) as image:
-            if image.size != sizes.get(rig):
-                result.fail(
-                    f"{rig}: source size {image.size} != render size {sizes.get(rig)}"
-                )
-            source_mask = alpha_mask(image)
-        rest_mask = load_mask(path)
-        score = iou(source_mask, rest_mask)
-        if score < REST_IOU_MIN:
-            result.fail(
-                f"{rig}/rest: silhouette IoU {score:.4f} < {REST_IOU_MIN:.2f} "
-                "vs approved art"
-            )
-        rests[rig] = (rest_mask, sizes.get(rig, (0, 0)))
+        row, rest_mask = rest_iou_check(record, out_dir, sizes.get(rig), approved.get(rig))
+        result.merge(row)
+        if rest_mask is not None:
+            rests[rig] = (rest_mask, sizes.get(rig, (0, 0)), record.get("frame"))
 
     for record in renders:
         if record.get("label") == "rest":
@@ -397,13 +438,43 @@ def render_checks(
         if rig not in rests:
             result.fail(f"{rig}/{record.get('label')}: no valid rest render to compare")
             continue
-        rest_mask, size = rests[rig]
+        rest_mask, size, rest_frame = rests[rig]
         result.merge(
             check_limits_record(
-                record, out_dir, size, tolerance, rest_mask=rest_mask
+                {**record, "rest_frame": rest_frame}, out_dir, size, tolerance,
+                rest_mask=rest_mask,
             )
         )
     return result
+
+
+def rest_iou_check(
+    record: dict,
+    out_dir: Path,
+    size: tuple[int, int] | None,
+    source: Path | None,
+) -> tuple[GateResult, Mask | None]:
+    """Rest render vs approved source alpha: size match and IoU >= REST_IOU_MIN."""
+    result = GateResult()
+    rig = str(record.get("rig"))
+    path = out_dir / str(record.get("alpha", ""))
+    if source is None or not source.is_file():
+        result.fail(f"{rig}: approved source art unavailable for rest IoU")
+        return result, None
+    if not path.is_file():
+        result.fail(f"{rig}/rest: missing alpha image {path}")
+        return result, None
+    with Image.open(source) as image:
+        if image.size != size:
+            result.fail(f"{rig}: source size {image.size} != render size {size}")
+        source_mask = alpha_mask(image)
+    rest_mask = load_mask(path)
+    score = iou(source_mask, rest_mask)
+    if score < REST_IOU_MIN:
+        result.fail(
+            f"{rig}/rest: silhouette IoU {score:.4f} < {REST_IOU_MIN:.2f} vs approved art"
+        )
+    return result, rest_mask
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -439,30 +510,28 @@ def main(argv: list[str] | None = None) -> int:
     approved = _approved_paths(data, args.render_dir)
     # Per-render rows: rest IoU, then every channel limit's fragment/hole/coverage.
     rest_masks: dict[str, Mask] = {}
+    rest_frames: dict[str, object] = {}
     gates = GateResult()
     for record in renders:
         name = f"{record.get('rig', '?')}/{record.get('label', 'render')}"
         row = GateResult()
         rig = str(record.get("rig"))
         if record.get("label") == "rest":
-            source = approved.get(rig)
-            path = args.render_dir / str(record.get("alpha", ""))
-            if source is None or not source.is_file() or not path.is_file():
-                row.fail("approved source or rest alpha unavailable")
-            else:
-                with Image.open(source) as image:
-                    source_mask = alpha_mask(image)
-                rest_mask = load_mask(path)
+            iou_row, rest_mask = rest_iou_check(
+                record, args.render_dir, sizes.get(rig), approved.get(rig)
+            )
+            row.merge(iou_row)
+            if rest_mask is not None:
                 rest_masks[rig] = rest_mask
-                score = iou(source_mask, rest_mask)
-                if score < REST_IOU_MIN:
-                    row.fail(f"IoU {score:.4f} < {REST_IOU_MIN:.2f}")
+                rest_frames[rig] = record.get("frame")
+        elif rig not in rest_masks:
+            row.fail("no valid rest render to compare")
         else:
             row.merge(
                 check_limits_record(
-                    record, args.render_dir,
+                    {**record, "rest_frame": rest_frames.get(rig)}, args.render_dir,
                     sizes.get(rig, (0, 0)), args.coverage_tolerance,
-                    rest_mask=rest_masks.get(rig),
+                    rest_mask=rest_masks[rig],
                 )
             )
         gates.merge(row)

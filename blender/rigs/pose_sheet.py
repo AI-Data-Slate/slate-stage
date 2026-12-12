@@ -214,7 +214,12 @@ def _render(
     cam_cal = calibration
     if slug == "nine" and cam_cal is not None and spec["label"] != "rest":
         cam_cal = _fit_posed_calibration(cam_cal, width, height)
-    _camera(width, height, height_m, slug, cam_cal)
+    camera = _camera(width, height, height_m, slug, cam_cal)
+    frame = [
+        float(camera.data.ortho_scale),
+        float(camera.location.x),
+        float(camera.location.z),
+    ]
     name = f"{slug}_{spec['label']}"
     path = out_dir / f"{name}.png"
     bpy.context.scene.render.filepath = str(path)
@@ -229,6 +234,9 @@ def _render(
         "label": spec["label"],
         "alpha": path.name,
         "scales_x": scales,
+        # (ortho_scale, cx, cz): lets rig_gates map a widened posed frame back
+        # into the rest frame before comparing silhouettes.
+        "frame": frame,
     }
     if "channel" in spec:
         record["channel"] = spec["channel"]

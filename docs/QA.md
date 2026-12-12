@@ -86,6 +86,12 @@ Workflow for agents iterating on a scene before any full render.
    > 3. Does each figure read as the aired character (Nine = Mk III skull with optic + scroll, Ferrum = Adept with monocle, grille, servo arm, candle staff)?
    > End with `VERDICT: PASS` only if all answers are PASS, else `VERDICT: FAIL`.
 
+   Numeric gate: `uv run python -m slate_stage.qa.rig_gates out/rigs` (exit 0 = pass).
+   Rest IoU >= 0.98 vs approved alpha; at each channel limit (posed frame mapped back
+   into the rest frame) new detached-fragment area <= 2% and new enclosed-hole area
+   <= 5% of the rest silhouette (beyond what rest already has), bbox-aligned coverage
+   delta <= 0.40 (`--coverage-tolerance`; worst measured 0.34); every scale.x > 0.
+
    `blocking.png`:
 
    > You are QA-ing a top-down blocking diagram for a 2.5D animated scene. Answer each question PASS or FAIL with one line of evidence.
