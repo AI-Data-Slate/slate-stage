@@ -21,6 +21,18 @@ except ImportError:  # pytest / non-Blender import
     HAS_BPY = False
 
 
+def pyramid_fill(img):
+    """Push-pull fill: smooth colour diffused from opaque pixels into transparency."""
+    from PIL import Image
+
+    w, h = img.size
+    if min(w, h) <= 8:
+        return img
+    small = img.resize((max(1, w // 2), max(1, h // 2)), Image.BOX)
+    up = pyramid_fill(small).resize((w, h), Image.BILINEAR)
+    return Image.alpha_composite(up, img)
+
+
 def card_quad(
     height_m: float,
     origin_pct: tuple[float, float],
