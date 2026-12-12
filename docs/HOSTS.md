@@ -33,3 +33,14 @@ Blender 5.3.1 Linux tarball, 1920×1080, 12 frames per profile (not 48; spike bu
 **Recommendation**: Colab T4 is **slower than every local host** for this scene (gaming EEVEE fast 1.24 s/frame, mbp 2.17 s/frame). Do not burst to Colab T4 for EEVEE or Cycles. Revisit when L4/G4 capacity allows a rerun; those GPUs may change the calculus for Cycles hero shots, but the measured T4 numbers justify keeping local hosts as the default. For now, use Colab only for exceptional long-running episodes that exceed local VRAM/RAM, and only after re-measuring on the actual accelerator.
 
 To reproduce: `colab run --gpu L4 --timeout 0 tools/colab_render.py` (falls back to T4 on 503). The script downloads a pinned Blender tarball, verifies SHA256, clones the repo at commit `6b0624a`, patches `bench_scene.py` for Linux GPU detection, and prints `SUMMARY_JSON` with per-profile results.
+
+## EEVEE `show` profile (SS-SET1 kill line, re-checked)
+
+**Passed.** With 12 point lights at 1080p the tuned `show` profile (`blender/profiles.py`: 8 TAA
+samples, 8 volumetric samples, volumetric tile size 8, 1 shadow ray / 2 steps, volumetric shadows,
+raytracing and fast GI off) renders gaming at **0.3835 s/frame (2.6 fps)** against 1.639 s/frame
+for the untuned 64-sample reference of the same scene, SSIM mean **0.9901** (worst 0.9887) over
+frames 1,9,17,25,33,41,48. Gate was `<= 1.0 s/f` and SSIM `>= 0.97`; the `<= 0.5 s/f` goal also holds.
+mbp: 0.574 s/f vs 3.962 s/f, SSIM 0.9860 (reported, not gated). An earlier setting (16 / 16 / tile 4)
+gave 0.771 s/f, SSIM 0.9937. Results: `bench/results/<host>-eevee_show[_ref]-l12.json`; legacy
+results above are unchanged.

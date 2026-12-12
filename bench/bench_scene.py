@@ -46,7 +46,7 @@ def add_light(loc, color):
     return light
 
 
-def build(profile: str) -> dict:
+def build(profile: str, lights: int = 6) -> dict:
     clear_scene()
     s = bpy.context.scene
     s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = 1920, 1080, 100
@@ -81,12 +81,14 @@ def build(profile: str) -> dict:
             tree.links.new(tex.outputs[out], shader.inputs[dest])
         shader.inputs["Alpha"].default_value = 1.0  # set with link above
 
-    # six point lights with flicker keyframes
-    for i in range(6):
-        loc = ((i % 3 - 1) * 2, -2 + 4 * (i // 3), 2.8)
+    # N point lights with flicker keyframes (N=6 is the legacy bank); total energy
+    # is constant in N.
+    cols = math.ceil(lights / 2)
+    for i in range(lights):
+        loc = ((i % cols - (cols - 1) / 2) * 4 / max(cols - 1, 1), -2 + 4 * (i // cols), 2.8)
         light = add_light(loc, (1, 0.55, 0.28) if i % 2 else (0.55, 0.75, 1))
         for frame in range(1, 51, 3):
-            light.energy = 450 + 110 * math.sin(frame * 0.85 + i)
+            light.energy = (450 + 110 * math.sin(frame * 0.85 + i)) * 6 / lights
             light.keyframe_insert(data_path="energy", frame=frame)
 
     # fog volume (skipped for eevee_fast)
@@ -132,6 +134,16 @@ def build(profile: str) -> dict:
         s.cycles.use_adaptive_sampling = False
     else:
         s.render.engine = "BLENDER_EEVEE"
+        if profile in ("eevee_show", "eevee_show_ref"):
+            # blender/ is not on sys.path inside a bare `blender -P bench/run_bench.py`.
+            sys.path.insert(0, str(HERE.parent / "blender"))
+            import profiles
+
+            if profile == "eevee_show":
+                profiles.apply(s, "show")
+                return profiles.device_check("EEVEE")
+            profiles.apply_color(s)  # untuned render, same colour management
+            s.eevee.taa_render_samples = 64
         import gpu
 
         gpu.init()

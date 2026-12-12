@@ -1,0 +1,13 @@
+{
+  "host": "gaming",
+  "profile": "eevee_show",
+  "frames": 48,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 18.409,
+  "sec_per_frame": 0.3835,
+  "backend": "VULKAN",
+  "device": "NVIDIA Corporation / NVIDIA GeForce RTX 3080",
+  "blender": "5.3.1",
+  "lights": 12
+}

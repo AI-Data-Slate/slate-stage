@@ -8,14 +8,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def run(host):
+LEGACY = ("eevee_full", "eevee_fast", "cycles_64")
+
+
+def run(host, profiles=None, lights=None):
     windows = host == "gaming"
     blender = (
         Path.home() / "tools/blender-5.3/blender.exe"
         if windows
         else Path("/Applications/Blender.app/Contents/MacOS/Blender")
     )
-    for profile in ("eevee_full", "eevee_fast", "cycles_64"):
+    for profile in profiles or LEGACY:
+        extra = ["--lights", str(lights)] if lights is not None else []
         subprocess.run(
             [
                 str(blender),
@@ -32,11 +36,13 @@ def run(host):
                 profile,
                 "--out",
                 str(ROOT / "bench"),
+                *extra,
             ],
             check=True,
         )
         if profile == "eevee_full":
-            os.chdir(ROOT / "bench/out" / host / profile)
+            tag = profile if lights is None else f"{profile}-l{lights}"
+            os.chdir(ROOT / "bench/out" / host / tag)
             base = [
                 "ffmpeg",
                 "-hide_banner",
@@ -79,4 +85,9 @@ def run(host):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("host", choices=("gaming", "mbp", "felix"))
-    run(parser.parse_args().host)
+    parser.add_argument(
+        "--profile", action="append", dest="profiles", help="run only this profile (repeatable)"
+    )
+    parser.add_argument("--lights", type=int, default=None, help="N-light bank for every profile")
+    ns = parser.parse_args()
+    run(ns.host, ns.profiles, ns.lights)

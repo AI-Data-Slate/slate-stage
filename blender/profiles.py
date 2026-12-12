@@ -1,0 +1,160 @@
+"""Render profiles (preview / show / hero). Importable without bpy.
+
+``PROFILES`` maps a name to a settings dict; ``apply`` pushes one onto a Blender
+scene. Every profile carries ``engine``, ``samples``, ``volumetrics``, ``dof`` and
+``denoise``; ``show`` adds the tuned EEVEE keys (shadows, volumetric sampling).
+Properties are set only when the running Blender exposes them, so a property that
+a Blender release renames is skipped rather than fatal.
+"""
+
+from __future__ import annotations
+
+import sys
+
+PROFILES: dict[str, dict] = {
+    "preview": {
+        "engine": "EEVEE",
+        "samples": 8,
+        "volumetrics": False,
+        "dof": False,
+        "denoise": False,
+        "shadow_ray_count": 1,
+        "shadow_step_count": 2,
+    },
+    "show": {
+        "engine": "EEVEE",
+        "samples": 8,
+        "volumetrics": True,
+        "dof": True,
+        "denoise": False,
+        "shadow_ray_count": 1,
+        "shadow_step_count": 2,
+        "volumetric_samples": 8,
+        "volumetric_tile_size": "8",
+        "use_volumetric_shadows": False,
+        "use_raytracing": False,
+        "use_fast_gi": False,
+    },
+    "hero": {
+        "engine": "CYCLES",
+        "samples": 64,
+        "volumetrics": True,
+        "dof": True,
+        "denoise": True,
+    },
+}
+
+# EEVEE scene properties copied verbatim from the profile when present.
+_EEVEE_KEYS = (
+    "shadow_ray_count",
+    "shadow_step_count",
+    "volumetric_samples",
+    "volumetric_tile_size",
+    "use_volumetric_shadows",
+    "use_raytracing",
+    "use_fast_gi",
+)
+
+
+def get(name: str) -> dict:
+    """Return a copy of the named profile; ``ValueError`` when unknown."""
+    if name not in PROFILES:
+        raise ValueError(f"unknown profile {name!r}; expected one of {sorted(PROFILES)}")
+    return dict(PROFILES[name])
+
+
+def apply_color(bpy_scene) -> None:
+    """View transform Standard, look None: painted colours render as painted."""
+    bpy_scene.view_settings.view_transform = "Standard"
+    bpy_scene.view_settings.look = "None"
+
+
+def _eevee_engine_id(scene) -> str:
+    try:
+        items = {i.identifier for i in scene.render.bl_rna.properties["engine"].enum_items}
+    except (AttributeError, KeyError):
+        return "BLENDER_EEVEE"
+    return "BLENDER_EEVEE" if "BLENDER_EEVEE" in items else "BLENDER_EEVEE_NEXT"
+
+
+def _apply_cycles(scene, cfg: dict, skip_device: bool) -> None:
+    scene.render.engine = "CYCLES"
+    if not skip_device:
+        import bpy
+
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        backend = "OPTIX" if sys.platform == "win32" else "METAL"
+        prefs.compute_device_type = backend
+        prefs.get_devices()
+        for d in prefs.devices:
+            d.use = d.type == backend
+        if not any(d.use for d in prefs.devices):
+            raise RuntimeError(f"No {backend} render device available")
+        scene.cycles.device = "GPU"
+    scene.cycles.samples = cfg["samples"]
+    scene.cycles.use_denoising = bool(cfg["denoise"])
+    scene.cycles.use_adaptive_sampling = False
+
+
+def apply(bpy_scene, name: str, opts: dict | None = None) -> dict:
+    """Configure ``bpy_scene`` for profile ``name``; ``opts`` overrides profile keys.
+
+    ``opts["skip_device"]`` skips the Cycles device lookup (used by tests).
+    Returns the effective settings.
+    """
+    cfg = get(name)
+    opts = dict(opts or {})
+    skip_device = bool(opts.pop("skip_device", False))
+    cfg.update(opts)
+    apply_color(bpy_scene)
+    if cfg["engine"] == "CYCLES":
+        _apply_cycles(bpy_scene, cfg, skip_device)
+    else:
+        bpy_scene.render.engine = _eevee_engine_id(bpy_scene)
+        eevee = bpy_scene.eevee
+        eevee.taa_render_samples = cfg["samples"]
+        for key in _EEVEE_KEYS:
+            if key in cfg and hasattr(eevee, key):
+                setattr(eevee, key, cfg[key])
+    cam = getattr(bpy_scene, "camera", None)
+    if not cfg["dof"] and cam is not None and getattr(cam, "data", None) is not None:
+        cam.data.dof.use_dof = False
+    return cfg
+
+
+def device_check(engine: str) -> dict:
+    """Return ``{"backend", "device", "blender"}`` for a profile ``engine`` value.
+
+    ``"CYCLES"``: OptiX (Windows) / Metal device enumeration. ``"EEVEE"``: the
+    ``gpu.platform`` vendor/renderer check. Raises ``RuntimeError`` on an
+    unexpected device. A copy of the checks in ``bench/bench_scene.py``.
+    """
+    import bpy
+
+    if engine == "CYCLES":
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        backend = "OPTIX" if sys.platform == "win32" else "METAL"
+        prefs.compute_device_type = backend
+        prefs.get_devices()
+        device = ", ".join(d.name for d in prefs.devices if d.type == backend)
+        if not device:
+            raise RuntimeError(f"No {backend} render device available")
+        return {"backend": backend, "device": device, "blender": bpy.app.version_string}
+    if engine != "EEVEE":
+        raise ValueError(f"unknown engine {engine!r}")
+    import gpu
+
+    gpu.init()
+    backend = gpu.platform.backend_type_get()
+    device = gpu.platform.renderer_get()
+    vendor = gpu.platform.vendor_get()
+    if sys.platform == "win32":
+        if "rtx 3080" not in device.lower():
+            raise RuntimeError(f"Unexpected EEVEE device: {vendor} / {device}")
+    elif backend != "METAL" or "apple" not in vendor.lower():
+        raise RuntimeError(f"Unexpected EEVEE backend: {backend} / {vendor}")
+    return {
+        "backend": backend,
+        "device": f"{vendor} / {device}",
+        "blender": bpy.app.version_string,
+    }
