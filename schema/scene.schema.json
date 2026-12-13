@@ -98,6 +98,32 @@
             "enum": ["wide", "medium", "closeup"],
             "default": "medium",
             "description": "Framing style for the setup"
+          },
+          "camera_lens_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 50.0,
+            "description": "Focal length in mm (36 mm sensor, horizontal fit)"
+          },
+          "camera_shift": {
+            "type": "array",
+            "items": {"type": "number"},
+            "minItems": 2,
+            "maxItems": 2,
+            "default": [0.0, 0.0],
+            "description": "Lens shift (x, y) in units of the frame width; +x right, +y up"
+          },
+          "camera_fstop": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0.0,
+            "description": "f-stop; 0 turns depth of field off"
+          },
+          "camera_focus_m": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0.0,
+            "description": "Focus distance in metres (used when fstop > 0)"
           }
         }
       }

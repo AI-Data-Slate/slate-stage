@@ -46,15 +46,15 @@ def build_blocking_image(scene: Scene, out_path: Path, size: int = 800, extent: 
     # top-down view agrees with every cell of the contact sheet.
     from slate_stage.camera_program import camera_state_at
 
-    half = math.radians(hfov_deg() / 2)
     reach = extent * 1.2
     used = []
     for t in (0.0, *[m.t_end for m in scene.camera_moves]):
         state = camera_state_at(scene, t)
-        key = (state.position, state.rotation, state.setup_id)
+        key = (state.position, state.rotation, state.setup_id, state.lens_mm)
         if key not in used:
             used.append(key)
-    for idx, (pos, rot, label) in enumerate(used):
+    for idx, (pos, rot, label, lens) in enumerate(used):
+        half = math.radians(hfov_deg(lens) / 2)
         _, _, fwd = camera_basis(pos, rot)
         heading = math.atan2(fwd[1], fwd[0])
         cam = px(pos[0], pos[1])

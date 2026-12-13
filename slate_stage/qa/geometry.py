@@ -74,33 +74,51 @@ def camera_basis(pos, rot_deg):
     return col(0), col(1), fwd
 
 
-def hfov_deg() -> float:
-    return math.degrees(2 * math.atan(SENSOR_MM / (2 * FOCAL_MM)))
+def hfov_deg(lens_mm: float = FOCAL_MM) -> float:
+    return math.degrees(2 * math.atan(SENSOR_MM / (2 * lens_mm)))
 
 
-def project(point, pos, basis, width: int, height: int):
-    """Project a world point to pixels; None if behind camera."""
+def project(
+    point,
+    pos,
+    basis,
+    width: int,
+    height: int,
+    lens_mm: float = FOCAL_MM,
+    shift: tuple[float, float] = (0.0, 0.0),
+):
+    """Project a world point to pixels; None if behind camera.
+
+    ``shift`` is Blender's lens shift in units of the frame width: positive x
+    moves the view window right (the image left), positive y up.
+    """
     right, up, fwd = basis
     d = _sub(point, pos)
     z = _dot(d, fwd)
     if z <= 1e-6:
         return None
-    f = FOCAL_MM / SENSOR_MM * width  # focal length in pixels (sensor fit: width)
-    return width / 2 + f * _dot(d, right) / z, height / 2 - f * _dot(d, up) / z
+    f = lens_mm / SENSOR_MM * width  # focal length in pixels (sensor fit: width)
+    return (
+        width / 2 + f * _dot(d, right) / z - shift[0] * width,
+        height / 2 - f * _dot(d, up) / z + shift[1] * width,
+    )
 
 
 def actor_boxes(
     scene: Scene, width: int, height: int, t: float = 0.0
 ) -> list[Box]:
     """Screen-space bounding boxes of each actor's placeholder card at time t."""
-    pos, rot = camera_pose(scene, t)
-    basis = camera_basis(pos, rot)
+    state = camera_state_at(scene, t)
+    pos, basis_rot = state.position, state.rotation
+    basis = camera_basis(pos, basis_rot)
     h = CARD_SIZE / 2
     boxes = []
     for a in scene.cast:
         x = actor_x(a.facing)
         pts = [
-            project((x + dx, 0.0, dz), pos, basis, width, height)
+            project(
+                (x + dx, 0.0, dz), pos, basis, width, height, state.lens_mm, state.shift
+            )
             for dx in (-h, h)
             for dz in (0.0, CARD_SIZE)  # card stands on the floor
         ]

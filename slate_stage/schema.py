@@ -69,6 +69,19 @@ class Setup(BaseModel):
     framing: Literal["wide", "medium", "closeup"] = Field(
         default="medium", description="Framing style for the setup"
     )
+    camera_lens_mm: float = Field(
+        default=50.0, gt=0, description="Focal length in mm (36 mm sensor, horizontal fit)"
+    )
+    camera_shift: tuple[float, float] = Field(
+        default=(0.0, 0.0),
+        description="Lens shift (x, y) in units of the frame width; +x right, +y up",
+    )
+    camera_fstop: float = Field(
+        default=0.0, ge=0, description="f-stop; 0 turns depth of field off"
+    )
+    camera_focus_m: float = Field(
+        default=0.0, ge=0, description="Focus distance in metres (used when fstop > 0)"
+    )
 
 
 class ActorAction(BaseModel):
