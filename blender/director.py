@@ -242,6 +242,7 @@ def main():
     parser.add_argument(
         "--profile", choices=("preview", "show", "hero"), default=None, help="Render profile"
     )
+    parser.add_argument("--hide-cast", action="store_true", help="Hide actors in the render")
     parser.add_argument(
         "--start",
         type=float,
@@ -335,6 +336,17 @@ def main():
         if card is not None:
             actor_objects[actor.id] = card
 
+    # The set of the setup active at --start (None: unknown set_ref or no staged art).
+    if args.fast and args.profile:
+        print(f"Warning: --fast wins over --profile {args.profile}", file=sys.stderr)
+        args.profile = None
+    from sets.registry import build_set, hide_cast
+
+    from slate_stage.camera_program import active_setup
+
+    set_opts = {"frame_count": args.frames, "fps": scene.meta.fps, "start_s": args.start}
+    build_set(scene, active_setup(scene, args.start), repo_root, args.profile, set_opts)
+
     # Resolve performance inputs and bake the layered pose + performance onto
     # the actor cards. Scenes without cues_ref/performance.json skip the bake.
     from ops_perform import scene_start_frame
@@ -360,9 +372,8 @@ def main():
     if args.resolution:
         w, h = args.resolution.lower().split("x")
         resolution = (int(w), int(h))
-    if args.fast and args.profile:
-        print(f"Warning: --fast wins over --profile {args.profile}", file=sys.stderr)
-        args.profile = None
+    if args.hide_cast:
+        hide_cast(actor_objects, bpy.data.objects)
     render_frames(out_dir, args.frames, scene.meta.fps, args.fast, resolution, args.profile)
 
     if args.qa:

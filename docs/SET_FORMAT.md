@@ -1,0 +1,87 @@
+# Set format
+
+A *set* is the 2.5D painted backdrop a scene is shot against. `Setup.set_ref`
+names it; the director builds it once, for the setup active at `--start`.
+
+## Manifest: `assets/sets/<set_ref>/manifest.yaml`
+
+```yaml
+set_ref: reliquary_v1
+plate:
+  path: assets/stage/plates_v2/reliquary_cogitator.png   # relative to ~/lab/youtube-pilot
+  sha256: 85db1797...            # the plate is never committed; only its hash
+  width: 2752
+  height: 1536
+layers: [wall, housing, candles, foreground]             # back to front
+```
+
+`wall` must come first: it is the whole plate, opaque. Every other layer is
+masked by `masks.json`.
+
+## Masks: `assets/sets/<set_ref>/masks.json`
+
+```json
+{"layers": [{"name": "housing", "feather_px": 3, "points": [[0.10, 0.06], ...]}]}
+```
+
+Points are **plate fractions 0-1** (x from the left, y from the top), not
+pixels. A layer may have several polygons (`candles` has one per bank); they are
+unioned and each is feathered by its own `feather_px` (Gaussian, sigma =
+`feather_px / 2`).
+
+## Staging
+
+```
+uv run python -m slate_stage.tools.set_assets stage    # hash-verify, copy, cut
+uv run python -m slate_stage.tools.set_assets verify   # plate hash + layer checks
+uv run python -m slate_stage.tools.set_assets sheet    # out/set_layers_sheet.png
+```
+
+`stage` verifies the plate's sha256 against the manifest, copies it to
+`cache/set_art/<set_ref>/plate.png` and cuts RGBA layers to
+`cache/set_art/<set_ref>/layers/<name>.png` with Pillow, so Blender never needs
+PIL. `cache/` is gitignored. `verify` checks alpha coverage bounds
+(`COVERAGE_BOUNDS`) and alpha probe rectangles (`OPAQUE_PROBES`,
+`EMPTY_PROBES`) in `slate_stage/sets/manifest.py`. `sheet` lays the three masked
+layers side by side on magenta for a visual check.
+
+## Registry and hooks: `blender/sets/registry.py`
+
+`build_set(scene_model, setup, repo_root, profile, opts)` returns the set root
+object or `None`. `None` (today's behaviour, world untouched) is returned for a
+missing setup, an unknown `set_ref` (only `reliquary_v1` is registered) or staged
+art that is not there; the last case prints one `[sets] no set built: ...` line.
+CI has no staged art, so it always takes this path.
+
+When the set is built, the builder (`blender/sets/reliquary.py: build(ctx)`)
+creates the layer cards and sets the world background strength to 0 so the frame
+equals the painting and lights only add. Then the hooks run in order, each only
+if its module exists (`sets.<name>`, imported lazily):
+
+| hook | runs for | module |
+|---|---|---|
+| `atmosphere` | every profile | `blender/sets/atmosphere.py` |
+| `crt_glass` | every profile | `blender/sets/crt_glass.py` |
+| `post` | `show` and `hero` | `blender/sets/post.py` |
+
+Each hook exposes `build(ctx)`. `ctx` keys: `scene`, `setup`, `repo_root`,
+`art_root`, `profile`, `opts` (`lights` defaults to 12), `frame_count`, `fps`,
+`start_s`, `root`.
+
+## `--hide-cast`
+
+`director.py --hide-cast` sets `hide_render` on every actor root, its
+`children_recursive` and its `Actor_<id>_label` placeholder text, so a frame can
+be compared with the bare plate (`slate_stage.qa.plate_parity`).
+
+## Plate parity
+
+```
+uv run python -m slate_stage.qa.plate_parity --frame out/cog_wide/preview0001.png \
+    --camera cog_wide --json
+```
+
+Compares a rendered frame with the plate cropped by the camera's aired box
+(480x270, luma SSIM). Pass: SSIM >= 0.85 and mean luma ratio 0.90..1.10. Exit
+0 pass, 1 fail, 2 usage or unreadable input. `--mask-glass` blanks the glass
+rect on both sides.
