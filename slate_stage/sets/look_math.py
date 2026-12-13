@@ -1,0 +1,43 @@
+"""Pure look parameters for the set post (grain, vignette, bloom). No bpy.
+
+``blender/sets/post.py`` reads every number from here, so the compositor graph and
+the tests agree. Grain and vignette follow the aired ``clips.py`` look
+(``noise=alls=13``, ``vignette=PI/5``).
+"""
+
+from __future__ import annotations
+
+import math
+
+GRAIN_LEVELS = 13  # ffmpeg ``noise=alls=13`` on a 0..255 scale
+BLOOM_THRESHOLD = 0.8
+GRAIN_LINEAR_GAIN = 0.25  # measured on cog_feed, see the card comment
+
+
+def grain_strength() -> float:
+    """Peak grain amplitude as a fraction of full scale (13/255)."""
+    return GRAIN_LEVELS / 255.0
+
+
+def grain_linear_amplitude() -> float:
+    """Amplitude actually added in the (scene-linear) compositor.
+
+    ffmpeg adds 13/255 to display values. The compositor adds to linear values, which the
+    Standard view transform amplifies ~5x on this dark set, so the amplitude is scaled down.
+    """
+    return grain_strength() * GRAIN_LINEAR_GAIN
+
+
+def vignette_angle() -> float:
+    """ffmpeg ``vignette`` angle in radians."""
+    return math.pi / 5
+
+
+def vignette_gain(r: float) -> float:
+    """Multiplier ``cos(a * min(r, 1)) ** 4`` at ``r`` = distance from centre / half diagonal."""
+    return math.cos(vignette_angle() * min(max(r, 0.0), 1.0)) ** 4
+
+
+def bloom_threshold() -> float:
+    """Glare threshold of the bloom."""
+    return BLOOM_THRESHOLD
