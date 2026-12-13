@@ -47,7 +47,7 @@ results above are unchanged.
 
 ## The real set on the `show` profile (SS-SET1 Ticket 6)
 
-Kill line **confirmed on the real set**: all four reliquary cameras render on `gaming` at `<= 1.0 s/f` (worst 0.3395 s/f, 1920x1080, `--hide-cast`, 96 frames, 12 candle lights, incense volume, embers, CRT glass and post). `sec_per_frame = (wall_96 - wall_1) / 95`, so the one-off scene build and BLENDER start-up are excluded. The director had never run on `gaming` before: `tools/render_scene.py --ensure-site` built `.bsite/` there with Blender's own Python (`python.exe -m pip install --target .bsite PyYAML pydantic Pillow`) and the render ran first time.
+Kill line **confirmed on the real set**: all four reliquary cameras render on `gaming` at `<= 1.0 s/f` (worst 0.3395 s/f, 1920x1080, `--hide-cast`, 96 frames, 12 candle lights, incense volume, embers, CRT glass and post). `sec_per_frame = (wall_96 - wall_1) / 95`, so the one-off scene build and Blender start-up are excluded. The director had never run on `gaming` before: `tools/render_scene.py --ensure-site` built `.bsite/` there with Blender's own Python (`python.exe -m pip install --target .bsite PyYAML pydantic Pillow`) and the render ran first time.
 
 | camera | gaming s/f | mbp s/f |
 |---|---|---|
