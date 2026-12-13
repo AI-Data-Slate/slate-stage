@@ -7,14 +7,16 @@
         [--dest cache/set_art] [--out out/set_layers_sheet.png]
 
 ``stage`` verifies the source plate's sha256, copies it to ``<dest>/<set_ref>/plate.png`` and
-cuts ``layers/<name>.png`` (RGBA) with Pillow, so Blender never needs PIL. ``verify`` checks the
-staged plate hash and the layer coverage / alpha probes. ``sheet`` writes the masked layers side
-by side on magenta for a vision check. Exit 1 on any failure.
+cuts ``layers/<name>.png`` (RGBA) with Pillow, so Blender never needs PIL, and writes
+``flames.json`` (flame anchors in wide-frame px, from ``atmosphere_math.find_flames``).
+``verify`` checks the staged plate hash and the layer coverage / alpha probes. ``sheet`` writes
+the masked layers side by side on magenta for a vision check. Exit 1 on any failure.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import sys
 from collections.abc import Sequence
@@ -22,6 +24,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from slate_stage.qa.plate_parity import plate_crop
+from slate_stage.sets.atmosphere_math import find_flames
 from slate_stage.sets.manifest import (
     DEFAULT_ART_ROOT,
     OPAQUE_LAYER,
@@ -34,9 +38,11 @@ from slate_stage.sets.manifest import (
     staged_paths,
     verify_plate,
 )
+from slate_stage.sets.reliquary_math import BOXES, FRAME_H, FRAME_W
 
 DEFAULT_SOURCE = Path.home() / "lab" / "youtube-pilot"
 DEFAULT_SET_REF = "reliquary_v1"
+FLAMES_FILE = "flames.json"  # wide-frame px flame anchors, written by ``stage``
 SHEET_CELL_W = 480
 MAGENTA = (255, 0, 255, 255)
 
@@ -50,10 +56,17 @@ def stage(manifest, masks, source: Path, dest: Path) -> list[str]:
     shutil.copy2(Path(source) / manifest.plate.path, paths["plate"])
     with Image.open(paths["plate"]) as plate:
         layers = cut_layers(plate, manifest, masks)
+        flames = find_flames(plate_crop(plate, BOXES["cog_wide"], size=(FRAME_W, FRAME_H)))
     (paths["plate"].parent / "layers").mkdir(exist_ok=True)
     for name, layer in layers.items():
         layer.save(paths[name], format="PNG")
         print(f"  staged {paths[name]}")
+    flames_file = paths["plate"].parent / FLAMES_FILE
+    flames_file.write_text(
+        json.dumps({"size": [FRAME_W, FRAME_H], "flames": [list(p) for p in flames]}) + "\n",
+        encoding="utf-8",
+    )
+    print(f"  staged {flames_file} ({len(flames)} flames)")
     return []
 
 

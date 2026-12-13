@@ -85,3 +85,40 @@ Compares a rendered frame with the plate cropped by the camera's aired box
 (480x270, luma SSIM). Pass: SSIM >= 0.85 and mean luma ratio 0.90..1.10. Exit
 0 pass, 1 fail, 2 usage or unreadable input. `--mask-glass` blanks the glass
 rect on both sides.
+
+## Atmosphere: `blender/sets/atmosphere.py`
+
+The hook registry imports `sets.atmosphere` and calls `build(ctx)` after the
+diorama exists. Numbers live in `slate_stage/sets/atmosphere_math.py` (stdlib +
+Pillow, no numpy).
+
+- `set_assets stage` also writes `flames.json` (`{"size": [1920, 1080], "flames":
+  [[x, y], ...]}`, wide-frame px) with `find_flames`: pixels with R > 0.93,
+  G > 0.74, R - B > 0.18, 6x6 blocks above 25 %, 8-connected groups of at most 40
+  blocks. Without the file the hook finds the flames on the plate; without art it
+  skips the candles and still adds the embers.
+- One warm point light per `cluster` (at most 12), 0.15 m in front of the
+  `candles` card, energy keyed on every rendered frame (no drivers):
+  `flicker(i, t, depth) = 1 + depth * sum(a_k sin(2 pi f_k t + phi_k))`, three
+  components per light at 0.7-1.7, 1.7-3.2 and 3.2-4.8 Hz (never above 5.2 Hz).
+  The lights are linked to the `housing` and `wall` cards only: lighting the
+  `candles` card, which sits in front of them, paints a hard seam against the
+  unlit `foreground`. Each flame also gets a soft emissive card.
+- Scene `fx[]`: `candle_flicker` sets depth `min(0.12, 0.06 * intensity)` inside
+  its `[t_start, t_end)`; outside every span the candles are steady. `smoke`
+  scales the incense density; with no `smoke` entry no volume is created. The
+  `preview` profile has no volumetrics, so the haze shows under `show` and `hero`.
+- Incense volume density is thinned inside the pyramid from the station through
+  the glass rect (`glass_pyramid`, world-space slopes), and the noise rises at
+  `smoke_speed_mps(37.5)` = 0.1350 m/s. 44 ember quads follow `ember_tracks`.
+
+## Flicker gate
+
+```
+uv run python -m slate_stage.qa.flicker --frames-dir out/cog_wide --camera cog_wide --json
+```
+
+Mean luma of a 160 px box around the heaviest flame cluster per frame. Pass:
+peak-to-peak / mean in 0.002..0.25 and the strongest non-DC bin of the detrended
+series at most 5.2 Hz. `skipped` (exit 0) when the box is outside the frame or
+there are no flames. Exit 0 pass or skipped, 1 fail, 2 usage or unreadable input.

@@ -150,3 +150,31 @@ def test_sheet_puts_the_three_masked_layers_on_magenta(source, tmp_path: Path):
     assert sheet.width == 3 * set_assets.SHEET_CELL_W
     assert sheet.getpixel((0, 0)) == (255, 0, 255)  # empty corner of the housing cell
     assert sheet.getpixel((int(0.3 * set_assets.SHEET_CELL_W), sheet.height // 2)) == (40, 30, 20)
+
+
+def test_stage_writes_flame_anchors_in_wide_frame_px(source, tmp_path: Path):
+    src, manifest_file = source
+    plate = Image.new("RGB", SIZE, (40, 30, 20))
+    # Two flame tips at plate (172, 288) and (516, 288): wide-frame px (480, 804) / (1440, 804)
+    # (the 688 px wide plate scales by 1920 / 688).
+    for cx in (172, 516):
+        plate.paste((255, 235, 120), (cx - 3, 288 - 5, cx + 3, 288 + 5))
+    plate.save(src / "plate.png")
+    manifest = yaml.safe_load(manifest_file.read_text(encoding="utf-8"))
+    manifest["plate"]["sha256"] = hashlib.sha256((src / "plate.png").read_bytes()).hexdigest()
+    manifest_file.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    dest = tmp_path / "set_art"
+    assert set_assets.run(_args("stage", src, manifest_file, dest)) == 0
+    data = json.loads((dest / "reliquary_v1" / "flames.json").read_text(encoding="utf-8"))
+    assert data["size"] == [1920, 1080]
+    assert len(data["flames"]) == 2
+    for (x, y), (ex, ey) in zip(sorted(data["flames"]), [(480, 804), (1440, 804)], strict=True):
+        assert abs(x - ex) <= 12 and abs(y - ey) <= 12
+
+
+def test_stage_writes_an_empty_flame_list_when_the_plate_has_none(source, tmp_path: Path):
+    src, manifest_file = source
+    dest = tmp_path / "set_art"
+    assert set_assets.run(_args("stage", src, manifest_file, dest)) == 0
+    data = json.loads((dest / "reliquary_v1" / "flames.json").read_text(encoding="utf-8"))
+    assert data == {"size": [1920, 1080], "flames": []}
