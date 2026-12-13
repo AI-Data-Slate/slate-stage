@@ -71,9 +71,38 @@ def apply_camera_state(cam, state):
         data.dof.focus_distance = state.focus_m
 
 
+OPTICS_PATHS = ("lens", "shift_x", "shift_y")
+DOF_PATHS = ("dof.use_dof", "dof.aperture_fstop", "dof.focus_distance")
+
+
+def _fcurves(data):
+    action = data.animation_data.action if data.animation_data else None
+    if action is None:
+        return []
+    if hasattr(action, "fcurves"):
+        return list(action.fcurves)
+    return [
+        fc
+        for layer in getattr(action, "layers", [])
+        for strip in getattr(layer, "strips", [])
+        for bag in getattr(strip, "channelbags", [])
+        for fc in getattr(bag, "fcurves", [])
+    ]
+
+
 def key_optics(cam, frame: int):
-    """Key lens and lens shift on the camera data at ``frame``."""
+    """Key lens, lens shift and depth of field on the camera data at ``frame``.
+
+    Lens and shift interpolate linearly with the camera position; the DOF
+    channels are CONSTANT because fstop and focus come from the active setup
+    and are never interpolated.
+    """
     if not HAS_BPY or cam is None or getattr(cam, "data", None) is None:
         return
-    for path in ("lens", "shift_x", "shift_y"):
-        cam.data.keyframe_insert(data_path=path, frame=frame)
+    data = cam.data
+    for path in OPTICS_PATHS + DOF_PATHS:
+        data.keyframe_insert(data_path=path, frame=frame)
+    for fcurve in _fcurves(data):
+        mode = "CONSTANT" if fcurve.data_path in DOF_PATHS else "LINEAR"
+        for key in fcurve.keyframe_points:
+            key.interpolation = mode
