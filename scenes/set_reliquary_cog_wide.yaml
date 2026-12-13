@@ -1,0 +1,57 @@
+# Set scene for the reliquary camera `cog_wide` (SS-SET1). Camera numbers come from
+# slate_stage.sets.reliquary_math.camera_for; tests/test_set_scenes.py keeps them in sync.
+
+meta:
+  fps: 24
+  resolution: [1920, 1080]
+  aspect: "16:9"
+
+cast:
+  - id: nine
+    rig_ref: skull_mk3
+    setup_id: cog_wide
+    facing: right
+    mirror: false
+  - id: ferrum
+    rig_ref: adept_v3
+    setup_id: cog_wide
+    facing: left
+    mirror: false
+
+setups:
+  - id: cog_wide
+    set_ref: reliquary_v1
+    camera_pos: [0.0, -8.0, 1.35]
+    camera_rotation: [90.0, 0.0, 0.0]
+    camera_lens_mm: 50.000000
+    camera_shift: [0.000000, 0.000000]
+    camera_fstop: 0.0
+    framing: wide
+
+beats:
+  - id: nine_hold
+    t_start: 0.0
+    t_end: 4.0
+    actor_id: nine
+    actions: {}
+  - id: ferrum_hold
+    t_start: 0.0
+    t_end: 4.0
+    actor_id: ferrum
+    actions: {}
+
+fx:
+  - id: candles
+    kind: candle_flicker
+    t_start: 0.0
+    t_end: 4.0
+    intensity: 1.0
+  - id: incense
+    kind: smoke
+    t_start: 0.0
+    t_end: 4.0
+    intensity: 1.0
+
+audio:
+  stems: []
+  cues_ref: set_reliquary/cues.json

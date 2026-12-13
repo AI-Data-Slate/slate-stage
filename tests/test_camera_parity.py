@@ -1,4 +1,4 @@
-"""QA projection and the Blender director must aim a stub camera identically."""
+"""QA projection and the Blender camera rig must aim a stub camera identically."""
 
 from __future__ import annotations
 
@@ -17,10 +17,10 @@ def test_zero_rotation_camera_looks_at_shared_target():
     assert math.isclose(y, 90, abs_tol=1e-6)
 
 
-def test_stub_lookat_matches_director_source():
+def test_stub_lookat_matches_camera_rig_source():
     import re
     from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "blender" / "director.py").read_text()
+    src = (Path(__file__).resolve().parents[1] / "blender" / "camera_rig.py").read_text()
     assert "STUB_LOOKAT" in src
     assert not re.search(r"Vector\(\(0\.0, 0\.0, [0-9.]+\)\)", src)

@@ -93,34 +93,21 @@ def create_camera(
     position: tuple[float, float, float],
     rotation: tuple[float, float, float],
 ):
-    """Create a camera at the given position and rotation."""
+    """Create a camera at the given position and rotation (see camera_rig)."""
     if not HAS_BPY:
         return None
-    cam_data = bpy.data.cameras.new(name)
-    cam_obj = bpy.data.objects.new(name, cam_data)
-    bpy.context.collection.objects.link(cam_obj)
-    cam_obj.location = position
-    cam_obj.rotation_euler = [math.radians(deg) for deg in rotation]
-    bpy.context.scene.camera = cam_obj
-    return cam_obj
+    import camera_rig
+
+    return camera_rig.create_camera(name, position, rotation)
 
 
 def apply_camera_state(cam, state):
-    """Place a camera from a CameraState from the shared, pure camera program.
-
-    Zero rotation keeps the stub convention: aim at the world origin so the
-    upright actor cards stay in frame.
-    """
+    """Place a camera from a CameraState (see camera_rig)."""
     if not HAS_BPY or cam is None:
         return
-    cam.location = state.position
-    if all(abs(deg) < 0.001 for deg in state.rotation):
-        from slate_stage.camera_program import STUB_LOOKAT
+    import camera_rig
 
-        direction = Vector(STUB_LOOKAT) - cam.location
-        cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
-    else:
-        cam.rotation_euler = [math.radians(deg) for deg in state.rotation]
+    camera_rig.apply_camera_state(cam, state)
 
 
 def keyframe_camera(cam, scene_model, frame_count: int, fps: int, start_s: float = 0.0):
@@ -139,6 +126,14 @@ def keyframe_camera(cam, scene_model, frame_count: int, fps: int, start_s: float
         apply_camera_state(cam, camera_state_at(scene_model, t))
         cam.keyframe_insert(data_path="location", frame=frame)
         cam.keyframe_insert(data_path="rotation_euler", frame=frame)
+        if getattr(cam, "data", None) is not None:
+            import camera_rig
+
+            camera_rig.key_optics(cam, frame)
+    if getattr(cam, "data", None) is not None:
+        import camera_rig
+
+        camera_rig.finish_optics(cam)
     if not cam.animation_data or not cam.animation_data.action:
         return
     action = cam.animation_data.action
@@ -154,6 +149,8 @@ def keyframe_camera(cam, scene_model, frame_count: int, fps: int, start_s: float
             for fc in getattr(bag, "fcurves", [])
         ]
     for fcurve in curves:
+        if fcurve.data_path not in ("location", "rotation_euler"):
+            continue  # optics curves are set by camera_rig.finish_optics
         for key in fcurve.keyframe_points:
             key.interpolation = "LINEAR"
 

@@ -45,6 +45,14 @@ Blocking rules: Nine left facing right, Ferrum right facing left. See PLAN.md.
 | `camera_pos` | [float, float, float] | Camera position (x, y, z); 1 unit = 1 m |
 | `camera_rotation` | [float, float, float] (default `[0,0,0]`) | Euler rotation in degrees |
 | `framing` | `wide` \| `medium` \| `closeup` (default `medium`) | Framing style |
+| `camera_lens_mm` | float >= 1 (default `50.0`; Blender clamps below 1 mm) | Focal length in mm on a 36 mm sensor, horizontal fit |
+| `camera_shift` | [float, float] (default `[0,0]`) | Lens shift in units of the frame width; +x moves the view window right, +y up |
+| `camera_fstop` | float >= 0 (default `0.0`) | f-stop; `0` turns depth of field off |
+| `camera_focus_m` | float >= 0 (default `0.0`) | Focus distance in metres; must be > 0 when `camera_fstop > 0` |
+
+During a `camera_moves` entry, lens and shift interpolate with the same alpha as the position;
+`camera_fstop` and `camera_focus_m` never interpolate: they come from the start setup of the
+move until it ends and from the target setup afterwards (`camera_program.active_setup`).
 
 ## `beats[]` — timed acting
 
