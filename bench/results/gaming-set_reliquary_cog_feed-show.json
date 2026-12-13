@@ -1,0 +1,12 @@
+{
+  "host": "gaming",
+  "scene": "set_reliquary_cog_feed.yaml",
+  "profile": "show",
+  "frames": 96,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 34.891,
+  "wall_1_s": 2.64,
+  "sec_per_frame": 0.3395,
+  "blender": "5.3.1"
+}

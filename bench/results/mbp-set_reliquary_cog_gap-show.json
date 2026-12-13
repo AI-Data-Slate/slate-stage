@@ -1,0 +1,12 @@
+{
+  "host": "mbp",
+  "scene": "set_reliquary_cog_gap.yaml",
+  "profile": "show",
+  "frames": 96,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 23.91,
+  "wall_1_s": 1.591,
+  "sec_per_frame": 0.2349,
+  "blender": "5.3.1"
+}

@@ -1,0 +1,12 @@
+{
+  "host": "mbp",
+  "scene": "set_reliquary_cog_wide.yaml",
+  "profile": "show",
+  "frames": 96,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 23.105,
+  "wall_1_s": 1.462,
+  "sec_per_frame": 0.2278,
+  "blender": "5.3.1"
+}

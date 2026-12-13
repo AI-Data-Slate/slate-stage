@@ -11,13 +11,16 @@ ROOT = Path(__file__).resolve().parent.parent
 LEGACY = ("eevee_full", "eevee_fast", "cycles_64")
 
 
+def blender_binary(host):
+    """The Blender 5.3 executable on a render host (shared with tools/render_scene.py)."""
+    if host == "gaming":
+        return Path.home() / "tools/blender-5.3/blender.exe"
+    return Path("/Applications/Blender.app/Contents/MacOS/Blender")
+
+
 def run(host, profiles=None, lights=None):
     windows = host == "gaming"
-    blender = (
-        Path.home() / "tools/blender-5.3/blender.exe"
-        if windows
-        else Path("/Applications/Blender.app/Contents/MacOS/Blender")
-    )
+    blender = blender_binary(host)
     for profile in profiles or LEGACY:
         extra = ["--lights", str(lights)] if lights is not None else []
         subprocess.run(

@@ -44,3 +44,18 @@ frames 1,9,17,25,33,41,48. Gate was `<= 1.0 s/f` and SSIM `>= 0.97`; the `<= 0.5
 mbp: 0.574 s/f vs 3.962 s/f, SSIM 0.9860 (reported, not gated). An earlier setting (16 / 16 / tile 4)
 gave 0.771 s/f, SSIM 0.9937. Results: `bench/results/<host>-eevee_show[_ref]-l12.json`; legacy
 results above are unchanged.
+
+## The real set on the `show` profile (SS-SET1 Ticket 6)
+
+Kill line **confirmed on the real set**: all four reliquary cameras render on `gaming` at `<= 1.0 s/f` (worst 0.3395 s/f, 1920x1080, `--hide-cast`, 96 frames, 12 candle lights, incense volume, embers, CRT glass and post). `sec_per_frame = (wall_96 - wall_1) / 95`, so the one-off scene build and Blender start-up are excluded. The director had never run on `gaming` before: `tools/render_scene.py --ensure-site` built `.bsite/` there with Blender's own Python (`python.exe -m pip install --target .bsite PyYAML pydantic Pillow`) and the render ran first time.
+
+| camera | gaming s/f | mbp s/f |
+|---|---|---|
+| cog_wide | 0.3395 | 0.2278 |
+| cog_close | 0.3342 | 0.2292 |
+| cog_gap | 0.3380 | 0.2349 |
+| cog_feed | 0.3395 | 0.2215 |
+
+Results: `bench/results/<host>-set_reliquary_<cam>-show.json`. These sit next to the Ticket 1 bench numbers above (`gaming` 0.3835 s/f for the 12-light bench scene; `mbp` 0.574 s/f): the real set is faster than the bench scene on both hosts, and `mbp` is now the faster host at 1080p. Launch with `tools/render_scene.py` through `media-run` (`--free-gpu` on `gaming`); pull `bench/results/<file>` and `out/<host>/<cam>` separately (a directory pull fails when the local directory already exists).
+
+Look notes, not gated here (`SS-SLICE`): hosts read dark inside the set under EEVEE (Principled cards, no key light), and `plate_parity` (informational) reports SSIM 0.74 on `cog_close` against the 0.85 target.
