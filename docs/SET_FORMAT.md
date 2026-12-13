@@ -85,3 +85,43 @@ Compares a rendered frame with the plate cropped by the camera's aired box
 (480x270, luma SSIM). Pass: SSIM >= 0.85 and mean luma ratio 0.90..1.10. Exit
 0 pass, 1 fail, 2 usage or unreadable input. `--mask-glass` blanks the glass
 rect on both sides.
+
+## CRT glass and post (SS-SET1 ticket 5)
+
+**Glass still.** `assets/sets/reliquary_v1/glass/pict-display.png` (770x584) with
+`spec.json` (the glass spec and the PNG's sha256) is exported once by the dev
+script `tools/glass_export.py`, run with youtube-pilot's own interpreter because
+`cogitator.py` needs numpy:
+
+```
+~/lab/youtube-pilot/.venv/bin/python tools/glass_export.py \
+    --source ~/lab/youtube-pilot --out assets/sets/reliquary_v1/glass
+```
+
+Nothing in `slate_stage/`, `blender/` or the tests imports it; the tests read
+only the committed PNG. Hook `crt_glass` puts an emissive plane with that texture
+on `glass_rect_world()` (a missing still logs one line and builds nothing).
+
+**Post.** Hook `post` (`show` and `hero` only) builds a compositor node group
+(Blender 5.x: `bpy.data.node_groups.new(.., "CompositorNodeTree")` assigned to
+`scene.compositing_node_group`, one `Image` output socket): `Render Layers ->
+Glare (Bloom, Threshold 0.8) -> Mix Multiply (vignette image) -> Mix Add (grain
+image) -> Group Output`. Numbers come from `slate_stage/sets/look_math.py`:
+`vignette_gain(r) = cos(pi/5 * min(r, 1)) ** 4`, `bloom_threshold() = 0.8`,
+`grain_strength() = 13/255`. The compositor adds grain to scene-linear values and
+the Standard view transform amplifies it on this dark set, so the amplitude
+actually added is `grain_linear_amplitude() = grain_strength() * 0.25`.
+
+**Gates.**
+
+```
+uv run python -m slate_stage.qa.glass --frame out/cog_feed/preview0001.png --camera cog_feed --json
+uv run python -m slate_stage.qa.post_delta --on out/post_check/on.png --off out/post_check/off.png --json
+```
+
+`qa.glass`: inside the projected glass rect (inset 5 %), mean luma >= 40 and mean
+G >= 1.2x mean R and mean B; `skipped` (exit 0) when under 10 % of the glass is in
+frame. `qa.post_delta`: with post, the corner-to-centre luma ratio is lower by
+>= 0.03 and the mean absolute luma difference is within [0.3, 20.0]. Both exit
+0 pass, 1 fail, 2 usage. `blender/post_check.py` renders one `show` frame twice
+(compositing on, then off) to `<out>/on.png` and `<out>/off.png` at 960x540.

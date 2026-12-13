@@ -1,0 +1,113 @@
+"""qa.glass and qa.post_delta on synthetic images."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from PIL import Image, ImageDraw
+
+from slate_stage.qa import glass, post_delta
+from slate_stage.qa.ssim import UsageError
+
+
+def _frame_with_glass(color, size=(960, 540)) -> Image.Image:
+    img = Image.new("RGB", size, (10, 10, 10))
+    k = size[0] / 1920
+    ImageDraw.Draw(img).rectangle(
+        (314 * k, 206 * k, 1084 * k, 790 * k), fill=color
+    )
+    return img
+
+
+def test_green_glass_passes():
+    result = glass.check(_frame_with_glass((40, 200, 70)), "cog_wide")
+    assert result["passed"] and not result["skipped"]
+    assert result["mean_luma"] >= 40
+
+
+def test_dark_glass_fails():
+    result = glass.check(_frame_with_glass((5, 20, 8)), "cog_wide")
+    assert not result["passed"]
+
+
+def test_grey_glass_fails_green_ratio():
+    result = glass.check(_frame_with_glass((150, 150, 150)), "cog_wide")
+    assert not result["passed"]
+
+
+def test_glass_not_in_frame_is_skipped():
+    result = glass.check(_frame_with_glass((0, 0, 0), (960, 540)), "cog_close")
+    assert result["skipped"] and result["passed"]
+
+
+def test_cog_feed_green_glass_passes():
+    img = Image.new("RGB", (960, 540), (10, 10, 10))
+    k = 960 / 1200
+    ImageDraw.Draw(img).rectangle(
+        (102.4 * k, 89.6 * k, 1334.4 * k, 1024 * k), fill=(40, 200, 70)
+    )
+    assert glass.check(img, "cog_feed")["passed"]
+
+
+def test_glass_unknown_camera_is_usage_error():
+    with pytest.raises(UsageError):
+        glass.check(_frame_with_glass((0, 255, 0)), "nope")
+
+
+def test_glass_cli_exit_codes_and_json(tmp_path, capsys):
+    good, bad = tmp_path / "good.png", tmp_path / "bad.png"
+    _frame_with_glass((40, 200, 70)).save(good)
+    _frame_with_glass((5, 20, 8)).save(bad)
+    assert glass.main(["--frame", str(good), "--camera", "cog_wide", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["passed"] is True
+    assert glass.main(["--frame", str(bad), "--camera", "cog_wide"]) == 1
+    assert glass.main(["--frame", str(tmp_path / "missing.png"), "--camera", "cog_wide"]) == 2
+    assert glass.main(["--frame", str(good), "--camera", "bogus"]) == 2
+    assert glass.main([]) == 2
+
+
+def _vignetted(strength: float, size=(320, 180)) -> Image.Image:
+    img = Image.new("RGB", size)
+    w, h = size
+    half = (w * w + h * h) ** 0.5 / 2
+    px = img.load()
+    for y in range(h):
+        for x in range(w):
+            r = (((x - w / 2) ** 2 + (y - h / 2) ** 2) ** 0.5) / half
+            v = int(200 * (1 - strength * r * r))
+            px[x, y] = (v, v, v)
+    return img
+
+
+def test_post_delta_passes_when_corners_darken_a_little():
+    result = post_delta.compare(_vignetted(0.15), _vignetted(0.0))
+    assert result["passed"]
+    assert result["ratio_drop"] >= 0.03
+    assert 0.3 <= result["mean_abs_luma_diff"] <= 20.0
+
+
+def test_post_delta_fails_identical_frames():
+    result = post_delta.compare(_vignetted(0.0), _vignetted(0.0))
+    assert not result["passed"]
+
+
+def test_post_delta_fails_when_change_is_too_large():
+    result = post_delta.compare(_vignetted(0.95), _vignetted(0.0))
+    assert not result["passed"]
+    assert result["mean_abs_luma_diff"] > 20.0
+
+
+def test_post_delta_size_mismatch_is_usage_error():
+    with pytest.raises(UsageError):
+        post_delta.compare(_vignetted(0.3, (320, 180)), _vignetted(0.0, (160, 90)))
+
+
+def test_post_delta_cli(tmp_path, capsys):
+    on, off = tmp_path / "on.png", tmp_path / "off.png"
+    _vignetted(0.15).save(on)
+    _vignetted(0.0).save(off)
+    assert post_delta.main(["--on", str(on), "--off", str(off), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["passed"] is True
+    assert post_delta.main(["--on", str(off), "--off", str(off)]) == 1
+    assert post_delta.main(["--on", str(on), "--off", str(tmp_path / "x.png")]) == 2

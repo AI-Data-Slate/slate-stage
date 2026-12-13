@@ -1,0 +1,23 @@
+{
+  "spec": {
+    "status": "STANDBY",
+    "status_tone": "amber",
+    "kicker": "RELIQUARY",
+    "emblem": true,
+    "title": [
+      "RELIQUARY",
+      "·",
+      "SET V1"
+    ]
+  },
+  "size": [
+    770,
+    584
+  ],
+  "scanlines": {
+    "every": 5,
+    "gain": 0.6
+  },
+  "png": "pict-display.png",
+  "sha256": "832fab934dc531fe4099afa57d516aa407bea26ca2545260afebd6a5876a8970"
+}
