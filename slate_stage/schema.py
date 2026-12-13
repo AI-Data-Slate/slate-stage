@@ -70,7 +70,7 @@ class Setup(BaseModel):
         default="medium", description="Framing style for the setup"
     )
     camera_lens_mm: float = Field(
-        default=50.0, gt=0, description="Focal length in mm (36 mm sensor, horizontal fit)"
+        default=50.0, ge=1, description="Focal length in mm (36 mm sensor, horizontal fit)"
     )
     camera_shift: tuple[float, float] = Field(
         default=(0.0, 0.0),
@@ -82,6 +82,12 @@ class Setup(BaseModel):
     camera_focus_m: float = Field(
         default=0.0, ge=0, description="Focus distance in metres (used when fstop > 0)"
     )
+
+    @model_validator(mode="after")
+    def check_dof_focus(self) -> Setup:
+        if self.camera_fstop > 0 and self.camera_focus_m <= 0:
+            raise ValueError(f"setup {self.id}: camera_fstop > 0 needs camera_focus_m > 0")
+        return self
 
 
 class ActorAction(BaseModel):

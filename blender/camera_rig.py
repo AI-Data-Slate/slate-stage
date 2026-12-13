@@ -99,10 +99,22 @@ def key_optics(cam, frame: int):
     """
     if not HAS_BPY or cam is None or getattr(cam, "data", None) is None:
         return
-    data = cam.data
     for path in OPTICS_PATHS + DOF_PATHS:
-        data.keyframe_insert(data_path=path, frame=frame)
-    for fcurve in _fcurves(data):
+        cam.data.keyframe_insert(data_path=path, frame=frame)
+
+
+def finish_optics(cam):
+    """Set interpolation once after the bake (not per frame).
+
+    Lens/shift go LINEAR, DOF channels CONSTANT. Only these data paths are
+    touched, so the object's location/rotation curves are left alone even
+    when Blender 5 puts both in one action.
+    """
+    if not HAS_BPY or cam is None or getattr(cam, "data", None) is None:
+        return
+    for fcurve in _fcurves(cam.data):
         mode = "CONSTANT" if fcurve.data_path in DOF_PATHS else "LINEAR"
+        if fcurve.data_path not in OPTICS_PATHS + DOF_PATHS:
+            continue
         for key in fcurve.keyframe_points:
             key.interpolation = mode

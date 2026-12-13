@@ -101,7 +101,7 @@
           },
           "camera_lens_mm": {
             "type": "number",
-            "exclusiveMinimum": 0,
+            "minimum": 1,
             "default": 50.0,
             "description": "Focal length in mm (36 mm sensor, horizontal fit)"
           },

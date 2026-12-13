@@ -130,6 +130,10 @@ def keyframe_camera(cam, scene_model, frame_count: int, fps: int, start_s: float
             import camera_rig
 
             camera_rig.key_optics(cam, frame)
+    if getattr(cam, "data", None) is not None:
+        import camera_rig
+
+        camera_rig.finish_optics(cam)
     if not cam.animation_data or not cam.animation_data.action:
         return
     action = cam.animation_data.action
@@ -145,6 +149,8 @@ def keyframe_camera(cam, scene_model, frame_count: int, fps: int, start_s: float
             for fc in getattr(bag, "fcurves", [])
         ]
     for fcurve in curves:
+        if fcurve.data_path not in ("location", "rotation_euler"):
+            continue  # optics curves are set by camera_rig.finish_optics
         for key in fcurve.keyframe_points:
             key.interpolation = "LINEAR"
 

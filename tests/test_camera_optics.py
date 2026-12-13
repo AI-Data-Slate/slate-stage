@@ -77,6 +77,17 @@ def test_lens_must_be_positive():
         _scene([_setup("a", camera_lens_mm=0)])
 
 
+def test_lens_below_blender_minimum_rejected():
+    with pytest.raises(ValidationError):
+        _scene([_setup("a", camera_lens_mm=0.5)])
+
+
+def test_fstop_needs_focus_distance():
+    with pytest.raises(ValidationError):
+        _scene([_setup("a", camera_fstop=2.8)])
+    _scene([_setup("a", camera_fstop=2.8, camera_focus_m=3.0)])
+
+
 def test_camera_state_defaults_without_optics():
     st = camera_state_at(_scene([_setup("a")]), 1.0)
     assert (st.lens_mm, st.shift, st.fstop, st.focus_m) == (50.0, (0.0, 0.0), 0.0, 0.0)

@@ -12,7 +12,6 @@ from slate_stage.qa.geometry import (
     actor_boxes,
     actor_x,
     camera_basis,
-    hfov_deg,
 )
 from slate_stage.schema import Scene
 
@@ -50,17 +49,20 @@ def build_blocking_image(scene: Scene, out_path: Path, size: int = 800, extent: 
     used = []
     for t in (0.0, *[m.t_end for m in scene.camera_moves]):
         state = camera_state_at(scene, t)
-        key = (state.position, state.rotation, state.setup_id, state.lens_mm)
+        key = (state.position, state.rotation, state.setup_id, state.lens_mm, state.shift[0])
         if key not in used:
             used.append(key)
-    for idx, (pos, rot, label, lens) in enumerate(used):
-        half = math.radians(hfov_deg(lens) / 2)
+    for idx, (pos, rot, label, lens, shift_x) in enumerate(used):
+        # frame edges sit at +-0.5 frame widths around the shifted window
+        k = 36.0 / lens  # SENSOR_MM / lens
+        edges = [math.atan((s * 0.5 + shift_x) * k) for s in (-1, 1)]
         _, _, fwd = camera_basis(pos, rot)
         heading = math.atan2(fwd[1], fwd[0])
         cam = px(pos[0], pos[1])
+        # +x in camera space is to the right, i.e. clockwise from heading
         wedge = [cam] + [
-            px(pos[0] + reach * math.cos(heading + a), pos[1] + reach * math.sin(heading + a))
-            for a in (-half, half)
+            px(pos[0] + reach * math.cos(heading - a), pos[1] + reach * math.sin(heading - a))
+            for a in edges
         ]
         shade = (50 + idx * 12, 56 + idx * 12, 40)
         d.polygon(wedge, fill=shade, outline=(160, 170, 90))
