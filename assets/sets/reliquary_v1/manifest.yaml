@@ -1,0 +1,12 @@
+# Reliquary set v1: the approved v2.1 cogitator plate, referenced by hash only.
+# The full-resolution art is NOT committed; `set_assets stage` copies it from the
+# read-only youtube-pilot checkout into gitignored cache/set_art/reliquary_v1/.
+set_ref: reliquary_v1
+description: "Cogitator reliquary plate (reliquary_v2 in youtube-pilot setups.json)"
+plate:
+  path: assets/stage/plates_v2/reliquary_cogitator.png
+  sha256: 85db179767e87c5ea1e91bf61aa13788033489e81d87b7d9bc8d55d7f974a83a
+  width: 2752
+  height: 1536
+# Back to front. `wall` is the whole plate (opaque); the others are cut by masks.json.
+layers: [wall, housing, candles, foreground]

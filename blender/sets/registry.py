@@ -1,0 +1,92 @@
+"""Set registry: ``build_set`` is the director's single entry point.
+
+Importing this module does not import bpy. ``build_set`` returns the set root
+object, or ``None`` (today's behaviour) for an unknown ``set_ref``, a missing
+setup or staged art that is not there; the missing-art case logs one line.
+Hooks are separate modules added by later tickets: they are imported lazily
+and skipped when the module does not exist.
+"""
+
+from __future__ import annotations
+
+import importlib
+from pathlib import Path
+
+from slate_stage.sets.manifest import DEFAULT_ART_ROOT, load_manifest, manifest_path, staged_missing
+
+BUILDER_BY_SET: dict[str, str] = {"reliquary_v1": "sets.reliquary"}
+HOOKS = ("atmosphere", "crt_glass", "post")
+POST_PROFILES = ("show", "hero")
+DEFAULT_LIGHTS = 12
+
+
+def _log(message: str) -> None:
+    print(f"[sets] no set built: {message}")
+
+
+def _staged_art(set_ref: str, repo_root: Path, art_root: Path) -> bool:
+    try:
+        manifest = load_manifest(manifest_path(set_ref))
+    except (OSError, ValueError) as exc:
+        _log(f"manifest for {set_ref!r} unreadable ({exc})")
+        return False
+    missing = staged_missing(art_root, manifest)
+    if missing:
+        _log(f"staged art for {set_ref!r} missing under {art_root} ({', '.join(missing)})")
+        return False
+    return True
+
+
+def _load_hook(name: str):
+    module_name = f"sets.{name}"
+    try:
+        return importlib.import_module(module_name)
+    except ModuleNotFoundError as exc:
+        if exc.name == module_name:
+            return None
+        raise
+
+
+def build_set(scene_model, setup, repo_root, profile, opts):
+    """Build the set of ``setup`` and run its hooks; None means no set."""
+    if setup is None or setup.set_ref not in BUILDER_BY_SET:
+        return None
+    repo_root = Path(repo_root)
+    opts = dict(opts or {})
+    art_root = Path(opts.get("art_root") or DEFAULT_ART_ROOT)
+    if not _staged_art(setup.set_ref, repo_root, art_root):
+        return None
+    opts.setdefault("lights", DEFAULT_LIGHTS)
+    ctx = {
+        "scene": scene_model,
+        "setup": setup,
+        "repo_root": repo_root,
+        "art_root": art_root,
+        "profile": profile,
+        "opts": opts,
+        "frame_count": opts.get("frame_count", 1),
+        "fps": opts.get("fps", 24),
+        "start_s": opts.get("start_s", 0.0),
+    }
+    root = importlib.import_module(BUILDER_BY_SET[setup.set_ref]).build(ctx)
+    if root is None:
+        _log(f"builder for {setup.set_ref!r} returned no root")
+        return None
+    ctx["root"] = root
+    for name in HOOKS:
+        if name == "post" and profile not in POST_PROFILES:
+            continue
+        hook = _load_hook(name)
+        if hook is not None:
+            hook.build(ctx)
+    return root
+
+
+def hide_cast(actor_objects, objects_by_name) -> None:
+    """Set ``hide_render`` on every actor root, its children and its placeholder label."""
+    for actor_id, root in actor_objects.items():
+        targets = [root, *getattr(root, "children_recursive", [])]
+        targets.append(objects_by_name.get(f"Actor_{actor_id}_label"))
+        for obj in targets:
+            if obj is not None:
+                obj.hide_render = True
