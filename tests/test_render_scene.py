@@ -213,3 +213,32 @@ def test_png_size(tmp_path):
     _png_header(tmp_path / "a.png", 960, 540)
     assert rs.png_size(tmp_path / "a.png") == (960, 540)
     assert rs.png_size(tmp_path / "missing.png") is None
+
+
+def test_bare_set_puts_hooks_off_in_the_child_env(tmp_path):
+    runner = FakeRunner()
+    args = ["mbp", str(SCENE), str(tmp_path / "o"), "--frames", "1", "--bare-set"]
+    assert rs.main(args, runner=runner, root=tmp_path) == 0
+    env = runner.calls[0][1]
+    assert env["SLATE_SET_HOOKS"] == "off"
+    assert env["SLATE_SITE_PACKAGES"] == str(tmp_path / ".bsite")
+
+
+def test_without_bare_set_the_hooks_variable_is_not_touched(tmp_path, monkeypatch):
+    monkeypatch.delenv("SLATE_SET_HOOKS", raising=False)
+    runner = FakeRunner()
+    assert (
+        rs.main(
+            ["mbp", str(SCENE), str(tmp_path / "o"), "--frames", "1"], runner=runner, root=tmp_path
+        )
+        == 0
+    )
+    assert "SLATE_SET_HOOKS" not in runner.calls[0][1]
+
+
+def test_bare_set_with_timing_is_a_usage_error(tmp_path):
+    runner = FakeRunner()
+    args = ["mbp", str(SCENE), str(tmp_path / "o"), "--frames", "3", "--timing", "--bare-set"]
+    assert rs.main(args, runner=runner, root=tmp_path) == 2
+    assert runner.calls == []
+    assert not (tmp_path / "bench").exists()

@@ -135,6 +135,12 @@ the order given (wide, close, gap, feed). Pass it to `vision_analyze` with this 
 
 > A 2x2 sheet of four camera setups of one set: top-left wide, top-right close, bottom-left gap, bottom-right feed. Answer yes or no with one sentence each: (1) Is every cell a readable, non-black image of a dark gothic machine shrine? (2) Does the wide cell show a green screen with bright green text or an emblem, and candles with warm light? (3) Does the feed cell show the same screen larger? (4) Is there an obvious rendering defect: magenta or pink areas, a hard rectangular seam or doubled outline around the machine housing or the candles, a blown-out white area, or a stretched image?
 
+Plate parity has two modes. Plain `qa.plate_parity` (SSIM >= 0.85, luma ratio 0.90..1.10) is the
+gate of the bare diorama and runs on a bare render: `SLATE_SET_HOOKS=off`, or
+`tools/render_scene.py ... --bare-set`, with `--profile preview --frames 1 --hide-cast`. A frame
+rendered with the hooks on (candles, lit glass) is checked with
+`--mask-glass --min 0.80 --ratio 1.00,1.25` (`cog_wide`, epic Ticket 4).
+
 Known non-goal: rig cards are Principled without emission and the set adds no key light, so
 hosts read dark inside the set under EEVEE (fixed with the parity work in `SS-SLICE`).
 

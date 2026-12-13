@@ -135,3 +135,52 @@ def test_hide_cast_hides_roots_children_and_placeholder_labels():
     registry.hide_cast(actors, {"Actor_ferrum_label": label, "Other": bystander})
     assert all(o.hide_render for o in (rig, child, grandchild, placeholder, label))
     assert bystander.hide_render is False
+
+
+def _names(calls):
+    return [name for name, _ in calls[1:]]
+
+
+def test_hooks_off_runs_the_builder_only_and_logs(
+    calls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    monkeypatch.setenv("SLATE_SET_HOOKS", "off")
+    opts = {"art_root": _stage(tmp_path)}
+    root = registry.build_set(None, Setup("reliquary_v1"), WORKTREE, "show", opts)
+    assert root is calls[0][1]["root"]
+    assert _names(calls) == ["reliquary"]
+    assert "[sets] hooks off (SLATE_SET_HOOKS=off)" in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_hooks_unset_or_empty_run_in_order(
+    calls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value
+):
+    if value is None:
+        monkeypatch.delenv("SLATE_SET_HOOKS", raising=False)
+    else:
+        monkeypatch.setenv("SLATE_SET_HOOKS", value)
+    opts = {"art_root": _stage(tmp_path)}
+    registry.build_set(None, Setup("reliquary_v1"), WORKTREE, "show", opts)
+    assert _names(calls) == ["reliquary", "atmosphere", "crt_glass", "post"]
+
+
+def test_hooks_bad_value_raises_before_the_builder(
+    calls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("SLATE_SET_HOOKS", "banana")
+    opts = {"art_root": _stage(tmp_path)}
+    with pytest.raises(ValueError, match="banana"):
+        registry.build_set(None, Setup("reliquary_v1"), WORKTREE, "show", opts)
+    assert _names(calls) == []
+
+
+@pytest.mark.parametrize("value", ["off", "banana", ""])
+def test_no_set_is_not_affected_by_the_variable(
+    calls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value, capsys
+):
+    monkeypatch.setenv("SLATE_SET_HOOKS", value)
+    opts = {"art_root": _stage(tmp_path)}
+    assert registry.build_set(None, Setup("reliquary_table_left"), WORKTREE, None, opts) is None
+    assert registry.build_set(None, None, WORKTREE, None, opts) is None
+    assert "hooks off" not in capsys.readouterr().out

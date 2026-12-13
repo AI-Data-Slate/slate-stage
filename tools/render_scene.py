@@ -1,11 +1,14 @@
 """Render a set scene with the director on a render host (stdlib only).
 
     python tools/render_scene.py <host> <scene> <out> [--profile P] [--frames N] [--qa]
-        [--hide-cast] [--timing] [--ensure-site]
+        [--hide-cast] [--bare-set] [--timing] [--ensure-site]
 
 Runs ON the host (``media-run run --target <host> ... -- python tools/render_scene.py ...``):
 resolves Blender as ``bench/batch.py`` does, sets ``SLATE_SITE_PACKAGES=<repo>/.bsite``, runs
 ``blender/director.py`` with ``--python-exit-code 1`` and returns Blender's exit code.
+
+``--bare-set`` sets ``SLATE_SET_HOOKS=off`` for Blender (set builder only, no atmosphere, glass or
+post hook); it cannot be combined with ``--timing``.
 
 ``--ensure-site`` builds ``.bsite/`` with the Blender install's own Python (no ``sh``, no
 ``uv``) unless it already imports ``pydantic``, ``yaml`` and ``PIL``.
@@ -155,6 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--frames", type=int, default=3)
     parser.add_argument("--qa", action="store_true")
     parser.add_argument("--hide-cast", action="store_true")
+    parser.add_argument("--bare-set", action="store_true")
     parser.add_argument("--timing", action="store_true")
     parser.add_argument("--ensure-site", action="store_true")
     return parser
@@ -169,6 +173,9 @@ def main(argv=None, runner=None, clock=time.monotonic, root: Path = ROOT) -> int
     if args.frames < 1 or (args.timing and args.frames < 2):
         print("render_scene: --frames must be >= 1 (>= 2 with --timing)", file=sys.stderr)
         return 2
+    if args.bare_set and args.timing:
+        print("render_scene: --bare-set cannot be combined with --timing", file=sys.stderr)
+        return 2
     # Blender resolves relative frame paths against its own cwd (C:\ on gaming), so pass
     # absolute paths: frames must land under the repo for media-run to pull them.
     args.scene = args.scene.resolve()
@@ -180,6 +187,8 @@ def main(argv=None, runner=None, clock=time.monotonic, root: Path = ROOT) -> int
             print(f"render_scene: --ensure-site failed with exit code {code}", file=sys.stderr)
             return code or 1
     env = site_env(root)
+    if args.bare_set:
+        env["SLATE_SET_HOOKS"] = "off"
 
     def render(out: Path, frames: int) -> int:
         argv = director_argv(

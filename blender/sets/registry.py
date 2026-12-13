@@ -10,6 +10,7 @@ and skipped when the module does not exist.
 from __future__ import annotations
 
 import importlib
+import os
 from pathlib import Path
 
 from slate_stage.sets.manifest import DEFAULT_ART_ROOT, load_manifest, manifest_path, staged_missing
@@ -47,10 +48,19 @@ def _load_hook(name: str):
         raise
 
 
+def _hooks_enabled() -> bool:
+    """Read ``SLATE_SET_HOOKS`` now: unset/empty runs the hooks, ``off`` skips them."""
+    value = os.environ.get("SLATE_SET_HOOKS", "")
+    if value in ("", "off"):
+        return value == ""
+    raise ValueError(f"SLATE_SET_HOOKS={value!r}: expected 'off' or unset")
+
+
 def build_set(scene_model, setup, repo_root, profile, opts):
     """Build the set of ``setup`` and run its hooks; None means no set."""
     if setup is None or setup.set_ref not in BUILDER_BY_SET:
         return None
+    hooks_on = _hooks_enabled()
     repo_root = Path(repo_root)
     opts = dict(opts or {})
     art_root = Path(opts.get("art_root") or DEFAULT_ART_ROOT)
@@ -73,6 +83,9 @@ def build_set(scene_model, setup, repo_root, profile, opts):
         _log(f"builder for {setup.set_ref!r} returned no root")
         return None
     ctx["root"] = root
+    if not hooks_on:
+        print("[sets] hooks off (SLATE_SET_HOOKS=off)")
+        return root
     for name in HOOKS:
         if name == "post" and profile not in POST_PROFILES:
             continue
