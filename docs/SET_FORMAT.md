@@ -68,6 +68,14 @@ Each hook exposes `build(ctx)`. `ctx` keys: `scene`, `setup`, `repo_root`,
 `art_root`, `profile`, `opts` (`lights` defaults to 12), `frame_count`, `fps`,
 `start_s`, `root`.
 
+`SLATE_SET_HOOKS` is read each time `build_set` is called. Unset or empty: every hook
+runs as above. `off`: the builder runs, no hook runs (`post` included) and one line
+`[sets] hooks off (SLATE_SET_HOOKS=off)` is printed; this renders the bare diorama.
+Any other value raises `ValueError` before the builder runs. A scene without a set is
+not affected. `tools/render_scene.py --bare-set` sets `SLATE_SET_HOOKS=off` for the
+Blender child; it is a usage error (exit 2) together with `--timing`, so a bare render
+never writes a `bench/results` file. Without the flag the launcher leaves the variable alone.
+
 ## `--hide-cast`
 
 `director.py --hide-cast` sets `hide_render` on every actor root, its
