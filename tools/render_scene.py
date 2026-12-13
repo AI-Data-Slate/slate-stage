@@ -169,6 +169,10 @@ def main(argv=None, runner=None, clock=time.monotonic, root: Path = ROOT) -> int
     if args.frames < 1 or (args.timing and args.frames < 2):
         print("render_scene: --frames must be >= 1 (>= 2 with --timing)", file=sys.stderr)
         return 2
+    # Blender resolves relative frame paths against its own cwd (C:\ on gaming), so pass
+    # absolute paths: frames must land under the repo for media-run to pull them.
+    args.scene = args.scene.resolve()
+    args.out = args.out.resolve()
     blender = blender_binary(args.host)
     if args.ensure_site:
         code = ensure_site(runner, blender, root)
@@ -212,7 +216,8 @@ def main(argv=None, runner=None, clock=time.monotonic, root: Path = ROOT) -> int
     results = root / "bench" / "results"
     results.mkdir(parents=True, exist_ok=True)
     target = results / f"{args.host}-{args.scene.stem}-{profile}.json"
-    target.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    with open(target, "w", encoding="utf-8", newline="\n") as handle:  # LF on Windows too
+        handle.write(json.dumps(record, indent=2) + "\n")
     print(f"render_scene: {target.name} sec_per_frame={record['sec_per_frame']}")
     return 0
 

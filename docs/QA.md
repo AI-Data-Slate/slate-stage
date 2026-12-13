@@ -108,4 +108,34 @@ Workflow for agents iterating on a scene before any full render.
    > 6. Do the facing arrows and camera frusta agree with the station labels (the left-station camera frames from the left, the right-station camera from the right)?
    > End with `VERDICT: PASS` only if all answers are PASS, else `VERDICT: FAIL`.
 
+## Set gates (SS-SET1)
+
+Render a set scene on a host without the cast, then gate the frames:
+
+```
+python tools/render_scene.py <host> scenes/set_reliquary_<cam>.yaml out/<host>/<cam> \
+  --profile show --frames 96 --hide-cast --timing --ensure-site     # on the host, via media-run
+uv run python -m slate_stage.qa.set_gates out/<host>/<cam> --scene scenes/set_reliquary_<cam>.yaml --json
+uv run python -m slate_stage.qa.set_gates sheet out/<host>/cog_wide out/<host>/cog_close \
+  out/<host>/cog_gap out/<host>/cog_feed --out bench/qa/set_reliquary_sheet.png
+```
+
+`set_gates` exits 0 on pass, 1 on fail, 2 on a usage error. Checks (JSON
+`{passed, scene, camera, frames, checks, reasons}`):
+
+- `black_frame`: `gates.check_black_frame` on every frame.
+- `flicker`: `qa.flicker` when the scene has a `candle_flicker` fx (skipped otherwise).
+- `glass`: `qa.glass` on frame 1 (lit and green glass).
+- `plate_parity`: `qa.plate_parity` with the glass masked. Reported with `informational: true`
+  and never failing: the hosts and per-setup grading belong to `SS-SLICE`.
+
+`sheet` writes frame 1 of up to four render dirs as a 2x2 sheet of 480x270 cells (960x540), in
+the order given (wide, close, gap, feed). Pass it to `vision_analyze` with this prompt
+(pass = yes, yes, yes, no):
+
+> A 2x2 sheet of four camera setups of one set: top-left wide, top-right close, bottom-left gap, bottom-right feed. Answer yes or no with one sentence each: (1) Is every cell a readable, non-black image of a dark gothic machine shrine? (2) Does the wide cell show a green screen with bright green text or an emblem, and candles with warm light? (3) Does the feed cell show the same screen larger? (4) Is there an obvious rendering defect: magenta or pink areas, a hard rectangular seam or doubled outline around the machine housing or the candles, a blown-out white area, or a stretched image?
+
+Known non-goal: rig cards are Principled without emission and the set adds no key light, so
+hosts read dark inside the set under EEVEE (fixed with the parity work in `SS-SLICE`).
+
 Audio/loudness QA stays in youtube-pilot.
