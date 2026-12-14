@@ -77,3 +77,47 @@ def _dump_yaml(data):
     import yaml
 
     return yaml.safe_dump(data, sort_keys=False)
+
+
+# --- cast_marks / Beat.setup_id semantics (SS-SLICE.1a) -----------------------------------
+
+
+def _write(tmp_path, raw):
+    path = tmp_path / "scene.yaml"
+    path.write_text(_dump_yaml(raw), encoding="utf-8")
+    scene, errors = load_scene(path)
+    assert errors == [] and scene is not None
+    return scene, path
+
+
+def test_valid_cast_marks_and_beat_setup_id_pass(tmp_path, sample_yaml):
+    sample_yaml["setups"][0]["cast_marks"] = {
+        "nine": {"position": [0, 0, 0], "rig_variant": "r045"},
+        "ferrum": {"position": [1, 0, 0], "rig_variant": "nostaff"},
+    }
+    sample_yaml["beats"][1]["setup_id"] = "left_station"
+    scene, path = _write(tmp_path, sample_yaml)
+    assert validate_semantics(scene, path) == []
+
+
+def test_cast_marks_for_an_unknown_actor_are_rejected(tmp_path, sample_yaml):
+    sample_yaml["setups"][0]["cast_marks"] = {"ghost": {"position": [0, 0, 0]}}
+    scene, path = _write(tmp_path, sample_yaml)
+    errs = validate_semantics(scene, path)
+    assert any("cast_marks" in e and "unknown actor 'ghost'" in e for e in errs)
+
+
+def test_cast_mark_rig_variant_must_exist_in_the_manifest(tmp_path, sample_yaml):
+    sample_yaml["setups"][0]["cast_marks"] = {
+        "ferrum": {"position": [0, 0, 0], "rig_variant": "bogus"}
+    }
+    scene, path = _write(tmp_path, sample_yaml)
+    errs = validate_semantics(scene, path)
+    assert any("cast_marks" in e and "bogus" in e and "known variants" in e for e in errs)
+
+
+def test_beat_setup_id_must_name_a_setup(tmp_path, sample_yaml):
+    sample_yaml["beats"][0]["setup_id"] = "nowhere"
+    scene, path = _write(tmp_path, sample_yaml)
+    errs = validate_semantics(scene, path)
+    assert any("Beat" in e and "unknown setup 'nowhere'" in e for e in errs)

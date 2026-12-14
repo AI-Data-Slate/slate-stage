@@ -178,3 +178,25 @@ def test_manifest_rejects_unsafe_rig_ref():
     raw["rig_ref"] = "../escape"
     with pytest.raises(ValidationError):
         RigManifest.model_validate(raw)
+
+
+def test_variant_origin_pct_defaults_to_feet_centre_and_loads_overrides(tmp_path):
+    from slate_stage.rigs.manifest import Variant, load_manifest
+
+    assert Variant(png="a.png", rig_json="a.json").origin_pct == (50.0, 100.0)
+    raw = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    raw["variants"]["staff"]["origin_pct"] = [46.0, 28.97]
+    path = tmp_path / "manifest.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    assert load_manifest(path).variants["staff"].origin_pct == (46.0, 28.97)
+
+
+def test_committed_manifests_pin_each_rigs_origin():
+    from slate_stage.rigs.manifest import load_manifest
+
+    rigs = WORKTREE / "assets" / "rigs"
+    nine = load_manifest(rigs / "skull_mk3" / "manifest.yaml")
+    ferrum = load_manifest(rigs / "adept_v3" / "manifest.yaml")
+    assert nine.variants["r045"].origin_pct == (46.0, 28.97)
+    assert ferrum.variants["staff"].origin_pct == (50.0, 101.03)
+    assert ferrum.variants["nostaff"].origin_pct == (50.0, 100.0)

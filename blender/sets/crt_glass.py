@@ -56,15 +56,32 @@ def _mesh(rect: dict):
     return mesh
 
 
+def resolve_glass_png(ctx: dict) -> Path | None:
+    """The PNG to put on the glass, or None (logged) when there is none to build.
+
+    An explicit ``glass_ref`` (``ctx["opts"]["glass_ref"]``, else the setup's) is resolved
+    against ``repo_root`` when relative and never falls back to ``STILL`` when missing, so a
+    broken reference surfaces instead of being masked. Without one the committed still is used.
+    """
+    repo_root = Path(ctx["repo_root"])
+    ref = (ctx.get("opts") or {}).get("glass_ref") or getattr(ctx.get("setup"), "glass_ref", None)
+    png = Path(ref) if ref is not None else STILL
+    if not png.is_absolute():
+        png = repo_root / png
+    if not png.is_file():
+        print(f"[sets] no glass built: {png} missing")
+        return None
+    return png
+
+
 def build(ctx: dict) -> None:
     """Add the emissive glass plane under the set root."""
     if not HAS_BPY:
         return
     from slate_stage.sets.reliquary_math import glass_rect_world
 
-    png = Path(ctx["repo_root"]) / STILL
-    if not png.is_file():
-        print(f"[sets] no glass built: {png} missing")
+    png = resolve_glass_png(ctx)
+    if png is None:
         return
     obj = bpy.data.objects.new("Set_glass", _mesh(glass_rect_world()))
     obj.data.materials.append(_material(png))

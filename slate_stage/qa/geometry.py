@@ -11,8 +11,12 @@ from __future__ import annotations
 import math
 import re
 
-from slate_stage.camera_program import STUB_LOOKAT, camera_state_at
+import yaml
+
+from slate_stage.camera_program import STUB_LOOKAT, active_setup, camera_state_at
 from slate_stage.qa.gates import Box
+from slate_stage.rigs.manifest import load_manifest
+from slate_stage.rigs.paths import manifest_path
 from slate_stage.schema import Scene
 
 CARD_SIZE = 1.0
@@ -104,23 +108,69 @@ def project(
     )
 
 
+def _mark_corners(a, mark, manifests) -> list[tuple[float, float, float]]:
+    """World corners of one actor's card at its ``cast_marks`` placement.
+
+    The card is the rig's cut-out (``manifest.height_m * mark.scale`` tall, aspect from the
+    variant PNG) anchored so that ``variant.origin_pct`` lands on ``mark.position``. Without
+    a manifest file the card is a ``CARD_SIZE * mark.scale`` square anchored at (50, 100).
+    """
+    px, py, pz = mark.position
+    manifest = (manifests or {}).get(a.rig_ref)
+    if manifest is None:
+        path = manifest_path(a.rig_ref)
+        try:
+            manifest = load_manifest(path) if path.is_file() else None
+        except (OSError, ValueError, yaml.YAMLError):
+            manifest = None
+    if manifest is None:
+        h_m = w_m = CARD_SIZE * mark.scale
+        ox, oy = 50.0, 100.0
+    else:
+        v_name = mark.rig_variant or a.rig_variant
+        if v_name and v_name in manifest.variants:
+            variant = manifest.variants[v_name]
+        else:
+            variant = next(iter(manifest.variants.values()), None)
+        target_png = variant.png if variant else manifest.files[0].path
+        ox, oy = variant.origin_pct if variant else (50.0, 100.0)
+        src = next((f for f in manifest.files if f.path == target_png), None)
+        aspect = (src.width / src.height) if (src and src.width and src.height) else 1.0
+        h_m = manifest.height_m * mark.scale
+        w_m = h_m * aspect
+    x0, x1 = px - (ox / 100.0) * w_m, px + (1.0 - ox / 100.0) * w_m
+    z0, z1 = pz + (oy / 100.0 - 1.0) * h_m, pz + (oy / 100.0) * h_m
+    return [(x0, py, z0), (x1, py, z0), (x0, py, z1), (x1, py, z1)]
+
+
 def actor_boxes(
-    scene: Scene, width: int, height: int, t: float = 0.0
+    scene: Scene, width: int, height: int, t: float = 0.0, manifests=None
 ) -> list[Box]:
-    """Screen-space bounding boxes of each actor's placeholder card at time t."""
+    """Screen-space bounding boxes of each actor's card at time t.
+
+    An actor with a ``cast_marks`` entry in the setup active at ``t`` is projected from its
+    mark and rig manifest (``manifests``: optional ``rig_ref -> RigManifest`` overrides);
+    every other actor keeps the placeholder floor card at ``actor_x(facing)``.
+    """
     state = camera_state_at(scene, t)
     pos, basis_rot = state.position, state.rotation
     basis = camera_basis(pos, basis_rot)
+    setup = active_setup(scene, t)
+    marks = setup.cast_marks if setup is not None else {}
     h = CARD_SIZE / 2
     boxes = []
     for a in scene.cast:
-        x = actor_x(a.facing)
+        if a.id in marks:
+            corners = _mark_corners(a, marks[a.id], manifests)
+        else:
+            x = actor_x(a.facing)
+            corners = [
+                (x + dx, 0.0, dz)
+                for dx in (-h, h)
+                for dz in (0.0, CARD_SIZE)  # card stands on the floor
+            ]
         pts = [
-            project(
-                (x + dx, 0.0, dz), pos, basis, width, height, state.lens_mm, state.shift
-            )
-            for dx in (-h, h)
-            for dz in (0.0, CARD_SIZE)  # card stands on the floor
+            project(c, pos, basis, width, height, state.lens_mm, state.shift) for c in corners
         ]
         pts = [p for p in pts if p is not None]
         if not pts:

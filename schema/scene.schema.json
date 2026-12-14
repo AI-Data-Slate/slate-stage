@@ -124,6 +124,38 @@
             "minimum": 0,
             "default": 0.0,
             "description": "Focus distance in metres (used when fstop > 0)"
+          },
+          "cast_marks": {
+            "type": "object",
+            "default": {},
+            "description": "Per-actor marks (actor id -> placement) staged when this setup is active",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["position"],
+              "properties": {
+                "position": {
+                  "type": "array",
+                  "items": {"type": "number"},
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "description": "World position (x, y, z) in metres"
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "default": 1.0,
+                  "description": "Uniform card scale; must be > 0"
+                },
+                "rig_variant": {
+                  "type": ["string", "null"],
+                  "description": "Rig variant for this mark; null uses the cast entry's"
+                }
+              }
+            }
+          },
+          "glass_ref": {
+            "type": ["string", "null"],
+            "description": "Glass PNG for this setup (repo-relative or absolute); null = default still"
           }
         }
       }
@@ -184,6 +216,10 @@
           "cue_ref": {
             "type": ["string", "null"],
             "description": "Optional audio cue reference"
+          },
+          "setup_id": {
+            "type": ["string", "null"],
+            "description": "Setup this beat cuts to; null uses the actor's setup_id"
           }
         }
       }

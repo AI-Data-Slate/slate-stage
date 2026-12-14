@@ -57,6 +57,16 @@ class CastEntry(BaseModel):
         return self
 
 
+class ActorPlacement(BaseModel):
+    """Where one actor stands in a setup: world position, uniform scale, optional variant."""
+
+    position: tuple[float, float, float] = Field(description="World position (x, y, z) in m")
+    scale: float = Field(default=1.0, gt=0, description="Uniform card scale; must be > 0")
+    rig_variant: str | None = Field(
+        default=None, description="Rig variant for this mark; null uses the cast entry's"
+    )
+
+
 class Setup(BaseModel):
     """Camera station or set location."""
 
@@ -81,6 +91,14 @@ class Setup(BaseModel):
     )
     camera_focus_m: float = Field(
         default=0.0, ge=0, description="Focus distance in metres (used when fstop > 0)"
+    )
+    cast_marks: dict[str, ActorPlacement] = Field(
+        default_factory=dict,
+        description="Per-actor marks (actor id -> placement) staged when this setup is active",
+    )
+    glass_ref: str | None = Field(
+        default=None,
+        description="Glass PNG for this setup (repo-relative or absolute); null = default still",
     )
 
     @model_validator(mode="after")
@@ -113,6 +131,9 @@ class Beat(BaseModel):
     actor_id: str = Field(description="Which actor performs actions in this beat")
     actions: ActorAction = Field(description="Actor actions during the beat")
     cue_ref: str | None = Field(default=None, description="Optional audio cue reference")
+    setup_id: str | None = Field(
+        default=None, description="Setup this beat cuts to; null uses the actor's setup_id"
+    )
 
     @model_validator(mode="after")
     def check_duration(self) -> Beat:

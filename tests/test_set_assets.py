@@ -155,9 +155,10 @@ def test_sheet_puts_the_three_masked_layers_on_magenta(source, tmp_path: Path):
 def test_stage_writes_flame_anchors_in_wide_frame_px(source, tmp_path: Path):
     src, manifest_file = source
     plate = Image.new("RGB", SIZE, (40, 30, 20))
-    # Two flame tips at plate (172, 288) and (516, 288): wide-frame px (480, 804) / (1440, 804)
-    # (the 688 px wide plate scales by 1920 / 688).
-    for cx in (172, 516):
+    # Two flame tips at plate (21, 288) and (427, 288): wide-frame px (59, 804) / (1192, 804)
+    # (the 688 px wide plate scales by 1920 / 688). Both sit inside the committed ``candles``
+    # polygons (flames outside them are masked away, see the masking tests below).
+    for cx in (21, 427):
         plate.paste((255, 235, 120), (cx - 3, 288 - 5, cx + 3, 288 + 5))
     plate.save(src / "plate.png")
     manifest = yaml.safe_load(manifest_file.read_text(encoding="utf-8"))
@@ -168,7 +169,7 @@ def test_stage_writes_flame_anchors_in_wide_frame_px(source, tmp_path: Path):
     data = json.loads((dest / "reliquary_v1" / "flames.json").read_text(encoding="utf-8"))
     assert data["size"] == [1920, 1080]
     assert len(data["flames"]) == 2
-    for (x, y), (ex, ey) in zip(sorted(data["flames"]), [(480, 804), (1440, 804)], strict=True):
+    for (x, y), (ex, ey) in zip(sorted(data["flames"]), [(59, 804), (1192, 804)], strict=True):
         assert abs(x - ex) <= 12 and abs(y - ey) <= 12
 
 
@@ -178,3 +179,72 @@ def test_stage_writes_an_empty_flame_list_when_the_plate_has_none(source, tmp_pa
     assert set_assets.run(_args("stage", src, manifest_file, dest)) == 0
     data = json.loads((dest / "reliquary_v1" / "flames.json").read_text(encoding="utf-8"))
     assert data == {"size": [1920, 1080], "flames": []}
+
+
+# --- flame anchors vs the candles layer (SS-SLICE.1a) -------------------------------------
+
+
+def _candles(size, rect):
+    layer = Image.new("RGBA", size, (0, 0, 0, 0))
+    layer.paste((20, 20, 20, 255), rect)
+    return layer
+
+
+def test_flame_anchor_checks_accepts_anchors_on_the_candles_alpha(tmp_path: Path):
+    layer = _candles(SIZE, (100, 200, 300, 330))
+    k = 1920 / SIZE[0]
+    flames = tmp_path / "flames.json"
+    flames.write_text(
+        json.dumps({"size": [1920, 1080], "flames": [[round(200 * k), round(250 * k)]]}),
+        encoding="utf-8",
+    )
+    assert set_assets.flame_anchor_checks(flames, layer) == []
+
+
+def test_flame_anchor_checks_rejects_off_layer_and_padding_rows(tmp_path: Path):
+    layer = _candles(SIZE, (100, 200, 300, 330))
+    k = 1920 / SIZE[0]
+    flames = tmp_path / "flames.json"
+    good = [round(200 * k), round(250 * k)]
+    anchors = [[10, 10], good, [10, 1079]]  # off-alpha, on the layer, padding row below plate
+    flames.write_text(json.dumps({"size": [1920, 1080], "flames": anchors}), encoding="utf-8")
+    errors = set_assets.flame_anchor_checks(flames, layer)
+    assert len(errors) == 2
+    assert all("candles" in e for e in errors)
+
+
+def test_flame_anchor_checks_rejects_rows_beyond_the_scaled_layer(tmp_path: Path):
+    layer = _candles((688, 300), (0, 0, 688, 300))  # plate shorter than the 16:9 frame
+    flames = tmp_path / "flames.json"
+    flames.write_text(json.dumps({"size": [1920, 1080], "flames": [[900, 1070]]}), encoding="utf-8")
+    assert len(set_assets.flame_anchor_checks(flames, layer)) == 1
+
+
+def test_verify_fails_on_an_off_layer_flames_json(source, tmp_path: Path, capsys):
+    src, manifest_file = source
+    dest = tmp_path / "set_art"
+    assert set_assets.run(_args("stage", src, manifest_file, dest)) == 0
+    flames = dest / "reliquary_v1" / "flames.json"
+    flames.write_text(json.dumps({"size": [1920, 1080], "flames": [[5, 5]]}), encoding="utf-8")
+    assert set_assets.run(["verify", "--manifest", str(manifest_file), "--dest", str(dest)]) == 1
+    assert "candles" in capsys.readouterr().err
+
+
+def test_stage_masks_flames_to_the_candles_layer(source, tmp_path: Path):
+    src, manifest_file = source
+    plate = Image.new("RGB", SIZE, (40, 30, 20))
+    # (21, 288) is inside the committed candles polygon; (172, 288) and (516, 100) are painted
+    # highlights on the housing / wall that must not become flames.
+    for cx, cy in ((21, 288), (172, 288), (516, 100)):
+        plate.paste((255, 235, 120), (cx - 3, cy - 5, cx + 3, cy + 5))
+    plate.save(src / "plate.png")
+    manifest = yaml.safe_load(manifest_file.read_text(encoding="utf-8"))
+    manifest["plate"]["sha256"] = hashlib.sha256((src / "plate.png").read_bytes()).hexdigest()
+    manifest_file.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    dest = tmp_path / "set_art"
+    assert set_assets.run(_args("stage", src, manifest_file, dest)) == 0
+    flames = json.loads((dest / "reliquary_v1" / "flames.json").read_text(encoding="utf-8"))
+    assert len(flames["flames"]) == 1
+    fx, fy = flames["flames"][0]
+    assert abs(fx - 59) <= 12 and abs(fy - 804) <= 12
+    assert set_assets.run(["verify", "--manifest", str(manifest_file), "--dest", str(dest)]) == 0

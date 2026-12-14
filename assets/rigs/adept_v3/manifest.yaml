@@ -21,9 +21,11 @@ variants:
   staff:
     png: assets/adept_v3/adept_full.png
     rig_json: assets/adept_v3/rig.json
+    origin_pct: [50.0, 101.03]  # root card origin (ferrum.py card_lift), not the feet
   nostaff:
     png: assets/adept_v3/adept_full_nostaff.png
     rig_json: assets/adept_v3/rig_nostaff.json
+    origin_pct: [50.0, 100.0]
 # Polygons are percent of cut-out (x of width, y of height), hand-placed from
 # rig.json: boxes.grille, points.monocle + sizes.monocle_glass, regions.flame /
 # regions.candle. Never mirror this asymmetric character (scale.x > 0).

@@ -52,6 +52,16 @@ def validate_semantics(scene: Scene, scene_path: Path) -> list[str]:
         if beat.actor_id not in actor_ids:
             errors.append(f"Beat '{beat.id}' references unknown actor '{beat.actor_id}'")
 
+    for beat in scene.beats:
+        if beat.setup_id is not None and beat.setup_id not in setup_ids:
+            errors.append(f"Beat '{beat.id}' references unknown setup '{beat.setup_id}'")
+    for setup in scene.setups:
+        for mark_actor in setup.cast_marks:
+            if mark_actor not in actor_ids:
+                errors.append(
+                    f"Setup '{setup.id}' cast_marks references unknown actor '{mark_actor}'"
+                )
+
     # Unknown setup in cast and camera moves
     for actor in scene.cast:
         if actor.setup_id not in setup_ids:
@@ -90,6 +100,12 @@ def validate_semantics(scene: Scene, scene_path: Path) -> list[str]:
     from slate_stage.rigs.manifest import load_manifest, mirror_allowed
     from slate_stage.rigs.paths import manifest_path
 
+    marks_by_actor: dict[str, list[tuple[str, str]]] = {}
+    for setup in scene.setups:
+        for mark_actor, mark in setup.cast_marks.items():
+            if mark.rig_variant is not None:
+                marks_by_actor.setdefault(mark_actor, []).append((setup.id, mark.rig_variant))
+
     for actor in scene.cast:
         if actor.mirror and not mirror_allowed(actor.rig_ref):
             errors.append(
@@ -115,6 +131,13 @@ def validate_semantics(scene: Scene, scene_path: Path) -> list[str]:
                 f"'{actor.rig_variant}' for rig '{actor.rig_ref}'; "
                 f"known variants: {', '.join(sorted(manifest.variants))}"
             )
+        for setup_id, variant in marks_by_actor.get(actor.id, []):
+            if variant not in manifest.variants:
+                errors.append(
+                    f"Setup '{setup_id}' cast_marks for actor '{actor.id}' requests unknown "
+                    f"rig variant '{variant}' for rig '{actor.rig_ref}'; "
+                    f"known variants: {', '.join(sorted(manifest.variants))}"
+                )
 
     # Also check look_at references
     for beat in scene.beats:

@@ -46,25 +46,59 @@ EMBER_RISE = (0.05, 0.15)
 EMBER_SWAY_M = 0.08
 
 
-def find_flames(image) -> list[tuple[int, int]]:
+def candles_frame_mask(candles_layer):
+    """The ``candles`` layer alpha on the wide frame: an ``"L"`` image at ``FRAME_SIZE``.
+
+    The layer is the plate-sized RGBA cut (``plate_crop`` scales it uniformly by
+    ``plate_w / 1920`` and pads the rows below it with black), so the alpha is pasted at
+    the origin of a ``(w, ceil(1080 * w / 1920))`` canvas and resized with NEAREST (LANCZOS
+    would ring at the edges). Padding rows stay 0: no candles there.
+    """
+    from PIL import Image
+
+    w = candles_layer.width
+    canvas = Image.new("L", (w, math.ceil(FRAME_SIZE[1] * (w / FRAME_SIZE[0]) - 1e-6)), 0)
+    canvas.paste(candles_layer.getchannel("A"), (0, 0))
+    return canvas.resize(FRAME_SIZE, Image.Resampling.NEAREST)
+
+
+def find_flames(image, mask=None) -> list[tuple[int, int]]:
     """Flame tips on the wide crop: small, very bright warm blobs.
 
     ``image`` is a PIL image (resized to 1920x1080 when it is not that size). A pixel is
     flame-coloured when R > 0.93, G > 0.74 and R - B > 0.18; 6x6 blocks with more than
     25 % flame pixels are joined 8-connected, and a group of at most 40 blocks is a flame
     (a bigger one is a lit surface). Returns centres in wide-frame px, scan order.
+
+    ``mask`` (optional PIL image, e.g. ``candles_frame_mask``) limits flames to the layer
+    they belong to: it is resized to the wide frame with NEAREST, thresholded at 128 and
+    eroded by 1 px (so NEAREST vs ``round(fx * k)`` edge rounding can never land outside
+    the layer alpha), multiplied onto the flame pixels, and a centroid must itself sit on
+    the eroded mask to be kept.
     """
-    from PIL import Image, ImageChops
+    from PIL import Image, ImageChops, ImageFilter
 
     rgb = image.convert("RGB")
     if rgb.size != FRAME_SIZE:
         rgb = rgb.resize(FRAME_SIZE, Image.Resampling.LANCZOS)
     r, g, b = rgb.split()
     # Thresholds on 0..1 floats: v / 255 > t  <=>  v > 255 * t.
-    mask = r.point(lambda v: 255 if v > 255 * FLAME_R_MIN else 0)
-    mask = ImageChops.multiply(mask, g.point(lambda v: 255 if v > 255 * FLAME_G_MIN else 0))
+    mask_img = r.point(lambda v: 255 if v > 255 * FLAME_R_MIN else 0)
+    mask_img = ImageChops.multiply(
+        mask_img, g.point(lambda v: 255 if v > 255 * FLAME_G_MIN else 0)
+    )
     diff = ImageChops.subtract(r, b)  # clipped at 0, which never exceeds the threshold
-    mask = ImageChops.multiply(mask, diff.point(lambda v: 255 if v > 255 * FLAME_RB_MIN else 0))
+    mask_img = ImageChops.multiply(
+        mask_img, diff.point(lambda v: 255 if v > 255 * FLAME_RB_MIN else 0)
+    )
+    mask_bin = None
+    if mask is not None:
+        allowed = mask.convert("L")
+        if allowed.size != FRAME_SIZE:
+            allowed = allowed.resize(FRAME_SIZE, Image.Resampling.NEAREST)
+        mask_bin = allowed.point(lambda v: 255 if v >= 128 else 0).filter(ImageFilter.MinFilter(3))
+        mask_img = ImageChops.multiply(mask_img, mask_bin)
+    mask = mask_img
     cols, rows = FRAME_SIZE[0] // FLAME_BLOCK, FRAME_SIZE[1] // FLAME_BLOCK
     # Float BOX resize = exact block means (an 8-bit one rounds 9/36 up over the threshold).
     means = mask.convert("F").resize((cols, rows), Image.Resampling.BOX).tobytes()
@@ -93,9 +127,11 @@ def find_flames(image) -> list[tuple[int, int]]:
         if len(group) <= FLAME_MAX_BLOCKS:
             mx = sum(c % cols for c in group) / len(group)
             my = sum(c // cols for c in group) / len(group)
-            flames.append(
-                (int(mx * FLAME_BLOCK + FLAME_BLOCK // 2), int(my * FLAME_BLOCK + FLAME_BLOCK // 2))
-            )
+            fx = int(mx * FLAME_BLOCK + FLAME_BLOCK // 2)
+            fy = int(my * FLAME_BLOCK + FLAME_BLOCK // 2)
+            if mask_bin is not None and mask_bin.getpixel((fx, fy)) == 0:
+                continue
+            flames.append((fx, fy))
     return flames
 
 

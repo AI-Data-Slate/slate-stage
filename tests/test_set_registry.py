@@ -184,3 +184,85 @@ def test_no_set_is_not_affected_by_the_variable(
     assert registry.build_set(None, Setup("reliquary_table_left"), WORKTREE, None, opts) is None
     assert registry.build_set(None, None, WORKTREE, None, opts) is None
     assert "hooks off" not in capsys.readouterr().out
+
+
+# --- crt_glass.resolve_glass_png + glass_ref forwarding (SS-SLICE.1a) ---------------------
+
+
+def _crt_glass():
+    from sets import crt_glass
+
+    return crt_glass
+
+
+def _png(root: Path, rel: Path) -> Path:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"png")
+    return path
+
+
+def test_resolve_glass_png_defaults_to_the_committed_still(tmp_path: Path):
+    glass = _crt_glass()
+    still = _png(tmp_path, glass.STILL)
+    assert glass.resolve_glass_png({"repo_root": tmp_path, "opts": {}}) == still
+
+
+def test_resolve_glass_png_without_a_still_logs_and_returns_none(tmp_path: Path, capsys):
+    glass = _crt_glass()
+    assert glass.resolve_glass_png({"repo_root": tmp_path}) is None
+    assert "no glass built" in capsys.readouterr().out
+
+
+def test_resolve_glass_png_uses_an_explicit_relative_opts_ref(tmp_path: Path):
+    glass = _crt_glass()
+    shot = _png(tmp_path, Path("cache/slice_glass/shot2_amber.png"))
+    ctx = {"repo_root": tmp_path, "opts": {"glass_ref": "cache/slice_glass/shot2_amber.png"}}
+    assert glass.resolve_glass_png(ctx) == shot
+
+
+def test_resolve_glass_png_uses_the_setup_glass_ref_and_absolute_paths(tmp_path: Path):
+    glass = _crt_glass()
+    shot = _png(tmp_path, Path("elsewhere/shot.png"))
+    setup = types.SimpleNamespace(glass_ref=str(shot))
+    assert glass.resolve_glass_png({"repo_root": tmp_path / "other", "setup": setup}) == shot
+
+
+def test_resolve_glass_png_opts_ref_wins_over_the_setup_ref(tmp_path: Path):
+    glass = _crt_glass()
+    a = _png(tmp_path, Path("a.png"))
+    _png(tmp_path, Path("b.png"))
+    ctx = {
+        "repo_root": tmp_path,
+        "opts": {"glass_ref": "a.png"},
+        "setup": types.SimpleNamespace(glass_ref="b.png"),
+    }
+    assert glass.resolve_glass_png(ctx) == a
+
+
+def test_resolve_glass_png_missing_explicit_ref_does_not_fall_back_to_the_still(
+    tmp_path: Path, capsys
+):
+    glass = _crt_glass()
+    _png(tmp_path, glass.STILL)  # the default still exists but must not mask the broken ref
+    ctx = {"repo_root": tmp_path, "opts": {"glass_ref": "cache/missing.png"}}
+    assert glass.resolve_glass_png(ctx) is None
+    out = capsys.readouterr().out
+    assert "no glass built" in out and "missing.png" in out
+
+
+def test_build_set_forwards_the_setup_glass_ref_to_the_hooks(calls, tmp_path: Path):
+    art = _stage(tmp_path / "art")
+    setup = Setup("reliquary_v1")
+    setup.glass_ref = "cache/slice_glass/shot5_green.png"
+    registry.build_set(None, setup, tmp_path, "preview", {"art_root": art})
+    ctx = dict(calls)["crt_glass"]
+    assert ctx["setup"].glass_ref == "cache/slice_glass/shot5_green.png"
+
+
+def test_build_set_forwards_an_opts_glass_ref(calls, tmp_path: Path):
+    art = _stage(tmp_path / "art")
+    registry.build_set(
+        None, Setup("reliquary_v1"), tmp_path, "preview", {"art_root": art, "glass_ref": "g.png"}
+    )
+    assert dict(calls)["crt_glass"]["opts"]["glass_ref"] == "g.png"

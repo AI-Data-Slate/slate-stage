@@ -49,6 +49,14 @@ Blocking rules: Nine left facing right, Ferrum right facing left. See PLAN.md.
 | `camera_shift` | [float, float] (default `[0,0]`) | Lens shift in units of the frame width; +x moves the view window right, +y up |
 | `camera_fstop` | float >= 0 (default `0.0`) | f-stop; `0` turns depth of field off |
 | `camera_focus_m` | float >= 0 (default `0.0`) | Focus distance in metres; must be > 0 when `camera_fstop > 0` |
+| `cast_marks` | map actor id → placement (default `{}`) | Where each actor stands while this setup is active (see below) |
+| `glass_ref` | string \| null (default null) | Glass PNG for this setup, repo-relative or absolute; null uses the committed default still. A missing explicit path is reported, never replaced by the default |
+
+`cast_marks` placements: `position` `[x, y, z]` in metres, `scale` float `> 0` (default `1.0`,
+uniform) and `rig_variant` string \| null (wins over the cast entry's variant). The card is
+anchored so the variant's `origin_pct` (rig manifest, percent of the cut-out width/height;
+default `[50, 100]`) lands on `position`. `qa.geometry` projects marked actors from these;
+actors without a mark keep the placeholder floor card.
 
 During a `camera_moves` entry, lens and shift interpolate with the same alpha as the position;
 `camera_fstop` and `camera_focus_m` never interpolate: they come from the start setup of the
@@ -64,6 +72,7 @@ move until it ends and from the target setup afterwards (`camera_program.active_
 | `actor_id` | string | Actor performing this beat (must exist in `cast`) |
 | `actions` | object | See below |
 | `cue_ref` | string \| null (default null) | Audio cue reference |
+| `setup_id` | string \| null (default null) | Setup the camera cuts to for this beat; null uses the acting cast member's `setup_id`. Must exist in `setups` |
 
 `actions` fields (all optional):
 
@@ -127,6 +136,8 @@ JSON Schema:
 - No beat ends after the audio duration (derived from `cues.json`).
 - No mirrored asymmetric rigs.
 - `look_at` references an existing actor.
+- Every `Beat.setup_id` exists in `setups`; every `cast_marks` key is a cast actor and its
+  `rig_variant` exists in that rig's manifest `variants`.
 
 Exit code 0 on success, 1 with readable errors otherwise.
 

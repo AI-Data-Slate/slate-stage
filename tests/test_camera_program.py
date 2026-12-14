@@ -47,3 +47,15 @@ def test_interpolation_is_linear_over_move(sample):
     assert early.position[0] == pytest.approx(-1.0)
     assert late.position[0] == pytest.approx(1.0)
 
+
+
+def test_beat_setup_id_overrides_the_actor_setup(sample):
+    raw = sample.model_copy(deep=True)
+    raw.beats[0].setup_id = "right_station"  # nine_intro: nine is normally left_station
+    assert camera_state_at(raw, 0.0).setup_id == "right_station"
+    assert camera_state_at(raw, 10.0).setup_id == "left_station"  # other beats unchanged
+
+
+def test_beat_without_setup_id_keeps_the_actor_setup(sample):
+    assert all(b.setup_id is None for b in sample.beats)
+    assert camera_state_at(sample, 0.0).setup_id == "left_station"

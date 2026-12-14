@@ -25,7 +25,7 @@ from pathlib import Path
 from PIL import Image
 
 from slate_stage.qa.plate_parity import plate_crop
-from slate_stage.sets.atmosphere_math import find_flames
+from slate_stage.sets.atmosphere_math import candles_frame_mask, find_flames
 from slate_stage.sets.manifest import (
     DEFAULT_ART_ROOT,
     OPAQUE_LAYER,
@@ -56,7 +56,10 @@ def stage(manifest, masks, source: Path, dest: Path) -> list[str]:
     shutil.copy2(Path(source) / manifest.plate.path, paths["plate"])
     with Image.open(paths["plate"]) as plate:
         layers = cut_layers(plate, manifest, masks)
-        flames = find_flames(plate_crop(plate, BOXES["cog_wide"], size=(FRAME_W, FRAME_H)))
+        flames = find_flames(
+            plate_crop(plate, BOXES["cog_wide"], size=(FRAME_W, FRAME_H)),
+            mask=candles_frame_mask(layers["candles"]),
+        )
     (paths["plate"].parent / "layers").mkdir(exist_ok=True)
     for name, layer in layers.items():
         layer.save(paths[name], format="PNG")
@@ -86,7 +89,37 @@ def verify(manifest, dest: Path) -> list[str]:
     errors += [f"{paths[n]}: missing staged layer" for n in missing]
     if errors:
         return errors
-    return layer_checks(load_staged_layers(manifest, dest))
+    layers = load_staged_layers(manifest, dest)
+    errors = layer_checks(layers)
+    flames_path = paths["plate"].parent / FLAMES_FILE
+    if flames_path.is_file() and "candles" in layers:
+        errors += flame_anchor_checks(flames_path, layers["candles"])
+    return errors
+
+
+def flame_anchor_checks(flames_path: Path, candles_layer: Image.Image) -> list[str]:
+    """Errors for every ``flames.json`` anchor that is not on the ``candles`` layer alpha.
+
+    Maps each wide-frame anchor into the layer the way ``plate_crop`` scales the plate
+    (uniform ``k = w / 1920``): rows below the plate are black padding and fail too.
+    """
+    try:
+        data = json.loads(Path(flames_path).read_text(encoding="utf-8"))
+        anchors = [(float(x), float(y)) for x, y in data["flames"]]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return [f"{flames_path}: unreadable flame anchors ({exc})"]
+    w, h = candles_layer.size
+    k = w / FRAME_W
+    errors = []
+    for fx, fy in anchors:
+        px = min(w - 1, max(0, round(fx * k)))
+        py = round(fy * k)
+        if py < 0 or py >= h or candles_layer.getpixel((px, py))[3] == 0:
+            errors.append(
+                f"{flames_path}: flame anchor ({fx:g}, {fy:g}) is off the candles layer "
+                f"(layer px ({px}, {py}))"
+            )
+    return errors
 
 
 def sheet(manifest, dest: Path, out: Path) -> Path:
