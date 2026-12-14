@@ -84,6 +84,17 @@ def frame_to_world(px: float, py: float, y_m: float) -> tuple[float, float, floa
     return ((px - FRAME_W / 2) * s, y_m, STATION_Z + (FRAME_H / 2 - py) * s)
 
 
+def frame_h_m_at(camera_id: str, y_m: float) -> float:
+    """World metres spanned by the full frame height of ``camera_id`` at depth ``y_m``.
+
+    The wide frame is ``SCALE * (y + 8)`` m wide and ``FRAME_H / FRAME_W`` as tall; a
+    punch-in crop narrows it by ``crop_w / FRAME_W``. Use the actor's own ``y_m`` so
+    ``frame_to_world`` and the card scale stay locked to the same plane.
+    """
+    x0, _, x1, _ = BOXES[camera_id]
+    return SCALE * (y_m + 8.0) * (FRAME_H / FRAME_W) * ((x1 - x0) / FRAME_W)
+
+
 def layer_card(name: str) -> dict:
     """Upright card centred on the station axis that fills the wide frame."""
     y = LAYERS[name]

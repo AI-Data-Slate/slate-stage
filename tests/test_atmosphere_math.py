@@ -177,3 +177,72 @@ def test_ember_tracks_cover_a_non_multiple_duration_and_wrap_on_long_runs():
     long = am.ember_tracks(n=5, duration_s=120.0)
     assert all(-0.5 <= z <= 2.5 for track in long for *_, z in track)
     assert math.isclose(long[0][-1][0], 120.0)
+
+
+# --- candles-alpha masking (SS-SLICE.1a) -------------------------------------------------
+
+
+def _alpha_layer(rects, size=(1920, 1080)) -> Image.Image:
+    layer = Image.new("RGBA", size, (0, 0, 0, 0))
+    for rect in rects:
+        layer.paste((10, 10, 10, 255), rect)
+    return layer
+
+
+def test_candles_frame_mask_is_frame_sized_alpha_pasted_at_origin():
+    layer = _alpha_layer([(0, 0, 100, 50)], size=(688, 384))
+    mask = am.candles_frame_mask(layer)
+    assert mask.mode == "L"
+    assert mask.size == am.FRAME_SIZE
+    k = 1920 / 688
+    assert mask.getpixel((int(50 * k), int(25 * k))) == 255
+    assert mask.getpixel((int(150 * k), int(25 * k))) == 0
+    # The plate is shorter than the frame: rows below it are padding, not candles.
+    assert mask.getpixel((100, 1079)) == 0
+
+
+def test_find_flames_with_a_mask_blocks_off_mask_highlights_and_keeps_on_mask_candles():
+    image = _flame_image([(300, 700, 9, 15), (1500, 820, 9, 15)])
+    mask = Image.new("L", am.FRAME_SIZE, 0)
+    mask.paste(255, (200, 600, 400, 800))  # only the first blob is on the candles layer
+    found = am.find_flames(image, mask=mask)
+    assert len(found) == 1
+    assert abs(found[0][0] - 300) <= 6 and abs(found[0][1] - 700) <= 6
+    assert len(am.find_flames(image)) == 2  # unmasked behaviour is unchanged
+
+
+def test_find_flames_mask_resizes_other_sizes_with_nearest():
+    image = _flame_image([(300, 700, 9, 15)])
+    mask = Image.new("L", (960, 540), 0)
+    mask.paste(255, (100, 300, 200, 400))  # frame px (200..400, 600..800)
+    assert len(am.find_flames(image, mask=mask)) == 1
+
+
+def test_find_flames_mask_is_binarised_at_128():
+    image = _flame_image([(300, 700, 9, 15)])
+    faint = Image.new("L", am.FRAME_SIZE, 100)  # alpha < 128 is off the layer
+    assert am.find_flames(image, mask=faint) == []
+    solid = Image.new("L", am.FRAME_SIZE, 128)
+    assert len(am.find_flames(image, mask=solid)) == 1
+
+
+def test_find_flames_drops_centroids_outside_the_eroded_mask():
+    # One 6x12 block pair with its centroid at (297, 702). The mask edge (raw x <= 297) erodes
+    # to x <= 296: half the flame survives the multiply, but the centroid pixel is outside.
+    image = _flame_image([(297, 702, 3, 6)])
+    assert am.find_flames(image) == [(297, 702)]
+    mask = Image.new("L", am.FRAME_SIZE, 0)
+    mask.paste(255, (200, 600, 298, 800))
+    assert am.find_flames(image, mask=mask) == []
+    mask.paste(255, (200, 600, 300, 800))  # edge at 298 after erosion: centroid inside
+    assert am.find_flames(image, mask=mask) == [(297, 702)]
+
+
+def test_find_flames_erodes_the_mask_by_one_pixel():
+    image = _flame_image([(300, 700, 9, 15)])
+    # A 1 px wide column through the flame vanishes under MinFilter(3).
+    mask = Image.new("L", am.FRAME_SIZE, 0)
+    mask.paste(255, (300, 600, 301, 800))
+    assert am.find_flames(image, mask=mask) == []
+    mask.paste(255, (297, 600, 304, 800))  # 7 px wide survives (5 px after erosion)
+    assert len(am.find_flames(image, mask=mask)) == 1

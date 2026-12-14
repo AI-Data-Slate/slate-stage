@@ -106,3 +106,28 @@ def test_glass_projects_to_aired_rects():
 def test_frame_to_world_roundtrip():
     p = rm.frame_to_world(500.0, 300.0, 0.6)
     assert _project("cog_wide", p) == pytest.approx((500.0, 300.0), abs=1e-6)
+
+
+def test_frame_h_m_at_is_the_wide_frame_height_in_metres_at_depth_y():
+    # cog_wide: SCALE * (y + 8) * 1080 / 1920 metres of world per frame height.
+    assert rm.frame_h_m_at("cog_wide", 0.0) == pytest.approx(0.72 * 8.0 * 1080 / 1920)
+    assert rm.frame_h_m_at("cog_wide", 0.6) == pytest.approx(0.72 * 8.6 * 1080 / 1920)
+
+
+def test_frame_h_m_at_shrinks_with_the_punch_in_crop_width():
+    wide = rm.frame_h_m_at("cog_wide", 0.08)
+    for camera, box in rm.BOXES.items():
+        ratio = (box[2] - box[0]) / rm.FRAME_W
+        assert rm.frame_h_m_at(camera, 0.08) == pytest.approx(wide * ratio)
+
+
+def test_frame_h_m_at_agrees_with_frame_to_world_vertical_extent():
+    for y in (-0.4, 0.0, 0.08):
+        top = rm.frame_to_world(0, 0, y)[2]
+        bottom = rm.frame_to_world(0, rm.FRAME_H, y)[2]
+        assert top - bottom == pytest.approx(rm.frame_h_m_at("cog_wide", y))
+
+
+def test_frame_h_m_at_rejects_unknown_cameras():
+    with pytest.raises(KeyError):
+        rm.frame_h_m_at("nope", 0.0)

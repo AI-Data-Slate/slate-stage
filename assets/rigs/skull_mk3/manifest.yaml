@@ -16,6 +16,7 @@ variants:
   r045:
     png: assets/skull_mk3/R045.png
     rig_json: assets/skull_mk3/rig_R045.json
+    origin_pct: [46.0, 28.97]  # points.feet (nine.py)
 # Polygons in rig-percent units. Optic from rig_R045.json points.optic +
 # emitters[0].sigma; cranium candle hand-placed over the top hatch in R045.png.
 # Never mirror: only the R045 view exists and the optic would change eyes.

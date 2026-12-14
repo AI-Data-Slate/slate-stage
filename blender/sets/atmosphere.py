@@ -123,11 +123,18 @@ def _load_anchors(ctx: dict) -> list[tuple[float, float]]:
         from PIL import Image
 
         from slate_stage.qa.plate_parity import plate_crop
-        from slate_stage.sets.atmosphere_math import find_flames
+        from slate_stage.sets.atmosphere_math import candles_frame_mask, find_flames
         from slate_stage.sets.reliquary_math import BOXES, FRAME_H, FRAME_W
 
+        mask = None
+        candles_png = base / "layers" / "candles.png"
+        if candles_png.is_file():
+            with Image.open(candles_png) as candles:
+                mask = candles_frame_mask(candles.convert("RGBA"))
         with Image.open(base / "plate.png") as plate:
-            found = find_flames(plate_crop(plate, BOXES["cog_wide"], size=(FRAME_W, FRAME_H)))
+            found = find_flames(
+                plate_crop(plate, BOXES["cog_wide"], size=(FRAME_W, FRAME_H)), mask=mask
+            )
         _log(f"flames.json missing under {base}; found {len(found)} flames on the plate")
         return [(float(x), float(y)) for x, y in found]
     except Exception as exc:  # noqa: BLE001 - never fail a render over missing art

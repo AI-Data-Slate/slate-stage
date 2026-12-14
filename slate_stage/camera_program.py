@@ -85,6 +85,8 @@ def _beat_setup_id(scene: Scene, t: float) -> str | None:
                 break
     if beat is None:
         return None
+    if beat.setup_id:
+        return beat.setup_id
     for actor in scene.cast:
         if actor.id == beat.actor_id:
             return actor.setup_id

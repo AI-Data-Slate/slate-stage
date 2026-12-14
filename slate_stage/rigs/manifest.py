@@ -39,6 +39,10 @@ class Variant(BaseModel):
 
     png: str = Field(min_length=1)
     rig_json: str = Field(min_length=1)
+    origin_pct: tuple[float, float] = Field(
+        default=(50.0, 100.0),
+        description="Card point (x of width, y of height, percent) placed on a cast mark",
+    )
 
 
 class Emitter(BaseModel):
