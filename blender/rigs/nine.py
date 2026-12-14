@@ -542,6 +542,14 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
         with contextlib.suppress(TypeError):
             root_obj["nine_base_z"] = base_z
     base_z = float(base_z)
+    # Same pattern for scale: a staged cast mark sets root.scale once; the push
+    # channel multiplies it instead of replacing it (and never compounds).
+    base_scale = root_obj.get("nine_base_scale")
+    if base_scale is None:
+        base_scale = tuple(float(v) for v in root_obj.scale)
+        with contextlib.suppress(TypeError):
+            root_obj["nine_base_scale"] = base_scale
+    sx, sy, sz = (float(v) for v in base_scale)
     for video_frame in frames:
         render_frame = video_frame - start_frame + 1
         pose = pose_for_frame(plan, start_frame, render_frame, gain=gain)
@@ -549,7 +557,8 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
         # axis. Rotating about Z would yaw them edge-on (foreshortening).
         root_obj.location.z = base_z + pose.hover
         root_obj.rotation_euler.y = pose.tilt_deg * 3.141592653589793 / 180.0
-        root_obj.scale = scale_from_push(pose.push)
+        px, py, pz = scale_from_push(pose.push)
+        root_obj.scale = (sx * px, sy * py, sz * pz)
         for path in ("location", "rotation_euler", "scale"):
             root_obj.keyframe_insert(data_path=path, frame=render_frame)
         if arm is not None:
