@@ -173,3 +173,75 @@ def test_framing_flag_is_intact_with_aspect(tmp_path):
     img = tmp_path / "p.png"
     portrait_frame().save(img)
     assert main(["--image", str(img), "--framing", "wide", "--aspect", "9:16"]) == 0
+
+
+def _cli(tmp_path, safe, *extra):
+    import json as _json
+
+    img = tmp_path / "f.png"
+    Image.new("RGB", (1080, 1920), (90, 90, 100)).save(img)
+    d = ImageDraw.Draw(Image.open(img))  # noqa: F841 - plain gray frame passes the luma gate
+    frame = Image.new("RGB", (1080, 1920), (90, 90, 100))
+    ImageDraw.Draw(frame).rectangle([100, 100, 900, 1800], fill=(250, 250, 250))
+    frame.save(img)
+    sb = tmp_path / "sb.json"
+    sb.write_text(_json.dumps(safe))
+    return main(["--image", str(img), "--aspect", "9:16", "--safe-boxes", str(sb), *extra])
+
+
+def _box(label, x0, y0, x1, y1):
+    return {"label": label, "x0": x0, "y0": y0, "x1": x1, "y1": y1}
+
+
+def test_safe_boxes_alone_enforce_reported_actor_boxes(tmp_path):
+    ok = {
+        "glass": [_box("glass", 100, 300, 900, 900)],
+        "actor_boxes": [_box("nine", 120, 1000, 500, 1500), _box("ferrum", 540, 1000, 900, 1500)],
+    }
+    assert _cli(tmp_path, ok) == 0
+    out_of_safe = {**ok, "actor_boxes": [_box("nine", 32, 921, 528, 1988)]}
+    assert _cli(tmp_path, out_of_safe) == 1  # no separate cast input needed
+    touching = {
+        **ok,
+        "actor_boxes": [_box("nine", 120, 1000, 500, 1500), _box("ferrum", 400, 1000, 900, 1500)],
+    }
+    assert _cli(tmp_path, touching) == 1  # cast intersect
+    on_glass = {**ok, "actor_boxes": [_box("ferrum", 361, 600, 900, 1200)]}
+    assert _cli(tmp_path, on_glass) == 1  # cast over the Glass
+
+
+def test_malformed_safe_boxes_are_bad_input_not_a_crash(tmp_path):
+    for bad in (
+        {},
+        [],
+        {"glass": []},
+        {"glass": [{"x0": "a"}]},
+        {"glass": [_box("g", True, 0, 1, 1)]},
+        {"actor_boxes": "x"},
+        "nope",
+        {"glass": [{"x0": 0, "y0": 0, "x1": None, "y1": 1}]},
+    ):
+        assert _cli(tmp_path, bad) == 2, bad
+
+
+def test_punchin_still_checks_supplied_glass_bounds(tmp_path):
+    inside = {"glass": [_box("glass", 100, 300, 900, 900)]}
+    assert (
+        _cli(tmp_path, inside, "--framing", "punchin", "--boxes", _write(tmp_path, inside["glass"]))
+        == 0
+    )
+    outside = {"glass": [_box("glass", -50, 300, 900, 900)]}
+    assert (
+        _cli(
+            tmp_path, outside, "--framing", "punchin", "--boxes", _write(tmp_path, inside["glass"])
+        )
+        == 1
+    )
+
+
+def _write(tmp_path, boxes):
+    import json as _json
+
+    p = tmp_path / "boxes.json"
+    p.write_text(_json.dumps(boxes))
+    return str(p)

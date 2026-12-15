@@ -2,13 +2,21 @@
 
     python -m slate_stage.tools.stage_build --scene scenes/ep09_s02.yaml --out out/ep09
         [--target mbp+gaming|mbp|gaming|colab] [--profile show] [--resolution WxH]
-        [--no-audio] [--dry-run] [--resume] [--jobs N] [--repo .]
+        [--dry-run] [--resume] [--jobs N] [--repo .]
     python -m slate_stage.tools.stage_build --merge-qa OUT_DIR [--json PATH]
 
 The control host only talks to ``media-run run --target <host> --dir <repo>`` (see ``dispatch``).
-Each shot renders into ``<out>/.stage/shot_N`` and is renamed to ``<out>/shots/shot_N`` only after
-the host reported success and the frame count matches, so a failed shot never touches a prior valid
-output. ``--resume`` skips shots whose ``shot_N/.receipt.json`` still matches the plan.
+Shots are the setup segments of the scene's resolved camera, laid on one global sample timeline
+(``transitions``: a cut is where the rendered pose or owning setup jumps, mapped to the first
+sample at or after it), so a job never straddles a set/cast change and same-setup beats stay
+together. Each shot renders into ``<out>/.stage/shot_N`` and is renamed to
+``<out>/shots/shot_N`` only after the host reported success and the complete canonical frame
+sequence verifies, so a failed shot never touches a prior valid output. ``--resume`` skips shots
+whose ``.receipt.json`` matches the plan *and* the effective render inputs (scene, Glass, cues,
+performance, profile, resolution) and whose frames still verify.
+
+Audio is not a step of this tool (``--no-audio`` is accepted for compatibility and changes
+nothing); ``short_scene`` writes an empty ``performance.json`` that a separate audio step fills.
 
 Exit 0 ok, 1 render/QA failure, 2 bad input or budget refusal (nothing dispatched).
 """
@@ -16,12 +24,17 @@ Exit 0 ok, 1 render/QA failure, 2 bad input or budget refusal (nothing dispatche
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -31,9 +44,16 @@ from slate_stage.tools import dispatch
 HOSTS = ("mbp", "gaming")
 HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34}
 COLAB_CU_PER_FRAME = 0.002  # planning estimate only; colab is dry-run/mocked in this repo
-SYNC_FILES = ["slate_stage", "blender", "tools", "scenes", "assets"]
+# Same contract as slice_render.SYNC_FILES: render_scene.py imports bench/batch.py and the set,
+# rig and Glass art live under cache/. Entries missing from the checkout are not synced.
+SYNC_FILES = [
+    "slate_stage", "blender", "tools", "bench", "assets", "scenes",
+    "cache/set_art", "cache/rig_art", "cache/slice_glass",
+]  # fmt: skip
 RECEIPT = ".receipt.json"
+FRESH_SLACK_S = 120.0  # clock-skew allowance for frames pulled back from a worker
 WALL_SEMANTICS = "blender_wall_s = sum of per-shot render subprocess durations (CPU-seconds-like)"
+_FRAME_NAME_RE = re.compile(r"preview(\d{4})\.png", re.ASCII)
 
 
 class StageJob(dispatch.Job):
@@ -69,25 +89,107 @@ def parse_resolution(text: str | None, default: tuple[int, int]) -> tuple[int, i
     return w, h
 
 
+# --- path confinement --------------------------------------------------------------------------
+
+
+def confine(repo: Path, p: Path | str, what: str) -> str:
+    """Repo-relative form of ``p``: no ``..``, inside ``repo`` and no symlink on the way down."""
+    q = Path(p)
+    full = q if q.is_absolute() else repo / q
+    if ".." in full.parts:
+        raise BuildError(f"{what} {str(p)!r}: '..' is not allowed", 2)
+    full = Path(os.path.normpath(full))
+    try:
+        rel = full.relative_to(repo)
+    except ValueError:
+        raise BuildError(f"{what} {str(p)!r} is not under the repo {repo}", 2) from None
+    cur = repo
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise BuildError(f"{what} {str(p)!r}: {cur} is a symlink", 2)
+    return rel.as_posix()
+
+
+# --- planning ----------------------------------------------------------------------------------
+
+
 def plan_shots(scene, out_rel: str) -> list[StageJob]:
-    """One shot per beat, tiling the timeline; the caller asserts ``sum(frames) == nf``."""
-    shots = []
-    fps = scene.meta.fps
+    """Setup segments on one global sample timeline starting at t=0 (leading gaps included).
+
+    Boundaries are the resolved camera's cuts (``transitions.camera_cuts``) mapped with
+    ``cut_sample_index``; simultaneous or overlapping beats just share a segment. The frame count
+    is the number of samples before the scene end (``first_sample_index``), so ``sum(frames)``
+    is the whole scene.
+    """
+    from slate_stage.camera_program import active_setup
+    from slate_stage.transitions import camera_cuts, cut_sample_index, first_sample_index
+
     beats = list(scene.beats)
-    # Shots tile the timeline: each runs to the next beat's start, so gaps between beats are
-    # rendered (as the previous shot's tail) and sum(frames) == the scene's frame count.
-    edges = [round(x.t_start * fps) for x in beats] + [round(beats[-1].t_end * fps)]
-    for i, beat in enumerate(beats, 1):
-        frames = edges[i] - edges[i - 1]
-        if frames < 1:
-            raise BuildError(f"beat {beat.id!r} has no frames", 2)
+    if not beats:
+        raise BuildError("scene has no beats", 2)
+    fps = scene.meta.fps
+    ends = [b.t_end for b in beats] + [m.t_end for m in getattr(scene, "camera_moves", [])]
+    nf = first_sample_index(max(ends), fps)
+    if nf < 1:
+        raise BuildError("scene has no frames", 2)
+    starts = {0}
+    for cut in camera_cuts(scene):
+        n = cut_sample_index(scene, cut, fps)
+        if 0 < n < nf:
+            starts.add(n)
+    order = sorted(starts)
+    shots: list[StageJob] = []
+    for i, n0 in enumerate(order, 1):
+        n1 = order[i] if i < len(order) else nf
+        t0 = n0 / fps
+        owner = active_setup(scene, t0)
+        beat = next((b for b in beats if b.t_start <= t0 + 1e-9 < b.t_end), None)
         shots.append({
-            "shot": i, "beat_id": beat.id, "setup_id": beat.setup_id or "",
-            "frames": frames, "t_start": float(beat.t_start),
+            "shot": i, "beat_id": beat.id if beat else "",
+            "setup_id": owner.id if owner is not None else "",
+            "frames": n1 - n0, "t_start": float(t0),
             "rel_dir": f"{out_rel}/.stage/shot_{i}",
             "final_rel": f"{out_rel}/shots/shot_{i}",
         })  # fmt: skip
     return shots
+
+
+# --- argv / sync -------------------------------------------------------------------------------
+
+
+def _resolve_in_repo(repo: Path, ref: str, base: Path) -> Path | None:
+    p = Path(ref)
+    p = p if p.is_absolute() else base / p
+    try:
+        p.resolve().relative_to(repo)
+    except ValueError:
+        return None
+    return p
+
+
+def input_files(repo: Path, scene_file: Path, scene) -> list[Path]:
+    """Scene-specific inputs a render reads: the scene, its Glass PNGs, cues and performance."""
+    files = [scene_file]
+    for s in getattr(scene, "setups", []):
+        if s.glass_ref:
+            p = _resolve_in_repo(repo, s.glass_ref, repo)
+            if p is not None:
+                files.append(p)
+    audio = getattr(scene, "audio", None)
+    if audio is not None and getattr(audio, "cues_ref", None):
+        files.append(scene_file.parent / audio.cues_ref)
+    files.append(scene_file.parent / "performance.json")
+    return files
+
+
+def sync_list(repo: Path, extra: list[Path] | None = None) -> list[str]:
+    out: list[str] = []
+    rels = [e.resolve().relative_to(repo).as_posix() for e in extra or []]
+    for item in [*SYNC_FILES, *rels]:
+        if item not in out and (repo / item).exists():
+            out.append(item)
+    return out
 
 
 def render_cmd(
@@ -101,60 +203,151 @@ def render_cmd(
 
 
 def job_argv(
-    host: str, job: StageJob, repo: Path, scene_rel: str, profile: str, res, media_run=None
+    host: str,
+    job: StageJob,
+    repo: Path,
+    scene_rel: str,
+    profile: str,
+    res,
+    media_run=None,
+    sync=None,
 ) -> list[str]:
-    flags = dispatch.render_flags(host, job, sync=SYNC_FILES)
+    flags = dispatch.render_flags(host, job, sync=SYNC_FILES if sync is None else sync)
     cmd = render_cmd(host, job, scene_rel, profile, res)
     return dispatch.media_argv(host, repo, *flags, cmd=cmd, media_run=media_run)
+
+
+def preflight_sites(runner: Callable, hosts: list[str], repo: Path, media_run=None) -> None:
+    """Prepare Blender's site-packages once per host (``render_scene.py --site-only``)."""
+    for host in hosts:
+        cmd = ["python", "tools/render_scene.py", host, "--site-only"]
+        argv = dispatch.media_argv(
+            host, repo, "--sync", "tools", "--sync", "bench", cmd=cmd, media_run=media_run
+        )
+        res = runner(argv, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise BuildError(
+                f"site preflight failed on {host}: {getattr(res, 'stderr', '') or res.returncode}",
+                2,
+            )
+
+
+# --- receipts / frames -------------------------------------------------------------------------
+
+
+def inputs_digest(repo: Path, scene_file: Path, scene, profile: str, res) -> str:
+    """Hash of everything a render depends on besides the job's own frames/start."""
+    h = hashlib.sha256()
+    h.update(json.dumps([profile, list(res), scene.meta.fps]).encode())
+    for p in input_files(repo, scene_file, scene):
+        h.update(b"\0" + p.name.encode())
+        try:
+            h.update(p.read_bytes())
+        except OSError:
+            h.update(b"<missing>")
+    return h.hexdigest()
+
+
+def check_frames(d: Path, n: int, fresh_after: float | None = None) -> str | None:
+    """None if ``d`` holds exactly previewNNNN.png for 1..n (regular, non-empty, fresh)."""
+    if d.is_symlink() or not d.is_dir():
+        return f"{d} is not a directory"
+    found: dict[int, Path] = {}
+    for p in sorted(d.iterdir()):
+        if not p.name.startswith("preview"):
+            continue
+        m = _FRAME_NAME_RE.fullmatch(p.name)
+        if not m or p.is_symlink() or not p.is_file():
+            return f"non-canonical frame entry {p.name!r}"
+        found[int(m.group(1))] = p
+    if len(found) != n:
+        return f"{len(found)} frames rendered, plan says {n}"
+    if set(found) != set(range(1, n + 1)):
+        return f"frame numbering is not 1..{n}"
+    for idx, p in found.items():
+        st = p.stat()
+        if st.st_size == 0:
+            return f"frame {idx} is empty"
+        if fresh_after is not None and st.st_mtime < fresh_after - FRESH_SLACK_S:
+            return f"frame {idx} is stale (older than this dispatch)"
+    return None
 
 
 def _count_frames(d: Path) -> int:
     return len(list(d.glob("preview*.png"))) if d.is_dir() else 0
 
 
-def receipt_ok(final: Path, job: StageJob) -> bool:
+def receipt_ok(final: Path, job: StageJob, digest: str | None = None) -> bool:
     try:
         rec = json.loads((final / RECEIPT).read_text())
     except (OSError, ValueError):
         return False
     return (
-        rec.get("frames") == job["frames"]
+        isinstance(rec, dict)
+        and rec.get("frames") == job["frames"]
         and rec.get("start") == dispatch.start_of(job)
-        and _count_frames(final) == job["frames"]
+        and (digest is None or rec.get("digest") == digest)
+        and check_frames(final, job["frames"]) is None
     )
 
 
-def promote(stage: Path, final: Path, job: StageJob) -> None:
+def _parked(final: Path) -> Path:
+    return final.with_name(final.name + ".prev")
+
+
+def recover_parked(final: Path) -> None:
+    """Finish or undo an interrupted swap: a parked previous output without a final is restored;
+    next to a final it is stale (the new output landed) and is dropped."""
+    parked = _parked(final)
+    if not (parked.exists() or parked.is_symlink()):
+        return
+    if not (final.exists() or final.is_symlink()):
+        parked.rename(final)
+    else:
+        _remove(parked)
+
+
+def _remove(p: Path) -> None:
+    if p.is_symlink() or p.is_file():
+        p.unlink()
+    elif p.exists():
+        shutil.rmtree(p)
+
+
+def promote(
+    stage: Path, final: Path, job: StageJob, digest: str = "", fresh_after: float | None = None
+) -> None:
     """Stage -> final. The previous valid output is parked and restored if the swap fails."""
-    n = _count_frames(stage)
-    if n != job["frames"]:
-        raise BuildError(f"shot_{job['shot']}: {n} frames rendered, plan says {job['frames']}")
+    problem = check_frames(stage, job["frames"], fresh_after)
+    if problem:
+        raise BuildError(f"shot_{job['shot']}: {problem}")
     (stage / RECEIPT).write_text(
-        json.dumps({"frames": job["frames"], "start": dispatch.start_of(job)})
+        json.dumps({"frames": job["frames"], "start": dispatch.start_of(job), "digest": digest})
     )
     final.parent.mkdir(parents=True, exist_ok=True)
-    parked = final.with_name(final.name + ".prev")
-    if parked.exists():
-        shutil.rmtree(parked)
-    if final.exists():
+    recover_parked(final)  # secure any interrupted previous swap before touching anything
+    parked = _parked(final)
+    if final.exists() or final.is_symlink():
         final.rename(parked)
     try:
         stage.rename(final)
-    except OSError:
-        if parked.exists():
+    except BaseException:
+        if parked.exists() and not final.exists():
             parked.rename(final)
         raise
-    if parked.exists():
-        shutil.rmtree(parked)
+    with contextlib.suppress(OSError):  # new output is in place; recover_parked retries later
+        _remove(parked)
 
 
 def discard_stage(stage: Path) -> None:
-    if stage.exists():
-        shutil.rmtree(stage)
+    _remove(stage)
 
 
 def estimate_cu(shots: list[StageJob]) -> float:
     return round(sum(s["frames"] for s in shots) * COLAB_CU_PER_FRAME, 6)
+
+
+# --- pool --------------------------------------------------------------------------------------
 
 
 def run_pool(
@@ -168,43 +361,70 @@ def run_pool(
     *,
     jobs: int = 0,
     media_run=None,
+    digest: str = "",
+    sync=None,
 ) -> tuple[dict[str, float], dict[int, float], list[str]]:
-    """Hosts run concurrently (``jobs`` caps how many), each host's queue strictly in order."""
+    """Hosts run concurrently (``jobs`` caps how many), each host's queue strictly in order.
+
+    Every failure of a worker, however it arises, ends up in the returned error list.
+    """
     errors: list[str] = []
     host_wall: dict[str, float] = {}
     shot_wall: dict[int, float] = {}
     lock = threading.Lock()
     gate = threading.Semaphore(jobs if jobs > 0 else max(1, len(queues)))
 
+    def note(msg: str) -> None:
+        with lock:
+            errors.append(msg)
+
+    def quiet_discard(stage: Path, tag: str) -> None:
+        try:
+            discard_stage(stage)
+        except OSError as exc:
+            note(f"{tag}: could not clean {stage}: {exc}")
+
+    def one(host: str, job: StageJob) -> bool:
+        tag = f"{host} shot_{job['shot']}"
+        stage = repo / job["rel_dir"]
+        t0 = time.monotonic()
+        wall0 = time.time()
+        try:
+            discard_stage(stage)  # a stale half-render (or a file squatting there)
+            argv = job_argv(host, job, repo, scene_rel, profile, res, media_run, sync)
+            rc, _, _ = dispatch.dispatch_host(runner, host, [job], lambda h, j, a=argv: a)
+        except BaseException as exc:  # noqa: BLE001 - a dying worker must fail the run
+            rc, msg = 1, f"{tag}: {type(exc).__name__}: {exc}"
+        else:
+            msg = f"{tag}: exit {rc}"
+        dt = time.monotonic() - t0
+        with lock:
+            shot_wall[job["shot"]] = dt
+            host_wall[host] = host_wall.get(host, 0.0) + dt
+        if rc != 0:
+            note(msg)
+            quiet_discard(stage, tag)
+            return False
+        try:
+            promote(stage, repo / job["final_rel"], job, digest, wall0)
+        except BaseException as exc:  # noqa: BLE001
+            note(
+                f"{tag}: {exc}"
+                if isinstance(exc, BuildError)
+                else f"{tag}: {type(exc).__name__}: {exc}"
+            )
+            quiet_discard(stage, tag)
+            return False
+        return True
+
     def work(host: str, queue: list[StageJob]) -> None:
-        with gate:
-            for job in queue:
-                stage = repo / job["rel_dir"]
-                discard_stage(stage)  # a stale half-render from a crashed run
-                argv = job_argv(host, job, repo, scene_rel, profile, res, media_run)
-                t0 = time.monotonic()
-                try:
-                    rc, _, _ = dispatch.dispatch_host(runner, host, [job], lambda h, j, a=argv: a)
-                except BaseException as exc:  # noqa: BLE001 - a dying thread must fail the run
-                    rc, msg = 1, f"{host}: {type(exc).__name__}: {exc}"
-                else:
-                    msg = f"{host} shot_{job['shot']}: exit {rc}"
-                dt = time.monotonic() - t0
-                with lock:
-                    shot_wall[job["shot"]] = dt
-                    host_wall[host] = host_wall.get(host, 0.0) + dt
-                if rc != 0:
-                    discard_stage(stage)
-                    with lock:
-                        errors.append(msg)
-                    return  # later shots of this host stay queued for --resume
-                try:
-                    promote(stage, repo / job["final_rel"], job)
-                except (BuildError, OSError) as exc:
-                    discard_stage(stage)
-                    with lock:
-                        errors.append(f"{host} shot_{job['shot']}: {exc}")
-                    return
+        try:
+            with gate:
+                for job in queue:
+                    if not one(host, job):
+                        return  # later shots of this host stay queued for --resume
+        except BaseException as exc:  # noqa: BLE001
+            note(f"{host}: {type(exc).__name__}: {exc}")
 
     threads = [threading.Thread(target=work, args=(h, q)) for h, q in queues.items() if q]
     for t in threads:
@@ -214,11 +434,33 @@ def run_pool(
     return host_wall, shot_wall, errors
 
 
-def write_metrics(out: Path, shots: list[StageJob], shot_wall: dict[int, float], host_wall) -> dict:
-    nf = sum(s["frames"] for s in shots)
+# --- metrics / QA ------------------------------------------------------------------------------
+
+
+def write_metrics(
+    out: Path,
+    shots: list[StageJob],
+    shot_wall: dict[int, float],
+    host_wall,
+    *,
+    success: bool = True,
+    errors=(),
+    failed: frozenset[int] = frozenset(),
+    run_id: str = "",
+) -> dict:
+    """Metrics of *this* build: ``frames`` counts what was rendered now, ``success`` is the run."""
+    planned = sum(s["frames"] for s in shots)
+    ran = [s for s in shots if s["shot"] in shot_wall and s["shot"] not in failed]
+    nf = sum(s["frames"] for s in ran)
     blender = round(sum(shot_wall.values()), 6)
     data = {
+        "success": bool(success),
+        "run_id": run_id or uuid.uuid4().hex,
         "frames": nf,
+        "planned_frames": planned,
+        "shots_rendered": len(ran),
+        "shots_planned": len(shots),
+        "errors": [str(e) for e in errors],
         "blender_wall_s": blender,
         "sec_per_frame": round(blender / nf, 6) if nf else 0.0,
         "host_wall_s": {h: round(v, 6) for h, v in sorted(host_wall.items())},
@@ -228,73 +470,102 @@ def write_metrics(out: Path, shots: list[StageJob], shot_wall: dict[int, float],
     return data
 
 
+def _int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def merge_qa(out: Path, extra_json: Path | None = None) -> tuple[int, dict]:
-    """Merge render_metrics.json + qa_*.json into OUT_DIR/qa.json; exit 1 on any failure."""
+    """Merge render_metrics.json + qa_*.json into OUT_DIR/qa.json; exit 1 on any failure.
+
+    Fails closed and always persists the verdict: a missing/unreadable/failed render, a receipt
+    that is unreadable, malformed, not ``passed: true`` or older than the metrics (a previous
+    build's) all produce a failing ``qa.json`` instead of leaving an old green one behind.
+    """
     metrics = out / "render_metrics.json"
-    if not metrics.is_file():
-        raise BuildError(f"{metrics} missing: nothing to merge", 2)
+    reasons: list[str] = []
+    render: object = None
     try:
         render = json.loads(metrics.read_text())
+    except OSError as exc:
+        reasons.append(f"{metrics.name}: {exc.strerror or exc}")
     except ValueError as exc:
-        raise BuildError(f"{metrics}: {exc}", 2) from None
+        reasons.append(f"{metrics.name}: {exc}")
+    if render is not None:
+        if not isinstance(render, dict):
+            reasons.append("render_metrics.json: not an object")
+        else:
+            if render.get("success") is not True:
+                reasons.append("render did not succeed")
+            frames = render.get("frames")
+            if not _int(frames) or frames < 1 or frames != render.get("planned_frames"):
+                reasons.append(
+                    f"render covers {frames!r} of {render.get('planned_frames')!r} frames"
+                )
+    try:
+        mtime = metrics.stat().st_mtime
+    except OSError:
+        mtime = None
     checks: dict[str, dict] = {}
     for p in sorted(out.glob("qa_*.json")):
         try:
             d = json.loads(p.read_text())
-        except ValueError:
+            fresh = mtime is None or p.stat().st_mtime >= mtime
+        except (OSError, ValueError):
             checks[p.stem] = {"passed": False, "reasons": ["unreadable receipt"]}
             continue
         if not isinstance(d, dict):
             checks[p.stem] = {"passed": False, "reasons": ["malformed receipt"]}
             continue
-        ok = d.get("passed") is True
-        checks[p.stem] = {"passed": ok, "reasons": [] if ok else d.get("reasons") or ["failed"]}
-    passed = bool(checks) and all(c["passed"] for c in checks.values())
-    verdict = {"passed": passed, "checks": checks, "render": render}
+        ok = d.get("passed") is True and fresh
+        why = [] if ok else (d.get("reasons") or ["failed"])
+        if not fresh:
+            why = ["stale: older than render_metrics.json"]
+        checks[p.stem] = {"passed": ok, "reasons": why}
     if not checks:
-        verdict["reasons"] = ["no qa_*.json receipts found"]
+        reasons.append("no qa_*.json receipts found")
+    passed = not reasons and all(c["passed"] for c in checks.values())
+    verdict: dict = {"passed": passed, "checks": checks, "render": render}
+    if reasons:
+        verdict["reasons"] = reasons
     text = json.dumps(verdict, indent=2) + "\n"
-    (out / "qa.json").write_text(text)
-    if extra_json:
-        extra_json.write_text(text)
+    try:
+        (out / "qa.json").write_text(text)
+        if extra_json:
+            extra_json.write_text(text)
+    except OSError as exc:
+        raise BuildError(f"cannot write the verdict: {exc}", 2) from None
+    if render is None and not metrics.exists():
+        raise BuildError(f"{metrics} missing: nothing to merge", 2)
     return (0 if passed else 1), verdict
 
 
-def build_plan(args, scene, repo: Path) -> dict:
-    out_rel = _rel(args.out, repo)
+def clear_stale_qa(out: Path) -> None:
+    """A new build invalidates the previous build's QA receipts and verdict."""
+    for p in [out / "qa.json", *out.glob("qa_*.json")]:
+        if p.is_file() or p.is_symlink():
+            p.unlink()
+
+
+def build_plan(args, scene, repo: Path, scene_rel: str, out_rel: str, sync=None) -> dict:
     res = parse_resolution(args.resolution, tuple(scene.meta.resolution))
     targets = parse_target(args.target)
     shots = plan_shots(scene, out_rel)
     nf = sum(s["frames"] for s in shots)
-    expect = round((scene.beats[-1].t_end - scene.beats[0].t_start) * scene.meta.fps)
-    if nf != expect:
-        raise BuildError(f"shot frames {nf} != scene frames {expect}", 2)
     est = estimate_cu(shots)
     hosts = [h for h in targets if h != "colab"]
     queues = dispatch.lpt_assign(shots, hosts, HOST_SEC_PER_FRAME) if hosts else {}
     first = next((j for q in queues.values() for j in q), None)
     host0 = next(iter(queues), "")
-    sample = (
-        job_argv(host0, first, repo, _rel(args.scene, repo), args.profile, res) if first else []
-    )
+    sample = job_argv(host0, first, repo, scene_rel, args.profile, res, sync=sync) if first else []
     return {
         "scene": str(args.scene), "out_dir": str(args.out), "profile": args.profile,
         "target": args.target, "resolution": list(res), "shots": shots, "frames": nf,
-        "steps": ["plan", "budget", "render", "promote", "metrics"]
-        + ([] if args.no_audio else ["audio"]),
+        "steps": ["plan", "budget", "render", "promote", "metrics"],
         "est_colab_cu": est if "colab" in targets else 0.0,
         "dir": str(repo), "cmd": sample,
         "actual_cu_spent": 0.0, "est_cu": est, "probed": False,
         "queues": {h: [j["shot"] for j in q] for h, q in queues.items()},
     }  # fmt: skip
-
-
-def _rel(p: Path, repo: Path) -> str:
-    p = Path(p)
-    try:
-        return str(p.resolve().relative_to(repo.resolve())) if p.is_absolute() else str(p)
-    except ValueError:
-        raise BuildError(f"{p} is not under the repo {repo}", 2) from None
 
 
 def _real_runner(argv, **kw):
@@ -310,7 +581,10 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
     p.add_argument("--target", default="mbp+gaming")
     p.add_argument("--profile", default="show", choices=("preview", "show", "hero"))
     p.add_argument("--resolution", default=None, metavar="WxH")
-    p.add_argument("--no-audio", action="store_true")
+    p.add_argument(
+        "--no-audio", action="store_true",
+        help="accepted for compatibility; stage_build has no audio step, so it changes nothing",
+    )  # fmt: skip
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--jobs", type=int, default=0, help="max hosts rendering at once (0 = all)")
@@ -328,17 +602,31 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
             return code
         if not args.scene or not args.out:
             raise BuildError("--scene and --out are required", 2)
-        from slate_stage.validate import load_scene
+        from slate_stage.validate import load_scene, validate_semantics
 
         repo = args.repo.resolve()
-        scene, errors = load_scene(args.scene if args.scene.is_absolute() else repo / args.scene)
+        scene_rel = confine(repo, args.scene, "--scene")
+        out_rel = confine(repo, args.out, "--out")
+        if out_rel == ".":
+            raise BuildError("--out must be a directory below the repo", 2)
+        scene_file = repo / scene_rel
+        scene, errors = load_scene(scene_file)
+        if scene is not None and not errors:
+            errors = validate_semantics(scene, scene_file)
         if errors or scene is None:
             raise BuildError("\n".join(errors) or "scene failed to load", 2)
-        plan = build_plan(args, scene, repo)
+        sync = sync_list(repo, [f for f in input_files(repo, scene_file, scene) if f.exists()])
+        plan = build_plan(args, scene, repo, scene_rel, out_rel, sync)
+        for s in plan["shots"]:
+            confine(repo, s["rel_dir"], "stage path")
+            confine(repo, s["final_rel"], "shot path")
+            confine(repo, s["final_rel"] + ".prev", "parked path")
         targets = parse_target(args.target)
         if "colab" in targets:
             try:
-                budget.check_colab(budget.current_month(), plan["est_cu"])
+                budget.check_colab(
+                    budget.current_month(), plan["est_cu"], path=repo / "budget" / "colab.jsonl"
+                )
             except budget.BudgetError as exc:
                 raise BuildError(str(exc), 2) from None
             if not args.dry_run:
@@ -346,26 +634,45 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
         if args.dry_run:
             print(json.dumps({k: v for k, v in plan.items() if k != "queues"}, indent=2))
             return 0
-        out = (repo / args.out).resolve() if not args.out.is_absolute() else args.out
+        res = tuple(plan["resolution"])
+        digest = inputs_digest(repo, scene_file, scene, args.profile, res)
+        out = repo / out_rel
         out.mkdir(parents=True, exist_ok=True)
+        for s in plan["shots"]:
+            recover_parked(repo / s["final_rel"])  # an interrupted swap never loses an output
         todo = [
             s for s in plan["shots"]
-            if not (args.resume and receipt_ok(repo / s["final_rel"], s))
+            if not (args.resume and receipt_ok(repo / s["final_rel"], s, digest))
         ]  # fmt: skip
         hosts = [h for h in targets if h != "colab"]
+        if todo:
+            clear_stale_qa(out)  # the previous build's receipts must not vouch for this one
+            preflight_sites(runner, hosts, repo, dispatch.MEDIA_RUN)
         queues = dispatch.lpt_assign(todo, hosts, HOST_SEC_PER_FRAME)
         host_wall, shot_wall, errors = run_pool(
-            runner, queues, repo, _rel(args.scene, repo), args.profile,
-            tuple(plan["resolution"]), out, jobs=args.jobs,
-            media_run=dispatch.MEDIA_RUN,
+            runner, queues, repo, scene_rel, args.profile, res, out, jobs=args.jobs,
+            media_run=dispatch.MEDIA_RUN, digest=digest, sync=sync,
         )  # fmt: skip
-        write_metrics(out, plan["shots"], shot_wall, host_wall)
+        failed: set[int] = set()
+        for s in todo:  # whatever the workers claim, the shot must really be there
+            if not receipt_ok(repo / s["final_rel"], s, digest):
+                failed.add(s["shot"])
+                if not any(f"shot_{s['shot']}" in e for e in errors):
+                    errors.append(f"shot_{s['shot']}: not completed")
+        if todo or not (out / "render_metrics.json").is_file():
+            write_metrics(
+                out, plan["shots"], shot_wall, host_wall, success=not errors,
+                errors=errors, failed=frozenset(failed),
+            )  # fmt: skip
         for e in errors:
             print(f"stage_build: {e}", file=sys.stderr)
         return 1 if errors else 0
     except BuildError as exc:
         print(f"stage_build: {exc}", file=sys.stderr)
         return exc.code
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        print(f"stage_build: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

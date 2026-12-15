@@ -158,23 +158,67 @@ def run_gates(
     the cast boxes then use the same Shorts box for bounds, and cast overlap is unchanged."""
     img = image if isinstance(image, Image.Image) else Image.open(image)
     res = check_black_frame(img)
-    if framing == "punchin":
-        res.merge(check_any_box_in_frame(boxes, img.width, img.height))
-        return res
     portrait = aspect == "9:16"
     margins = SHORTS_SAFE_MARGINS if portrait else None
+    if framing == "punchin":
+        res.merge(check_any_box_in_frame(boxes, img.width, img.height))
+        res.merge(
+            check_safe_zone(safe_boxes, img.width, img.height, safe_fraction, margins=margins)
+        )
+        return res
     if portrait:
         res.merge(check_safe_zone(boxes, img.width, img.height, margins=margins))
     else:
         res.merge(check_bounds(boxes, img.width, img.height, safe_fraction))
     res.merge(check_overlap(boxes, allowed_pairs))
+    if portrait:  # the cast must also stay off the Glass/overlay boxes (they are not cast)
+        for g in safe_boxes:
+            for b in boxes:
+                if _intersects(b, g) and (b.label, g.label) not in allowed_pairs:
+                    res.fail(f"overlap: '{b.label}' intersects '{g.label}'")
     res.merge(check_safe_zone(safe_boxes, img.width, img.height, safe_fraction, margins=margins))
     return res
 
 
+def _to_boxes(items, what: str) -> list[Box]:
+    """Parse [{x0,y0,x1,y1,label}]: real numbers only (no bool/str), else ValueError."""
+    if not isinstance(items, list):
+        raise ValueError(f"{what}: want a list of boxes")
+    out = []
+    for i, d in enumerate(items):
+        if not isinstance(d, dict):
+            raise ValueError(f"{what}[{i}]: not an object")
+        vals = []
+        for k in ("x0", "y0", "x1", "y1"):
+            v = d.get(k)
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ValueError(f"{what}[{i}].{k}: not a number ({v!r})")
+            vals.append(float(v))
+        label = d.get("label", "")
+        if not isinstance(label, str):
+            raise ValueError(f"{what}[{i}].label: not a string")
+        out.append(Box(*vals, label))
+    return out
+
+
 def _load_boxes(path: Path) -> list[Box]:
+    return _to_boxes(json.loads(path.read_text()), "boxes")
+
+
+def _load_safe_boxes(path: Path) -> tuple[list[Box], list[Box]]:
+    """``--safe-boxes`` -> (glass/overlay boxes, reported actor boxes). A bare list is overlays;
+    a dict needs ``glass`` and/or ``actor_boxes``; ``{}`` and anything else is bad input."""
     data = json.loads(path.read_text())
-    return [Box(d["x0"], d["y0"], d["x1"], d["y1"], d.get("label", "")) for d in data]
+    if isinstance(data, list):
+        glass, actors = _to_boxes(data, "safe-boxes"), []
+    elif isinstance(data, dict) and ({"glass", "actor_boxes"} & set(data)):
+        glass = _to_boxes(data.get("glass", []), "glass")
+        actors = _to_boxes(data.get("actor_boxes", []), "actor_boxes")
+    else:
+        raise ValueError("want a box list or an object with 'glass' / 'actor_boxes'")
+    if not glass and not actors:
+        raise ValueError("no boxes")
+    return glass, actors
 
 
 def main(argv=None) -> int:
@@ -193,9 +237,18 @@ def main(argv=None) -> int:
     except SystemExit as exc:
         return 2 if exc.code else 0
 
-    img = Image.open(args.image)
-    if args.boxes:
-        boxes = _load_boxes(args.boxes)
+    safe_boxes: list[Box] = []
+    reported: list[Box] = []
+    try:
+        img = Image.open(args.image)
+        if args.safe_boxes:
+            safe_boxes, reported = _load_safe_boxes(args.safe_boxes)
+        explicit = _load_boxes(args.boxes) if args.boxes else None
+    except (OSError, ValueError) as exc:
+        print(f"bad input: {exc}", file=sys.stderr)
+        return 2
+    if explicit is not None:
+        boxes = explicit
     elif args.scene:
         from slate_stage.qa.geometry import actor_boxes
         from slate_stage.validate import load_scene
@@ -206,20 +259,9 @@ def main(argv=None) -> int:
             return 2
         boxes = actor_boxes(scene, img.width, img.height, t=args.t)
     else:
-        boxes = []
+        boxes = reported  # no --boxes/--scene: the reported cast boxes are the cast under test
     allow = [a for a in args.allow_overlap.split(",") if a]
     allowed_pairs = [tuple(allow)] if len(allow) == 2 else []
-    safe_boxes = []
-    if args.safe_boxes:
-        try:
-            data = json.loads(args.safe_boxes.read_text())
-            items = data.get("glass", []) if isinstance(data, dict) else data
-            safe_boxes = [
-                Box(d["x0"], d["y0"], d["x1"], d["y1"], d.get("label", "")) for d in items
-            ]
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            print(f"bad --safe-boxes: {exc}", file=sys.stderr)
-            return 2
     res = run_gates(
         img, boxes, allowed_pairs, framing=args.framing, aspect=args.aspect, safe_boxes=safe_boxes
     )
