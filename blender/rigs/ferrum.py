@@ -198,6 +198,25 @@ def _feathered_card_png(src: Path, card, layout, dest: Path) -> Path:
     return dest
 
 
+def _lens_layer(src, rig, name):
+    """The head owns the painted glass and rim. Only modulate the interior."""
+    from PIL import Image, ImageDraw, ImageFilter
+    with Image.open(src) as image:
+        w, h = image.size
+    x, y = rig['points']['monocle']
+    x, y = w*x/100, h*y/100
+    lid = name == 'monocle_lid'
+    radius = h*rig['sizes']['monocle_glass']/200
+    color = (27, 14, 8, 0) if lid else (242, 127, 34, 0)
+    mask = Image.new('L', (w,h), 0)
+    ImageDraw.Draw(mask).ellipse((x-radius,y-radius,x+radius,y+radius),fill=240 if lid else 78)
+    layer = Image.new('RGBA', (w,h),color)
+    layer.putalpha(mask.filter(ImageFilter.GaussianBlur(radius*(.065 if lid else .24))))
+    dest = src.with_name(f"{src.stem}_{name}.png")
+    layer.save(dest)
+    return dest
+
+
 def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = None):
     """Build the Ferrum rig root object (or None when bpy is unavailable)."""
     if not HAS_BPY:
@@ -258,7 +277,10 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     )
     for card in layout.cards:
         pivot = layout.pivots[card.pivot_name]
-        if card.name == "body":
+        if card.name in ('monocle_iris','monocle_lid'):
+            card_png = _lens_layer(png, rig, card.name)
+            pivot = layout.pivots['monocle_iris']
+        elif card.name == "body":
             card_png = body_png
         elif card.name in _BODY_KNOCKOUT_CARDS:
             card_png = _feathered_card_png(
@@ -292,13 +314,13 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         bone = arm.data.bones[card.pivot_name]
         obj.matrix_parent_inverse = bone.matrix_local.inverted()
         x0, y0, x1, y1 = card.crop
-        pivot_x, pivot_y = pivots[card.pivot_name]
+        pivot_x, pivot_y = pivot
         # With the bone's rest matrix cancelled, the mesh's local centre is
         # ((crop centre - pivot)/100 * frame) and location shifts it into the
         # full-frame coordinate system where the body card already sits.
         obj.location = (
             (pivot_x / 100.0 - 0.5) * height_m * aspect,
-            obj.location.y,
+            {'monocle_iris': -.00025, 'monocle_lid': -.00050}.get(card.name, obj.location.y),
             (hem_rest_center + (50.0 - pivot_y) / 100.0 * height_m),
         )
         obj["slate_card"] = card.name
@@ -469,8 +491,21 @@ def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> 
             if socket is None:
                 continue
             for frame, value in keyed_frames:
-                socket.default_value = value
+                socket.default_value = 0.3 if channel == "monocle_lid" else value
                 socket.keyframe_insert(data_path="default_value", frame=frame)
+                if channel == "monocle_lid":
+                    alpha_in = principled.inputs["Alpha"]
+                    factor = material.node_tree.nodes.get("Shutter opacity")
+                    if factor is None:
+                        factor = material.node_tree.nodes.new("ShaderNodeMath")
+                        factor.name = "Shutter opacity"
+                        factor.operation = "MULTIPLY"
+                        tree = material.node_tree
+                        tree.links.new(alpha_in.links[0].from_socket, factor.inputs[0])
+                        tree.links.new(factor.outputs[0], alpha_in)
+                    # Partial blinks stay translucent; full occlusion only at closure.
+                    factor.inputs[1].default_value = value**2.5 if value < 0.95 else 1.0
+                    factor.inputs[1].keyframe_insert(data_path="default_value", frame=frame)
         if channel == "monocle_lid":
             # The lid covers the iris when fully closed; hide the iris, not
             # the lid itself.
@@ -489,8 +524,7 @@ def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> 
 def _key_overlay_scale(root, channel: str, keyed_frames: list[tuple[int, float]]) -> None:
     """Key the overlay card's scale (a GLB-exportable facial performance channel).
 
-    Grille fill grows from the bottom slat up, the lid covers the eye downward
-    from the top, and the iris opens/closes about the monocle centre. Object
+    The shutter and iris contract concentrically about the glass. Object
     scale survives the production GLB export; material sockets alone do not.
     """
     names = _overlay_names(root)
@@ -508,7 +542,8 @@ def _key_overlay_scale(root, channel: str, keyed_frames: list[tuple[int, float]]
                 s = 0.5 + 0.5 * value
                 scale = (s, 1.0, s)
             else:  # monocle_lid
-                scale = (1.0, 1.0, max(value, 1e-4))
+                s = 0.92 + 0.08 * value
+                scale = (s, 1.0, s)
             obj.scale = scale
             obj.keyframe_insert(data_path="scale", frame=frame)
 

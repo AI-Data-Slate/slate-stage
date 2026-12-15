@@ -151,3 +151,23 @@ def test_emission_color_is_explicit_amber():
     from rigs import ferrum
 
     assert ferrum.EMISSION_COLOR == (1.0, 0.45, 0.05, 1.0)
+
+
+def test_monocle_lid_scale_is_concentric_not_top_edge_squash(monkeypatch):
+    """Blink fix: a half-open lid must not compress a second eye from the top edge.
+
+    The lid shrinks uniformly about the glass (X and Z together, never Z alone), the
+    grille's bottom-up fill channel is untouched.
+    """
+    from rigs import ferrum
+
+    lid = FakeOverlay("lid", "monocle_lid")
+    grille = FakeOverlay("grille", "grille")
+    root = FakeRoot({})
+    root["ferrum_overlay_names"] = ["lid", "grille"]
+    monkeypatch.setattr(ferrum, "_bpy_objects", lambda: {"lid": lid, "grille": grille})
+    ferrum._key_overlay_scale(root, "monocle_lid", [(1, 0.5), (2, 1.0)])
+    ferrum._key_overlay_scale(root, "grille", [(1, 0.5)])
+    sx, sy, sz = lid.scale
+    assert sx == sz and sy == 1.0 and sx == 1.0  # last key: fully closed lid -> 1.0
+    assert grille.scale == (1.0, 1.0, 0.5)

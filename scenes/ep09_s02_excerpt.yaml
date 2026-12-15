@@ -1,0 +1,206 @@
+meta:
+  fps: 30
+  resolution:
+  - 1920
+  - 1080
+  aspect: '16:9'
+cast:
+- id: nine
+  rig_ref: skull_mk3
+  setup_id: cog_intercept_amber
+  facing: right
+  mirror: false
+- id: ferrum
+  rig_ref: adept_v3
+  setup_id: cog_sermon
+  facing: left
+  mirror: false
+setups:
+- id: cog_sermon
+  set_ref: reliquary_v1
+  framing: closeup
+  camera_pos:
+  - 0.0
+  - -8.0
+  - 1.35
+  camera_rotation:
+  - 90.0
+  - 0.0
+  - 0.0
+  camera_lens_mm: 152.380952
+  camera_shift:
+  - 1.02381
+  - 0.385417
+  camera_fstop: 0.0
+  camera_focus_m: 0.0
+  cast_marks:
+    nine:
+      position:
+      - 2.561818
+      - 0.08
+      - 2.362115
+      scale: 0.363089
+      rig_variant: r045
+    ferrum:
+      position:
+      - 1.932464
+      - 0.0
+      - -0.150493
+      scale: 1.297585
+      rig_variant: staff
+  glass_ref: null
+- id: cog_intercept_amber
+  set_ref: reliquary_v1
+  framing: closeup
+  camera_pos:
+  - 0.0
+  - -8.0
+  - 1.35
+  camera_rotation:
+  - 90.0
+  - 0.0
+  - 0.0
+  camera_lens_mm: 80.0
+  camera_shift:
+  - -0.091667
+  - 0.04375
+  camera_fstop: 0.0
+  camera_focus_m: 0.0
+  cast_marks:
+    nine:
+      position:
+      - 0.643388
+      - -0.02
+      - 1.275188
+      scale: 0.417013
+      rig_variant: r045
+    ferrum:
+      position:
+      - 1.159793
+      - 0.0
+      - -0.43062
+      scale: 0.818182
+      rig_variant: nostaff
+  glass_ref: cache/slice_glass/shot2_amber.png
+- id: cog_skull_cam
+  set_ref: reliquary_v1
+  framing: closeup
+  camera_pos:
+  - 0.0
+  - -8.0
+  - 1.35
+  camera_rotation:
+  - 90.0
+  - 0.0
+  - 0.0
+  camera_lens_mm: 200.0
+  camera_shift:
+  - 0.666667
+  - 0.322917
+  camera_fstop: 0.0
+  camera_focus_m: 0.0
+  cast_marks:
+    nine:
+      position:
+      - 0.795
+      - 0.0
+      - 1.845
+      scale: 0.547801
+      rig_variant: r045
+    ferrum:
+      position:
+      - 1.346221
+      - 0.08
+      - 0.730517
+      scale: 0.688636
+      rig_variant: staff
+  glass_ref: null
+- id: cog_intercept_green
+  set_ref: reliquary_v1
+  framing: closeup
+  camera_pos:
+  - 0.0
+  - -8.0
+  - 1.35
+  camera_rotation:
+  - 90.0
+  - 0.0
+  - 0.0
+  camera_lens_mm: 80.0
+  camera_shift:
+  - -0.091667
+  - 0.04375
+  camera_fstop: 0.0
+  camera_focus_m: 0.0
+  cast_marks:
+    nine:
+      position:
+      - 0.643388
+      - -0.02
+      - 1.275188
+      scale: 0.417013
+      rig_variant: r045
+    ferrum:
+      position:
+      - 1.159793
+      - 0.0
+      - -0.43062
+      scale: 0.818182
+      rig_variant: nostaff
+  glass_ref: cache/slice_glass/shot5_green.png
+beats:
+- id: shot_01
+  t_start: 0.0
+  t_end: 1.333333
+  actor_id: ferrum
+  setup_id: cog_sermon
+  actions:
+    emotion: neutral
+    look_at: null
+- id: shot_02
+  t_start: 1.333333
+  t_end: 12.1
+  actor_id: nine
+  setup_id: cog_intercept_amber
+  actions:
+    emotion: neutral
+    look_at: null
+- id: shot_03
+  t_start: 12.1
+  t_end: 23.1
+  actor_id: ferrum
+  setup_id: cog_sermon
+  actions:
+    emotion: neutral
+    look_at: null
+- id: shot_04
+  t_start: 23.1
+  t_end: 25.166667
+  actor_id: nine
+  setup_id: cog_skull_cam
+  actions:
+    emotion: neutral
+    look_at: null
+- id: shot_05
+  t_start: 25.166667
+  t_end: 38.4
+  actor_id: ferrum
+  setup_id: cog_intercept_green
+  actions:
+    emotion: neutral
+    look_at: null
+camera_moves: []
+fx:
+- id: candles
+  kind: candle_flicker
+  t_start: 0.0
+  t_end: 38.4
+  intensity: 1.0
+- id: incense
+  kind: smoke
+  t_start: 0.0
+  t_end: 38.4
+  intensity: 1.0
+audio:
+  stems: []
+  cues_ref: ep09_s02_excerpt/cues.json
