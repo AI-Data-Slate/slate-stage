@@ -433,6 +433,68 @@ def check_sync(cues: dict, perf: dict, tolerance: int = 1) -> GateResult:
     return res
 
 
+def max_offset_frames(cues: dict, perf: dict, max_search: int = 10) -> int:
+    """Largest distance (frames) from any Nine viseme onset to its jaw target.
+
+    For each Nine viseme the smallest ``d`` in ``0..max_search`` is found where
+    the baked jaw curve holds one of the onset's target values at ``onset + d``
+    or ``max(0, onset - d)`` (same collision grouping and ``PLAIN_TOLERANCE`` as
+    ``check_onsets``). A viseme with no match counts as ``max_search + 1``.
+    Returns the maximum, or 0 when there are no Nine visemes.
+    """
+    fps, lead = cues["fps"], cues["lead_s"]
+    jaw = perf["actors"].get(MOUTH_ACTOR, {}).get("jaw", [])
+    onset_shapes: dict[int, set[str]] = {}
+    for other in cues["visemes"]:
+        if other["actor"] == MOUTH_ACTOR and other["shape"] in JAW_SHAPES:
+            onset_shapes.setdefault(frame_at(other["t0"], fps, lead), set()).add(
+                other["shape"]
+            )
+
+    def hits(frame: int, targets: set[float]) -> bool:
+        held = value_at(jaw, frame)
+        if held is not None and any(abs(held - t) <= PLAIN_TOLERANCE for t in targets):
+            return True
+        return any(
+            kf == frame and any(abs(kv - t) <= PLAIN_TOLERANCE for t in targets)
+            for kf, kv in jaw
+        )
+
+    worst = 0
+    for vis in cues["visemes"]:
+        if vis["actor"] != MOUTH_ACTOR or vis["shape"] not in JAW_SHAPES:
+            continue
+        onset = frame_at(vis["t0"], fps, lead)
+        targets = {
+            JAW_SHAPES[s] for s in onset_shapes.get(onset, {vis["shape"]})
+        }
+        found = max_search + 1
+        for d in range(0, max_search + 1):
+            if hits(onset + d, targets) or hits(max(0, onset - d), targets):
+                found = d
+                break
+        worst = max(worst, found)
+    return worst
+
+
+def analyze(cues_path: Path, perf_path: Path, tolerance: int = 1) -> dict:
+    """Load both documents and return ``{passed, reasons, max_offset_frames}``.
+
+    Raises ``ValueError`` (the input-error reason) for unusable documents.
+    """
+    cues = json.loads(Path(cues_path).read_text(encoding="utf-8"))
+    perf = json.loads(Path(perf_path).read_text(encoding="utf-8"))
+    err = validate_inputs(cues, perf)
+    if err is not None:
+        raise ValueError(err)
+    res = check_sync(cues, perf, tolerance)
+    return {
+        "passed": res.passed,
+        "reasons": res.reasons,
+        "max_offset_frames": max_offset_frames(cues, perf),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Lip-sync timing gate")
     parser.add_argument("cues", type=Path, help="cues.json v1")
