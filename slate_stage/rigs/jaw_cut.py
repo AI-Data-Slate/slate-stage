@@ -111,7 +111,9 @@ def jaw_cut_pngs(
     body = ImageChops.multiply(original_alpha, ImageChops.invert(fixed))
     # The fill is the mouth cavity, independent of the jaw card's own mask
     # (which the front/under clip lines clear): union it in, not multiply.
-    jaw.putalpha(ImageChops.lighter(body, fill))
+    # ...but never outside the skull's own silhouette (no spill into the plate).
+    cavity = ImageChops.multiply(fill, source.convert("RGBA").getchannel("A"))
+    jaw.putalpha(ImageChops.lighter(body, cavity))
     teeth = source.convert("RGBA")
     teeth.putalpha(ImageChops.multiply(teeth.getchannel("A"), keep))
     dest_dir = Path(dest_dir)

@@ -168,6 +168,23 @@ def test_fill_does_not_depend_on_the_jaw_cards_own_alpha(tmp_path):
         assert jaw.getpixel((72, SEAM_Y - 3))[3] > 200
 
 
+def test_fill_never_spills_outside_the_skull_silhouette(tmp_path):
+    """Where the source art is transparent the mouth fill must be too."""
+    from slate_stage.rigs.jaw_cut import jaw_cut_pngs
+
+    rig = {"cut": CUT}
+    src = _gradient_src()
+    for x in range(66, SIZE[0]):  # skull ends here; the rest is background
+        for y in range(SIZE[1]):
+            src.putpixel((x, y), (0, 0, 0, 0))
+    jaw_in = tmp_path / "jaw.png"
+    src.save(jaw_in)
+    jaw_out, _ = jaw_cut_pngs(src, jaw_in, rig, tmp_path)
+    with Image.open(jaw_out) as jaw:
+        for x in (68, 72):
+            assert jaw.getpixel((x, SEAM_Y - 3))[3] == 0, x
+
+
 def test_closed_jaw_composite_matches_the_source(tmp_path):
     rig = {"cut": CUT}
     src = _gradient_src()
