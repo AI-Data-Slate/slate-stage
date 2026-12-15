@@ -589,3 +589,46 @@ def test_analyze_bad_input_raises_value_error(tmp_path, ep09_cues, ep09_perf):
     cues_path = _write(tmp_path, "cues.json", bad)
     with pytest.raises(ValueError, match="version 1"):
         analyze(cues_path, PERF_PATH)
+
+
+def test_max_offset_frames_reports_negative_shift(ep09_cues, ep09_perf):
+    from slate_stage.qa.sync import max_offset_frames
+
+    assert max_offset_frames(ep09_cues, _shift_jaw(ep09_perf, -1)) == 1
+    assert max_offset_frames(ep09_cues, _shift_jaw(ep09_perf, -3)) == 3
+
+
+def test_max_offset_frames_search_boundary(ep09_cues, ep09_perf):
+    from slate_stage.qa.sync import max_offset_frames
+
+    shifted = _shift_jaw(ep09_perf, 3)
+    assert max_offset_frames(ep09_cues, shifted, max_search=3) == 3
+    assert max_offset_frames(ep09_cues, shifted, max_search=2) == 3  # max_search + 1
+
+
+def test_analyze_tolerance_boundary(tmp_path, ep09_perf):
+    from slate_stage.qa.sync import analyze
+
+    one = _write(tmp_path, "one.json", _shift_jaw(ep09_perf, 1))
+    two = _write(tmp_path, "two.json", _shift_jaw(ep09_perf, 2))
+    assert analyze(CUES_PATH, one, tolerance=1)["passed"] is True
+    assert analyze(CUES_PATH, one, tolerance=0)["passed"] is False
+    assert analyze(CUES_PATH, two, tolerance=1)["passed"] is False
+    assert analyze(CUES_PATH, two, tolerance=2)["passed"] is True
+    assert analyze(CUES_PATH, one)["max_offset_frames"] == 1
+
+
+def test_analyze_negative_shift_fails_and_reports(tmp_path, ep09_perf):
+    from slate_stage.qa.sync import analyze
+
+    res = analyze(CUES_PATH, _write(tmp_path, "neg.json", _shift_jaw(ep09_perf, -2)))
+    assert res["passed"] is False and res["max_offset_frames"] == 2
+
+
+def test_analyze_bad_performance_raises_value_error(tmp_path, ep09_perf):
+    from slate_stage.qa.sync import analyze
+
+    bad = dict(ep09_perf)
+    del bad["actors"]
+    with pytest.raises(ValueError, match="actors"):
+        analyze(CUES_PATH, _write(tmp_path, "perf.json", bad))

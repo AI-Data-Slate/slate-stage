@@ -9,10 +9,13 @@ Writes six files to ``--out`` (default location ``out/gq/``, gitignored):
 ``ab_sheet.png`` (1920x5400), ``ab_phone.png`` (720x2030), ``ab_stage.mp4``,
 ``ab_side_by_side.mp4`` (3840x1080), ``ab_metrics.json`` and ``GQ.md``.
 
-Ten rows: nine scored excerpt timestamps (reference frame ``window_start +
-round(t*30)`` vs stage frame ``round(t*30)``) and one unscored wide-set row
-(reference ``scene_01`` frame 660 vs the supplied wide frame). Exit 0 = packet
-written, 1 = a gate failed (sync, frame counts, audio length), 2 = bad input.
+Ten rows: nine scored excerpt timestamps (reference frame ``407 + round(t*30)``
+vs stage frame ``round(t*30)``) and one unscored wide-set row (reference
+``scene_01`` frame 660 vs the supplied wide frame). Exit 0 = packet written,
+1 = a gate failed (sync, frame counts, audio length, media shape), 2 = bad input.
+
+The packet is built and verified in a staging directory and only then published,
+so a failed rerun leaves the previous valid packet untouched.
 
 ffmpeg / ffprobe are heavy: run this on a media worker (``media-run``), never on
 the control host. The runner is injectable so tests need no media binaries.
@@ -21,7 +24,10 @@ the control host. The runner is injectable so tests need no media binaries.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
+import os
 import shutil
 import subprocess
 import sys
@@ -39,6 +45,9 @@ EXCERPT_FRAMES = 1152
 EXCERPT_DUR = 38.4
 AUDIO_TOL_S = 0.05
 MAX_SYNC_FRAMES = 1
+REF_WINDOW = (407, 1559)
+FRAME_SIZE = (1920, 1080)
+SBS_SIZE = (3840, 1080)
 TIMES = [0.65, 3.50, 8.50, 14.50, 20.00, 24.10, 28.00, 33.50, 37.20]
 WIDE_T = 22.00
 WIDE_REF_INDEX = round(WIDE_T * FPS)  # 660
@@ -46,6 +55,11 @@ ROWS = 10
 SHEET_CELL = (960, 540)
 PHONE_CELL = (360, 203)
 CAPTION_H = 36
+SHOT_FRAMES = [40, 323, 330, 62, 397]
+TIMING_KEYS = (
+    "blender_wall_s", "blender_sec_per_frame", "pil_sec_per_frame",
+    "pil_equiv_1152_s", "wall_ratio",
+)
 PACKET = (
     "ab_sheet.png", "ab_phone.png", "ab_stage.mp4", "ab_side_by_side.mp4",
     "ab_metrics.json", "GQ.md",
@@ -64,6 +78,13 @@ def ref_index(t: float, start: int) -> int:
 
 def stage_index(t: float) -> int:
     return round(t * FPS)
+
+
+def _finite(value: object, what: str, code: int = 2) -> float:
+    """A real, finite number (bool, str, NaN and +-inf are rejected)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise AbError(f"{what} must be a finite number, got {value!r}", code)
+    return float(value)
 
 
 def cam_for_time(t: float, shots: list[dict]) -> str:
@@ -93,21 +114,67 @@ def extract_frame(runner, video: Path, idx: int, dest: Path) -> Path:
     return dest
 
 
+def _rate(text: object) -> float | None:
+    try:
+        num, _, den = str(text).partition("/")
+        value = float(num) / float(den or 1)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return value if math.isfinite(value) else None
+
+
 def probe(runner, video: Path) -> dict:
+    """Decoded frame count, size, rate and audio duration of a finished media file."""
     res = _run(
         runner,
-        ["ffprobe", "-v", "error", "-count_packets", "-show_streams", "-of", "json", video],
+        ["ffprobe", "-v", "error", "-count_frames", "-show_streams", "-of", "json", video],
     )
-    doc = json.loads(res.stdout)
-    streams = doc.get("streams", [])
-    v = next((s for s in streams if s.get("codec_type") == "video"), {})
-    a = next((s for s in streams if s.get("codec_type") == "audio"), {})
     try:
-        frames = int(str(v.get("nb_read_packets")))
+        doc = json.loads(res.stdout)
+        streams = doc.get("streams", [])
+        v = next((s for s in streams if s.get("codec_type") == "video"), {})
+        a = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise AbError(f"{video.name}: unreadable ffprobe output: {exc}", 1) from exc
+    try:
+        frames = int(str(v.get("nb_read_frames")))
     except (TypeError, ValueError) as exc:
-        raise AbError(f"{video.name}: no video packet count", 1) from exc
-    dur = a.get("duration")
-    return {"frames": frames, "audio_duration": float(dur) if dur is not None else None}
+        raise AbError(f"{video.name}: no decoded video frame count", 1) from exc
+    dur = None
+    if a.get("duration") is not None:
+        try:
+            dur = float(a["duration"])
+        except (TypeError, ValueError):
+            dur = None
+        if dur is not None and not math.isfinite(dur):
+            dur = None
+    return {
+        "frames": frames,
+        "size": (v.get("width"), v.get("height")),
+        "fps": _rate(v.get("r_frame_rate")),
+        "avg_fps": _rate(v.get("avg_frame_rate", v.get("r_frame_rate"))),
+        "audio_duration": dur,
+        "has_audio": bool(a),
+    }
+
+
+def check_media(info: dict, name: str, *, size: tuple[int, int], frames: int | None = None,
+                min_frames: int | None = None, audio: bool = False) -> None:
+    """Gate a probed file: dimensions, rate, decoded frame count and audio length."""
+    if tuple(info["size"]) != size:
+        raise AbError(f"{name} size {info['size']} != {size}", 1)
+    for key in ("fps", "avg_fps"):
+        if info[key] is None or abs(info[key] - FPS) > 1e-6:
+            raise AbError(f"{name} {key} {info[key]} != {FPS}", 1)
+    if frames is not None and info["frames"] != frames:
+        raise AbError(f"{name} frames {info['frames']} != {frames}", 1)
+    if min_frames is not None and info["frames"] < min_frames:
+        raise AbError(f"{name} has {info['frames']} frames < {min_frames}", 1)
+    if audio:
+        dur = info["audio_duration"]
+        # round: 38.450 - 38.400 is 0.05000000000000426 in binary floating point
+        if dur is None or round(abs(dur - EXCERPT_DUR), 6) > AUDIO_TOL_S:
+            raise AbError(f"{name} audio duration {dur} != {EXCERPT_DUR} +- {AUDIO_TOL_S}", 1)
 
 
 def _font(size: int):
@@ -142,7 +209,14 @@ def score_pair(ref: Image.Image, stage: Image.Image) -> tuple[float, float]:
     a = luma_plane(_fit(ref, CELL))
     b = luma_plane(_fit(stage, CELL))
     mean_ref = mean_luma(a)
-    return ssim_luma(a, b), (mean_luma(b) / mean_ref if mean_ref > 0 else float("inf"))
+    if not mean_ref > 0:
+        # An all-black reference frame is a broken capture, never a parity target.
+        raise AbError("reference frame is black (mean luma 0): cannot score parity", 1)
+    ratio = mean_luma(b) / mean_ref
+    value = ssim_luma(a, b)
+    if not (math.isfinite(value) and math.isfinite(ratio)):
+        raise AbError("non-finite SSIM or luma ratio", 1)
+    return value, ratio
 
 
 def parse_window(text: str) -> tuple[int, int]:
@@ -150,8 +224,8 @@ def parse_window(text: str) -> tuple[int, int]:
         lo, hi = (int(p) for p in text.split(","))
     except ValueError as exc:
         raise AbError(f"--ref-window must be 'start,end' ints, got {text!r}", 2) from exc
-    if hi - lo != EXCERPT_FRAMES or lo < 0:
-        raise AbError(f"--ref-window must span {EXCERPT_FRAMES} frames, got {lo},{hi}", 2)
+    if (lo, hi) != REF_WINDOW:
+        raise AbError(f"--ref-window must be {REF_WINDOW[0]},{REF_WINDOW[1]}, got {lo},{hi}", 2)
     return lo, hi
 
 
@@ -181,6 +255,7 @@ def render_gq_md(m: dict, rows: list[dict], unscored_cam: str, shas: dict) -> st
         f"- frames_stage: {m['frames_stage']}",
         f"- sync_max_offset_frames: {m['sync_max_offset_frames']} (gate: <= {MAX_SYNC_FRAMES})",
         f"- mean_ssim (rows 1-9, luma, {CELL[0]}x{CELL[1]}): {m['mean_ssim']:.4f}",
+        f"- stage mp4_sha256 (verified against render_metrics.json): `{m['stage_mp4_sha256']}`",
         "",
         "## Per-row SSIM",
         "| row | t_s | cam | SSIM | luma ratio |",
@@ -211,7 +286,8 @@ def render_gq_md(m: dict, rows: list[dict], unscored_cam: str, shas: dict) -> st
         "- The aired i/30 selection changes one frame later than the rounded Stage cut at "
         "source frames 407, 447 and 1100 (PREP.1). Inspect those pairs and neighbours "
         "separately from speech sync; the aired side is not retimed and cuts are not "
-        "claimed frame-identical.",
+        "claimed frame-identical. Recorded observations live in the private evidence "
+        "notes beside this packet, not in this generated file.",
         "- Compare each distinct cut against aired staging, apparent host size and motion "
         "extrema; inspect closed/open Nine jaw crops, speech motion and the Ferrum grille "
         "with audio (ab_side_by_side.mp4).",
@@ -248,8 +324,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _sha256(path: Path) -> str:
-    import hashlib
-
     h = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -257,78 +331,185 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def run(args, runner) -> None:
-    win = parse_window(args.ref_window)
-    ref_wide = args.ref_wide or args.ref.parent / "scene_01.mp4"
-    for path in (args.ref, args.stage, args.cues, args.perf, args.wide_frame, args.metrics,
-                 ref_wide):
-        if not path.exists():
-            raise AbError(f"missing input: {path}", 2)
+def load_render_metrics(path: Path, stage: Path) -> tuple[list[dict], dict, str]:
+    """Validate the SS-SLICE.2 render receipt against the stage MP4 it describes."""
     try:
-        render = json.loads(args.metrics.read_text(encoding="utf-8"))
+        render = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(render, dict):
+            raise TypeError("must be a JSON object")
+        timing = {k: _finite(render.get(k), k) for k in TIMING_KEYS}
         shots = render["shots"]
-        timing = {k: float(render[k]) for k in (
-            "blender_wall_s", "blender_sec_per_frame", "pil_sec_per_frame",
-            "pil_equiv_1152_s", "wall_ratio")}
+        if not isinstance(shots, list) or len(shots) != len(SHOT_FRAMES):
+            raise TypeError(f"'shots' must list {len(SHOT_FRAMES)} shots")
+        starts = []
+        for shot, want in zip(shots, SHOT_FRAMES, strict=True):
+            if not isinstance(shot, dict) or not isinstance(shot.get("cam"), str) \
+                    or not shot["cam"]:
+                raise TypeError(f"bad shot entry {shot!r}")
+            starts.append(_finite(shot.get("start"), "shot start"))
+            if shot.get("frames") != want:
+                raise TypeError(f"shot frames {shot.get('frames')!r} != {want}")
+        if starts != sorted(starts) or starts[0] != 0:
+            raise TypeError("shot starts must be ascending from 0")
+        if render.get("frames") != EXCERPT_FRAMES or render.get("fps") != FPS:
+            raise TypeError("receipt is not the 1152-frame 30 fps excerpt")
+        if abs(_finite(render.get("duration_s"), "duration_s") - EXCERPT_DUR) > 1e-6:
+            raise TypeError(f"receipt duration_s != {EXCERPT_DUR}")
+        gates = render.get("gates")
+        if not isinstance(gates, dict) or len(gates) != len(SHOT_FRAMES):
+            raise TypeError("receipt gates must cover every shot")
+        for name, g in gates.items():
+            if not isinstance(g, dict) or any(g.get(k) != 0 for k in ("gates", "set_gates")):
+                raise TypeError(f"upstream gate {name} did not pass: {g!r}")
+        sync = render.get("sync")
+        if not isinstance(sync, dict) or sync.get("passed") is not True:
+            raise TypeError("receipt sync gate did not pass")
+        sha = render.get("mp4_sha256")
+        if not isinstance(sha, str) or len(sha) != 64:
+            raise TypeError("receipt has no mp4_sha256")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise AbError(f"bad --metrics: {exc}", 2) from exc
+    except AbError as exc:
+        raise AbError(f"bad --metrics: {exc}", 2) from exc
+    actual = _sha256(stage)
+    if actual != sha:
+        raise AbError(f"--stage sha256 {actual} != render_metrics mp4_sha256 {sha}", 2)
+    return shots, timing, actual
 
+
+def check_excerpt_docs(cues_path: Path, perf_path: Path) -> dict:
+    """Run qa.sync and pin cues/performance to the 30 fps zero-lead excerpt."""
     try:
-        sync_res = qa_sync.analyze(args.cues, args.perf)
-    except (OSError, ValueError) as exc:
+        cues = json.loads(cues_path.read_text(encoding="utf-8"))
+        sync_res = qa_sync.analyze(cues_path, perf_path)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise AbError(f"sync input error: {exc}", 2) from exc
+    try:
+        ok = (
+            cues["fps"] == FPS and cues["lead_s"] == 0
+            and abs(float(cues["duration"]) - EXCERPT_DUR) <= 1e-6
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise AbError(f"cues are not the excerpt performance: {exc}", 2) from exc
+    if not ok:
+        raise AbError(
+            "cues are not the scene_02 excerpt (need fps 30, lead_s 0, duration 38.4)", 2)
     if not sync_res["passed"] or sync_res["max_offset_frames"] > MAX_SYNC_FRAMES:
         raise AbError(
             f"sync gate failed: passed={sync_res['passed']} "
             f"max_offset_frames={sync_res['max_offset_frames']} {sync_res['reasons'][:3]}", 1)
+    return sync_res
 
-    stage_probe, ref_probe = probe(runner, args.stage), probe(runner, args.ref)
-    if stage_probe["frames"] != EXCERPT_FRAMES:
-        raise AbError(f"stage frames {stage_probe['frames']} != {EXCERPT_FRAMES}", 1)
-    if ref_probe["frames"] < win[1]:
-        raise AbError(f"reference has {ref_probe['frames']} frames < window end {win[1]}", 1)
-    dur = stage_probe["audio_duration"]
-    if dur is None or abs(dur - EXCERPT_DUR) > AUDIO_TOL_S:
-        raise AbError(f"stage audio duration {dur} != {EXCERPT_DUR} +- {AUDIO_TOL_S}", 1)
 
-    out = args.out
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(prefix="ab_sheet_", dir=out))
+def _open_rgb(path: Path, what: str) -> Image.Image:
+    try:
+        with Image.open(path) as img:
+            return img.convert("RGB")
+    except (OSError, ValueError) as exc:
+        raise AbError(f"{what} is not a readable image: {exc}", 2 if what == "--wide-frame" else 1
+                      ) from exc
+
+
+def build_packet(args, runner, stage_dir: Path, win, shots, timing, stage_sha, sync_res) -> None:
+    """Build and verify all six packet files inside ``stage_dir``."""
+    work = Path(tempfile.mkdtemp(prefix="frames_", dir=stage_dir))
     try:
         pairs, rows, captions = [], [], []
         for n, t in enumerate(TIMES, start=1):
-            r_img = Image.open(extract_frame(runner, args.ref, ref_index(t, win[0]),
-                                             tmp / f"r{n}_ref.png")).convert("RGB")
-            s_img = Image.open(extract_frame(runner, args.stage, stage_index(t),
-                                             tmp / f"r{n}_stage.png")).convert("RGB")
+            r_img = _open_rgb(extract_frame(runner, args.ref, ref_index(t, win[0]),
+                                            work / f"r{n}_ref.png"), "reference frame")
+            s_img = _open_rgb(extract_frame(runner, args.stage, stage_index(t),
+                                            work / f"r{n}_stage.png"), "stage frame")
             ssim, ratio = score_pair(r_img, s_img)
             cam = cam_for_time(t, shots)
             rows.append({"row": n, "t_s": t, "cam": cam, "ssim": ssim, "luma_ratio": ratio})
             captions.append(f"row {n} | t={t:.2f}s | cam={cam} | SSIM={ssim:.4f}")
             pairs.append((r_img, s_img))
-        wide_ref = Image.open(extract_frame(runner, ref_wide, WIDE_REF_INDEX,
-                                            tmp / "r10_ref.png")).convert("RGB")
-        pairs.append((wide_ref, Image.open(args.wide_frame).convert("RGB")))
+        wide_ref = _open_rgb(extract_frame(runner, args.ref_wide, WIDE_REF_INDEX,
+                                           work / "r10_ref.png"), "reference wide frame")
+        pairs.append((wide_ref, _open_rgb(args.wide_frame, "--wide-frame")))
         captions.append(f"row 10 | t={WIDE_T:.2f}s | cam=cog_wide | [UNSCORED cog_wide]")
-        build_sheets(pairs, captions, out / "ab_sheet.png", out / "ab_phone.png")
+        build_sheets(pairs, captions, stage_dir / "ab_sheet.png", stage_dir / "ab_phone.png")
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
 
-    shutil.copyfile(args.stage, out / "ab_stage.mp4")
-    side_by_side(runner, args.ref, args.stage, win, out / "ab_side_by_side.mp4")
+    shutil.copyfile(args.stage, stage_dir / "ab_stage.mp4")
+    side_by_side(runner, args.ref, args.stage, win, stage_dir / "ab_side_by_side.mp4")
+    stage_out = probe(runner, stage_dir / "ab_stage.mp4")
+    check_media(stage_out, "ab_stage.mp4", size=FRAME_SIZE, frames=EXCERPT_FRAMES, audio=True)
+    sbs_out = probe(runner, stage_dir / "ab_side_by_side.mp4")
+    check_media(sbs_out, "ab_side_by_side.mp4", size=SBS_SIZE, frames=EXCERPT_FRAMES, audio=True)
 
     metrics = {
         "ref_window": list(win),
-        "frames_ref": win[1] - win[0],
-        "frames_stage": stage_probe["frames"],
+        "frames_ref": sbs_out["frames"],  # decoded frames of the trimmed reference half
+        "frames_stage": stage_out["frames"],
         "sync_max_offset_frames": sync_res["max_offset_frames"],
         "per_row_ssim": rows,
         "mean_ssim": sum(r["ssim"] for r in rows) / len(rows),
+        "stage_mp4_sha256": stage_sha,
         **timing,
     }
-    (out / "ab_metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
-    shas = {n: _sha256(out / n) for n in PACKET if n != "GQ.md"}
-    (out / "GQ.md").write_text(render_gq_md(metrics, rows, "cog_wide", shas), encoding="utf-8")
+    try:
+        text = json.dumps(metrics, indent=2, allow_nan=False) + "\n"
+    except ValueError as exc:
+        raise AbError(f"non-finite value in ab_metrics.json: {exc}", 1) from exc
+    (stage_dir / "ab_metrics.json").write_text(text, encoding="utf-8")
+    shas = {n: _sha256(stage_dir / n) for n in PACKET if n != "GQ.md"}
+    (stage_dir / "GQ.md").write_text(
+        render_gq_md(metrics, rows, "cog_wide", shas), encoding="utf-8")
+    missing = [n for n in PACKET if not (stage_dir / n).is_file()]
+    if missing:
+        raise AbError(f"packet incomplete: {missing}", 1)
+
+
+def publish(stage_dir: Path, out: Path) -> None:
+    """Move the verified packet into ``out``; roll back to the old files on failure."""
+    backup = Path(tempfile.mkdtemp(prefix="prev_", dir=out))
+    moved: list[str] = []
+    try:
+        for name in PACKET:
+            if (out / name).exists():
+                os.replace(out / name, backup / name)
+            moved.append(name)
+            os.replace(stage_dir / name, out / name)
+    except OSError as exc:
+        for name in moved:
+            if (backup / name).exists():
+                os.replace(backup / name, out / name)
+            elif (out / name).exists():
+                (out / name).unlink()
+        raise AbError(f"could not publish packet: {exc}", 1) from exc
+    finally:
+        shutil.rmtree(backup, ignore_errors=True)
+
+
+def run(args, runner) -> None:
+    win = parse_window(args.ref_window)
+    if args.ref_wide is None:
+        args.ref_wide = args.ref.parent / "scene_01.mp4"
+    for path in (args.ref, args.stage, args.cues, args.perf, args.wide_frame, args.metrics,
+                 args.ref_wide):
+        if not path.is_file():
+            raise AbError(f"missing input: {path}", 2)
+    shots, timing, stage_sha = load_render_metrics(args.metrics, args.stage)
+    sync_res = check_excerpt_docs(args.cues, args.perf)
+    _open_rgb(args.wide_frame, "--wide-frame")
+
+    check_media(probe(runner, args.stage), "--stage", size=FRAME_SIZE, frames=EXCERPT_FRAMES,
+                audio=True)
+    check_media(probe(runner, args.ref), "--ref", size=FRAME_SIZE, min_frames=win[1])
+    check_media(probe(runner, args.ref_wide), "--ref-wide", size=FRAME_SIZE,
+                min_frames=WIDE_REF_INDEX + 1)
+
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    stage_dir = Path(tempfile.mkdtemp(prefix=".stage_", dir=out))
+    try:
+        build_packet(args, runner, stage_dir, win, shots, timing, stage_sha, sync_res)
+        publish(stage_dir, out)
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
 
 
 def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
@@ -338,6 +519,9 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
     except AbError as exc:
         print(f"ab_sheet: {exc}", file=sys.stderr)
         return exc.code
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"ab_sheet: unexpected input error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
     print(f"ab_sheet: ok -> {args.out}")
     return 0
 
