@@ -1,10 +1,11 @@
-"""slate_stage.tools.qa_suite: device proof, gate aggregation, exit codes."""
+"""slate_stage.tools.qa_suite: host orchestration, mandatory gates, device proof, exit codes."""
 
 from __future__ import annotations
 
 import json
 
 import pytest
+from PIL import Image
 
 from slate_stage.qa.ssim import UsageError
 from slate_stage.tools import qa_suite as qs
@@ -17,7 +18,7 @@ def _json(path, doc):
     return path
 
 
-def test_device_missing_telemetry_fails(tmp_path):
+def test_device_missing_telemetry_fails():
     assert qs.check_device(None)["passed"] is False
 
 
@@ -32,8 +33,7 @@ def test_device_software_renderer_fails(tmp_path, name):
 
 
 def test_device_non_nvidia_linux_fails_but_ok_on_darwin(tmp_path):
-    doc = {"backend": "METAL", "device": "Apple M4 Max", "blender": "5.3.1"}
-    p = _json(tmp_path / "d.json", doc)
+    p = _json(tmp_path / "d.json", {"backend": "METAL", "device": "Apple M4 Max", "blender": "5"})
     assert qs.check_device(p, "linux")["passed"] is False
     assert qs.check_device(p, "darwin")["passed"] is True
 
@@ -60,69 +60,151 @@ def test_recorded_baseline_counts_as_device_proof():
     assert qs.check_device(RESULTS / "gaming-cycles_64.json", "win32")["passed"] is True
 
 
-def _stub_gates(monkeypatch, passed=True, reasons=()):
-    monkeypatch.setattr(
-        qs.set_gates,
-        "analyze",
-        lambda *a, **k: {"passed": passed, "reasons": list(reasons), "checks": {}},
+# --- plan / dry-run ----------------------------------------------------------------------
+
+
+def _plan(host, tmp_path, **kw):
+    return qs.plan(
+        host, qs.REPO_ROOT, qs.REPO_ROOT / "out" / "qa_suite", kw.get("cues"), kw.get("perf")
     )
 
 
-def test_suite_passes_when_everything_passes(tmp_path, monkeypatch):
-    _stub_gates(monkeypatch)
-    dev = _json(tmp_path / "d.json", GOOD)
-    res = qs.run_suite(tmp_path, tmp_path / "s.yaml", dev, "linux", colab_ledger=tmp_path / "c")
-    assert res["passed"] and res["reasons"] == []
-    assert res["checks"]["post_delta"]["skipped"] is True
-    assert res["checks"]["budget"]["colab_cu_month_cap"] == 300.0
+def test_plan_gaming_frees_gpu_everywhere_and_force_pulls():
+    spec = _plan("gaming", None)
+    cmds = [spec["preflight"], *[j["cmd"] for j in spec["jobs"] if j["cmd"]]]
+    assert all("--free-gpu" in c for c in cmds)
+    for job in spec["jobs"]:
+        if job["pull"]:
+            assert "--force-pull" in job["cmd"]
+    assert any("--site-only" in c for c in cmds)
+    assert sum("--site-only" in c for c in cmds) == 1
 
 
-def test_suite_fails_without_device_even_if_gates_pass(tmp_path, monkeypatch):
-    _stub_gates(monkeypatch)
-    res = qs.run_suite(tmp_path, tmp_path / "s.yaml", None, "linux", colab_ledger=tmp_path / "c")
-    assert res["passed"] is False and res["reasons"][0].startswith("device:")
+def test_plan_mbp_has_no_free_gpu_and_sync_is_optional():
+    spec = _plan("mbp", None)
+    assert all("--free-gpu" not in j["cmd"] for j in spec["jobs"])
+    names = [j["name"] for j in spec["jobs"]]
+    assert "sync" not in names
+    with_sync = _plan("mbp", None, cues="c.json", perf="p.json")
+    assert [j["name"] for j in with_sync["jobs"]][-1] == "sync"
 
 
-def test_suite_propagates_gate_reasons(tmp_path, monkeypatch):
-    _stub_gates(monkeypatch, False, ["black_frame: 1 of 3 frames fail (preview0002.png)"])
-    dev = _json(tmp_path / "d.json", GOOD)
-    res = qs.run_suite(tmp_path, tmp_path / "s.yaml", dev, "linux", colab_ledger=tmp_path / "c")
-    assert res["passed"] is False and "black_frame" in res["reasons"][0]
+def test_plan_show_run_is_48_frames_and_bare_plate_is_bare():
+    spec = {j["name"]: j for j in _plan("mbp", None)["jobs"]}
+    show = spec["set_gates"]["cmd"]
+    assert show[show.index("--frames") + 1] == "48" and "--bare-set" not in show
+    bare = spec["bare_plate_parity"]["cmd"]
+    assert "--bare-set" in bare and bare[bare.index("--frames") + 1] == "1"
 
 
-def test_suite_post_pair_must_be_complete(tmp_path, monkeypatch):
-    _stub_gates(monkeypatch)
-    dev = _json(tmp_path / "d.json", GOOD)
-    with pytest.raises(UsageError, match="together"):
-        qs.run_suite(tmp_path, tmp_path / "s.yaml", dev, "linux", post_on=tmp_path / "a.png")
+def test_cli_dry_run_prints_plan_and_writes_nothing(tmp_path, capsys):
+    out = tmp_path / "r.json"
+    assert qs.main(["--host", "mbp", "--out", str(out), "--dry-run"]) == 0
+    assert json.loads(capsys.readouterr().out)["host"] == "mbp" and not out.exists()
 
 
-def test_suite_runs_post_delta(tmp_path, monkeypatch):
-    _stub_gates(monkeypatch)
+def test_cli_usage_errors(tmp_path):
+    assert qs.main([]) == 2
+    assert qs.main(["--host", "skavenblight", "--out", str(tmp_path / "r.json")]) == 2
+    assert qs.main(["--host", "mbp", "--out", "r", "--cues", "c.json"]) == 2
+
+
+# --- live run with a fake media-run ------------------------------------------------------
+
+
+def _png(path, color=(128, 128, 128), size=(64, 36)):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, color).save(path)
+
+
+class FakeRunner:
+    """Pretends to be media-run: records argv and 'pulls' files per scenario."""
+
+    def __init__(self, work, rc=0, write_show=True, write_post=True, write_bare=True):
+        self.work, self.rc = work, rc
+        self.write_show, self.write_post, self.write_bare = write_show, write_post, write_bare
+        self.calls: list[list[str]] = []
+
+    def __call__(self, cmd):
+        self.calls.append(cmd)
+        if "--site-only" in cmd or self.rc:
+            return self.rc
+        if "blender/post_check.py" in cmd and self.write_post:
+            _png(self.work / "post" / "on.png")
+            _png(self.work / "post" / "off.png", (10, 10, 10))
+        if "--bare-set" in cmd and self.write_bare:
+            _png(self.work / "bare_wide" / "preview0001.png")
+        if "show" in cmd and self.write_show:
+            for i in range(1, 49):
+                _png(self.work / "show_wide" / f"preview{i:04d}.png")
+        return 0
+
+
+def _suite(tmp_path, monkeypatch, runner, **kw):
+    monkeypatch.setattr(qs.plate_parity, "DEFAULT_PLATE", tmp_path / "plate.png")
+    monkeypatch.setattr(
+        qs.set_gates, "analyze", lambda *a, **k: {"passed": True, "reasons": [], "checks": {}}
+    )
+    return qs.run_suite("mbp", tmp_path, tmp_path / "work", runner, **kw)
+
+
+def _by_name(report):
+    return {c["name"]: c for c in report["checks"]}
+
+
+def test_missing_plate_fails_instead_of_skipping(tmp_path, monkeypatch):
+    runner = FakeRunner(tmp_path / "work")
+    report = _suite(tmp_path, monkeypatch, runner)
+    c = _by_name(report)["bare_plate_parity"]
+    assert c["passed"] is False and "not staged" in c["details"] and report["passed"] is False
+
+
+def test_short_show_sequence_fails(tmp_path, monkeypatch):
+    runner = FakeRunner(tmp_path / "work", write_show=False)
+    _png(tmp_path / "work" / "show_wide" / "preview0001.png")
+    report = _suite(tmp_path, monkeypatch, runner)
+    assert _by_name(report)["set_gates"]["passed"] is False
+
+
+def test_missing_post_images_fail_post_delta(tmp_path, monkeypatch):
+    runner = FakeRunner(tmp_path / "work", write_post=False)
+    report = _suite(tmp_path, monkeypatch, runner)
+    assert _by_name(report)["post_delta"]["passed"] is False
+
+
+def test_failed_site_preflight_fails_everything(tmp_path, monkeypatch):
+    runner = FakeRunner(tmp_path / "work", rc=7)
+    report = _suite(tmp_path, monkeypatch, runner)
+    assert report["passed"] is False and _by_name(report)["optics_check"]["rc"] == 7
+
+
+def test_full_pass_with_plate_and_device(tmp_path, monkeypatch):
+    runner = FakeRunner(tmp_path / "work")
+    _png(tmp_path / "plate.png", size=(1920, 1080))
+    monkeypatch.setattr(
+        qs.plate_parity,
+        "compare",
+        lambda *a, **k: {"passed": True, "ssim": 0.9, "mean_luma_ratio": 1.0},
+    )
     monkeypatch.setattr(
         qs.post_delta,
         "compare",
-        lambda a, b: {"passed": False, "ratio_drop": 0.0, "mean_abs_luma_diff": 0.0},
+        lambda a, b: {"passed": True, "ratio_drop": 0.5, "mean_abs_luma_diff": 9.0},
     )
-    from PIL import Image
-
-    for n in ("on.png", "off.png"):
-        Image.new("RGB", (8, 8)).save(tmp_path / n)
     dev = _json(tmp_path / "d.json", GOOD)
-    res = qs.run_suite(
-        tmp_path, tmp_path / "s.yaml", dev, "linux",
-        post_on=tmp_path / "on.png", post_off=tmp_path / "off.png", colab_ledger=tmp_path / "c",
-    )  # fmt: skip
-    assert res["passed"] is False and any(r.startswith("post_delta") for r in res["reasons"])
+    report = _suite(tmp_path, monkeypatch, runner, device_json=dev, platform="linux")
+    assert report["passed"] is True, report
+    assert {c["name"] for c in report["checks"]} == {
+        "optics_check", "post_check", "post_delta", "bare_plate_parity", "set_gates",
+    }  # fmt: skip
+    # pull targets are cleaned before dispatch
+    assert not any("--site-only" in c for c in runner.calls[1:])
 
 
-def test_cli_exit_codes(tmp_path, monkeypatch, capsys):
-    _stub_gates(monkeypatch)
-    dev = _json(tmp_path / "d.json", GOOD)
-    base = [str(tmp_path), "--scene", str(tmp_path / "s.yaml"), "--expect-platform", "linux",
-            "--colab-ledger", str(tmp_path / "c")]  # fmt: skip
-    assert qs.main(base + ["--device-json", str(dev), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["passed"] is True
-    assert qs.main(base) == 1
-    assert qs.main(base + ["--device-json", str(tmp_path / "missing.json")]) == 2
-    assert qs.main([]) == 2
+def test_cli_writes_report_and_exit_code(tmp_path, monkeypatch):
+    monkeypatch.setattr(qs, "REPO_ROOT", tmp_path)
+    runner = FakeRunner(tmp_path / "out" / "qa_suite", rc=1)
+    out = tmp_path / "report.json"
+    assert qs.main(["--host", "gaming", "--out", str(out)], runner=runner) == 1
+    doc = json.loads(out.read_text())
+    assert doc["host"] == "gaming" and doc["passed"] is False

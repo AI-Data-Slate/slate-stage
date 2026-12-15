@@ -37,13 +37,26 @@ def measure(host: str, profile: str, out_dir: Path, lights: int | None = None) -
     frames.mkdir(parents=True, exist_ok=True)
     count = expected_frames()
     device = bench_scene.build(profile, 6 if lights is None else lights)
+    if count < 1:
+        raise RuntimeError(f"{profile}: frame count must be positive (got {count})")
+    for stale in frames.glob("frame*.png"):  # isolate this run from earlier ones
+        stale.unlink()
     bpy.context.scene.render.filepath = str(frames / "frame")
+    wall_start = time.time()
     start = time.perf_counter()
-    bpy.ops.render.render(animation=True)
+    status = bpy.ops.render.render(animation=True)
     wall = time.perf_counter() - start
-    produced = [p for p in sorted(frames.glob("frame*.png"))]
+    if status is not None and "FINISHED" not in status:
+        raise RuntimeError(f"{profile}: render did not finish ({sorted(status)})")
+    produced = sorted(frames.glob("frame*.png"))
     if len(produced) != count:
         raise RuntimeError(f"{profile}: expected {count} frames, got {len(produced)}")
+    for path in produced:
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError(f"{profile}: non-regular frame {path}")
+        stat = path.stat()
+        if stat.st_size <= 0 or stat.st_mtime < wall_start - 1:
+            raise RuntimeError(f"{profile}: empty or stale frame {path}")
     record = dict(
         host=host,
         profile=profile,

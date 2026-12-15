@@ -18,6 +18,7 @@ from pathlib import Path
 
 RESULTS = Path(__file__).resolve().parent / "results"
 TOLERANCE = 0.10
+BASELINE_FRAMES = 48
 
 
 class CheckError(Exception):
@@ -56,16 +57,21 @@ def compare(
     recorded_doc = _load(recorded_path, "baseline")
     new_doc = _load(new_path, "new run")
     for label, doc in (("baseline", recorded_doc), ("new run", new_doc)):
-        if doc.get("host") not in (None, host):
+        if doc.get("host") != host:
             raise CheckError(f"{label} host is {doc.get('host')!r}, expected {host!r}")
-        if doc.get("profile") not in (None, profile):
+        if doc.get("profile") != profile:
             raise CheckError(f"{label} profile is {doc.get('profile')!r}, expected {profile!r}")
+        if doc.get("frames") != BASELINE_FRAMES:
+            raise CheckError(
+                f"{label} frame count is {doc.get('frames')!r}; baselines are valid only at "
+                f"{BASELINE_FRAMES} (a short run is not comparable)"
+            )
+    for key in ("width", "height", "lights", "backend"):
+        if recorded_doc.get(key) != new_doc.get(key):
+            raise CheckError(
+                f"{key} differs: baseline {recorded_doc.get(key)!r} vs new {new_doc.get(key)!r}"
+            )
     recorded, new = _spf(recorded_doc, "baseline"), _spf(new_doc, "new run")
-    if recorded_doc.get("frames") != new_doc.get("frames"):
-        raise CheckError(
-            f"frame count differs: baseline {recorded_doc.get('frames')} "
-            f"vs new {new_doc.get('frames')} (baselines are valid only at the same count)"
-        )
     delta = abs(new - recorded) / recorded
     return {
         "passed": delta <= tolerance,

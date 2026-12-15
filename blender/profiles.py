@@ -82,6 +82,13 @@ def cycles_backend() -> str:
     return "OPTIX" if sys.platform in ("win32", "linux") else "METAL"
 
 
+def _usable_gpu(device, backend: str) -> bool:
+    """A device of ``backend``; OptiX devices must additionally be NVIDIA hardware."""
+    if device.type != backend:
+        return False
+    return backend != "OPTIX" or "nvidia" in device.name.lower()
+
+
 def enable_cycles_device(scene) -> str:
     """Select the GPU backend for ``scene``; return the enabled device names.
 
@@ -95,7 +102,7 @@ def enable_cycles_device(scene) -> str:
     prefs.compute_device_type = backend
     prefs.get_devices()
     for d in prefs.devices:
-        d.use = d.type == backend
+        d.use = _usable_gpu(d, backend)
     device = ", ".join(d.name for d in prefs.devices if d.use)
     if not device:
         raise RuntimeError(f"No {backend} render device available")
@@ -147,8 +154,10 @@ def _check_eevee_gpu(backend: str, vendor: str, device: str) -> None:
         # Headless Linux needs Xvfb + NVIDIA GLX; plain EGL falls back to Mesa llvmpipe.
         if "llvmpipe" in device.lower() or "software" in device.lower():
             raise RuntimeError(f"Software renderer: {vendor} / {device}")
-        if "nvidia" not in vendor.lower() and "nvidia" not in device.lower():
+        if "nvidia" not in vendor.lower():
             raise RuntimeError(f"Unexpected EEVEE vendor: {vendor} / {device}")
+        if backend not in ("OPENGL", "VULKAN"):
+            raise RuntimeError(f"Unexpected EEVEE backend: {backend} / {vendor}")
     elif backend != "METAL" or "apple" not in vendor.lower():
         raise RuntimeError(f"Unexpected EEVEE backend: {backend} / {vendor}")
 
@@ -167,7 +176,7 @@ def device_check(engine: str) -> dict:
         backend = cycles_backend()
         prefs.compute_device_type = backend
         prefs.get_devices()
-        device = ", ".join(d.name for d in prefs.devices if d.type == backend)
+        device = ", ".join(d.name for d in prefs.devices if _usable_gpu(d, backend))
         if not device:
             raise RuntimeError(f"No {backend} render device available")
         return {"backend": backend, "device": device, "blender": bpy.app.version_string}

@@ -94,3 +94,28 @@ def test_missing_files_exit_2(tmp_path, results):
         )
         == 2
     )
+
+
+@pytest.mark.parametrize("drop", ["host", "profile"])
+def test_missing_identity_refused(tmp_path, results, drop):
+    new = _write(tmp_path / "new.json")
+    doc = json.loads(new.read_text())
+    del doc[drop]
+    new.write_text(json.dumps(doc))
+    with pytest.raises(cr.CheckError, match=drop):
+        cr.compare("gaming", "cycles_64", new, results)
+
+
+def test_matching_short_runs_refused(tmp_path):
+    base = _write(tmp_path / "r" / "gaming-cycles_64.json", frames=12).parent
+    new = _write(tmp_path / "new.json", frames=12)
+    with pytest.raises(cr.CheckError, match="frame count"):
+        cr.compare("gaming", "cycles_64", new, base)
+
+
+@pytest.mark.parametrize("key", ["width", "height", "lights", "backend"])
+def test_setting_mismatch_refused(tmp_path, key):
+    base = _write(tmp_path / "r" / "gaming-cycles_64.json", **{key: 1}).parent
+    new = _write(tmp_path / "new.json", **{key: 2})
+    with pytest.raises(cr.CheckError, match=key):
+        cr.compare("gaming", "cycles_64", new, base)

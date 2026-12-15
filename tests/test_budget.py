@@ -24,7 +24,8 @@ def test_usd_records_and_sums(tmp_path):
     b.record_usd("hdri", 7.5, p)
     assert b.usd_spent(p) == 20.0 and b.usd_remaining(p) == 10.0
     rows = [json.loads(x) for x in p.read_text().splitlines()]
-    assert [r["item"] for r in rows] == ["textures", "hdri"]
+    assert [r["category"] for r in rows] == ["textures", "hdri"]
+    assert set(rows[0]) == {"ts_utc", "category", "provider", "usd", "note"}
 
 
 def test_usd_exactly_at_cap_ok_over_cap_refused_and_unwritten(tmp_path):
@@ -48,10 +49,84 @@ def test_usd_requires_item(tmp_path):
         b.record_usd("  ", 1, tmp_path / "l.jsonl")
 
 
-def test_ledger_skips_garbage_lines(tmp_path):
+@pytest.fixture(autouse=True)
+def _isolated_host_ledger(tmp_path, monkeypatch):
+    monkeypatch.setattr(b, "HOST_COLAB", tmp_path / "no-host.jsonl")
+
+
+@pytest.mark.parametrize("text", ["not json\n", "[1]\n", '{"usd": "x"}\n', '{"usd": -3}\n'])
+def test_unreadable_or_bad_ledger_fails_closed(tmp_path, text):
     p = tmp_path / "l.jsonl"
-    p.write_text('not json\n[1]\n{"usd": "x"}\n{"usd": -3}\n{"usd": 2.5}\n')
-    assert b.usd_spent(p) == 2.5
+    p.write_text(text)
+    with pytest.raises(b.BudgetError):
+        b.usd_spent(p)
+    with pytest.raises(b.BudgetError):
+        b.record_usd("a", 1, p)
+    assert p.read_text() == text
+
+
+def test_directory_as_ledger_fails_closed(tmp_path):
+    with pytest.raises(b.BudgetError, match="unreadable"):
+        b.art_usd(tmp_path)
+
+
+def test_concurrent_spends_are_serialised(tmp_path):
+    import threading
+
+    p = tmp_path / "l.jsonl"
+    results = []
+
+    def spend():
+        try:
+            b.append_art(category="c", provider="p", usd=20, path=p)
+            results.append("ok")
+        except b.BudgetError:
+            results.append("refused")
+
+    threads = [threading.Thread(target=spend) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count("ok") == 1 and b.art_usd(p) == 20.0
+
+
+def test_check_art_projects_and_refuses(tmp_path):
+    p = tmp_path / "l.jsonl"
+    b.append_art(category="c", provider="p", usd=25, note="n", path=p)
+    assert b.check_art(5, path=p) == 30.0
+    with pytest.raises(b.BudgetError, match="exceeds"):
+        b.check_art(5.01, path=p)
+
+
+def test_check_colab_uses_max_of_checkout_and_host(tmp_path):
+    local, host = tmp_path / "c.jsonl", tmp_path / "h.jsonl"
+    host.write_text(json.dumps({"ts_utc": "2026-06-02T00:00:00Z", "cu_used": 299}) + "\n")
+    assert b.check_colab("2026-06", 1, path=local, host_path=host) == 300.0
+    with pytest.raises(b.BudgetError, match="exceeds"):
+        b.check_colab("2026-06", 2, path=local, host_path=host)
+    local.write_text(json.dumps({"ts_utc": "2026-06-02T00:00:00Z", "cu_used": 100}) + "\n")
+    assert b.check_colab("2026-06", 1, path=local, host_path=host) == 300.0  # max, not sum
+    assert b.status(tmp_path / "x", local, host, "2026-06")["colab_cu"]["used"] == 299.0
+
+
+def test_unreadable_host_ledger_fails_closed(tmp_path):
+    with pytest.raises(b.BudgetError):
+        b.check_colab("2026-06", 1, path=tmp_path / "c.jsonl", host_path=tmp_path)
+
+
+def test_append_colab_canonical_row_and_validation(tmp_path):
+    p = tmp_path / "c.jsonl"
+    row = {
+        "ts_utc": "2026-06-15T00:00:00Z", "session": "s", "accelerator": "L4",
+        "minutes": 3, "cu_before": 10, "cu_after": 11, "cu_used": 1.0, "rc": 0,
+    }  # fmt: skip
+    out = b.append_colab(row, path=p)
+    assert out["month"] == "2026-06" and b.month_cu("2026-06", p) == 1.0
+    with pytest.raises(b.BudgetError, match="lacks"):
+        b.append_colab({"session": "s"}, path=p)
+    with pytest.raises(b.BudgetError, match="0.0"):
+        b.append_colab({**row, "cu_used": 0}, path=p)
 
 
 def test_colab_month_used_only_counts_month(tmp_path):
@@ -61,10 +136,15 @@ def test_colab_month_used_only_counts_month(tmp_path):
         {"ts": "2026-06-30T23:59:59Z", "cu_used": 4.5},
         {"ts": "2026-05-31T23:59:59Z", "cu_used": 100},
         {"month": "2026-06", "cu_used": 1},
-        {"ts": "2026-06-02T00:00:00Z", "cu_used": -5},
     ]
-    p.write_text("\n".join(json.dumps(r) for r in rows) + "\nbroken\n")
+    p.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     assert b.colab_month_used(p, "2026-06") == 16.0
+    for bad in ("broken\n", json.dumps({"ts": "2026-06-02T00:00:00Z", "cu_used": -5}) + "\n"):
+        with p.open("a") as fh:
+            fh.write(bad)
+        with pytest.raises(b.BudgetError):  # fail closed, never skip a bad row
+            b.colab_month_used(p, "2026-06")
+        p.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     assert b.colab_month_used(tmp_path / "missing.jsonl", "2026-06") == 0.0
 
 
@@ -93,8 +173,11 @@ def test_record_colab_matches_media_run_row_schema(tmp_path):
         path=p,
         now=JUNE,
     )
-    assert set(row) == {"ts", "session", "gpu", "cu_used", "cu_source", "minutes", "script", "rc"}
-    assert row["ts"] == "2026-06-15T00:00:00Z"
+    assert set(row) == {
+        "ts_utc", "month", "session", "accelerator", "cu_used", "cu_source", "minutes", "script",
+        "rc",
+    }  # fmt: skip
+    assert row["ts_utc"] == "2026-06-15T00:00:00Z" and row["month"] == "2026-06"
     assert json.loads(p.read_text()) == row
     assert b.colab_month_used(p, "2026-06") == 1.25
 
@@ -122,3 +205,4 @@ def test_cli(tmp_path, capsys):
     st = json.loads(capsys.readouterr().out)
     assert st["usd"]["spent"] == 5.0 and st["colab_cu"]["cap"] == 300.0
     assert b.main(base + ["bogus"]) == 2
+    assert b.main(base + ["art", "tex", "prov", "1", "--note", "n"]) == 0

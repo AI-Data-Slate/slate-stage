@@ -4,10 +4,14 @@ Runs on a fresh Google Colab VM, normally through
 ``media-run run --target colab -- python tools/colab_render.py ...``. It
 
 1. downloads and SHA256-verifies the Blender 5.3.1 Linux tarball,
-2. clones ``--ref`` of slate-stage (the Linux GPU device logic lives in ``blender/profiles.py``),
-3. builds ``.bsite/`` with Blender's own Python (``pip install --target``),
-4. renders ``--scene`` with ``blender/director.py`` under Xvfb + NVIDIA GLX,
-5. writes ``--tar-out``: ``preview*.png`` at the archive root, no directory entries.
+2. picks the repo: the synchronized working tree when ``--scene`` is given and ``cwd`` carries
+   ``blender/director.py`` (keeps branch edits, private scenes, staged artwork), else a clone
+   checked out at ``--commit`` (verified) or ``--ref`` (default ``main``),
+3. without ``--scene``: runs the standalone benchmark ``bench/run_bench.py --frames N``;
+4. with ``--scene``: builds ``.bsite/`` with Blender's own Python and renders with
+   ``blender/director.py`` under Xvfb + NVIDIA GLX, requiring the complete fresh
+   ``preview0001..N.png`` sequence,
+5. writes ``--tar-out`` (``.tar.gz``): ``preview*.png`` at the archive root, no directory entries.
 
 Nothing here runs on import; ``tests/test_colab_render.py`` pins the pure helpers.
 """
@@ -17,6 +21,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -46,16 +51,96 @@ def run(cmd: list[str], env: dict | None = None, timeout: int = 600) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="colab_render", description=__doc__.splitlines()[0])
-    p.add_argument("--scene", required=True, help="scene.yaml, relative to the repo root")
+    p.add_argument("--scene", default=None, help="scene.yaml (repo-relative); omit for benchmark")
     p.add_argument("--profile", choices=("preview", "show", "hero"), default="show")
     p.add_argument("--frames", type=int, default=48)
     p.add_argument("--resolution", default=None, metavar="WxH")
     p.add_argument("--start", type=float, default=None)
     p.add_argument("--performance", default=None, help="performance.json, relative to repo root")
-    p.add_argument("--ref", default="main", help="slate-stage git ref to render with")
-    p.add_argument("--out", default=str(WORKDIR / "work" / "out"), help="render output directory")
-    p.add_argument("--tar-out", default=str(WORKDIR / "work" / "preview.tar"))
+    p.add_argument("--ref", default="main", help="git ref to clone when no synced tree is present")
+    p.add_argument("--commit", default=None, help="exact commit SHA to check out (wins over --ref)")
+    p.add_argument("--bench-profile", default="cycles_64", help="bench profile when no --scene")
+    p.add_argument("--out", default="out/colab_render", help="render output directory")
+    p.add_argument("--tar-out", default=None, help="write a .tar.gz of preview*.png here")
     return p
+
+
+def checkout_target(args: argparse.Namespace) -> str:
+    """The git revision to render: ``--commit`` if given, else ``--ref`` (never a pinned SHA)."""
+    return args.commit or args.ref
+
+
+def synced_repo(cwd: Path, scene: str | None) -> Path | None:
+    """``cwd`` when media-run synced a working tree (carries ``blender/director.py``)."""
+    if scene is not None and (cwd / "blender" / "director.py").is_file():
+        return cwd
+    return None
+
+
+def verify_commit(actual: str, requested: str | None) -> None:
+    """Raise unless the checked-out ``actual`` SHA matches an explicit ``requested`` SHA."""
+    if requested is None:
+        return
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", requested):
+        raise RuntimeError(f"--commit must be a hex SHA (got {requested!r})")
+    if not actual.lower().startswith(requested.lower()):
+        raise RuntimeError(f"checked out {actual}, expected commit {requested}")
+
+
+def expected_frame_names(frames: int) -> list[str]:
+    if frames < 1:
+        raise RuntimeError(f"--frames must be positive (got {frames})")
+    return [f"preview{i:04d}.png" for i in range(1, frames + 1)]
+
+
+def clean_stale_frames(out_dir: Path) -> None:
+    """Remove ``preview*.png`` from earlier runs so only this run's frames can pass."""
+    for old in Path(out_dir).glob("preview*.png"):
+        old.unlink()
+
+
+def validate_frames(out_dir: Path, frames: int, since: float) -> list[Path]:
+    """The complete, fresh, regular-file ``preview0001..N.png`` sequence, else ``RuntimeError``."""
+    paths = []
+    for name in expected_frame_names(frames):
+        path = Path(out_dir) / name
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError(f"missing or non-regular frame {path}")
+        st = path.stat()
+        if st.st_size <= 0:
+            raise RuntimeError(f"empty frame {path}")
+        if st.st_mtime < since:
+            raise RuntimeError(f"stale frame {path} (older than this run)")
+        paths.append(path)
+    wanted = {p.name for p in paths}
+    extra = sorted(p.name for p in Path(out_dir).glob("preview*.png") if p.name not in wanted)
+    if extra:
+        raise RuntimeError(f"unexpected extra frames {extra[:3]}")
+    return paths
+
+
+def bench_argv(blender: Path, repo: Path, profile: str, out: Path, frames: int) -> list[str]:
+    """Standalone benchmark: ``bench/run_bench.py`` inside Blender (no ``.bsite``/``cache``)."""
+    xvfb = XVFB if profile.startswith("eevee") else []
+    return [
+        *xvfb,
+        str(blender),
+        "-b",
+        "--factory-startup",
+        "--python-exit-code",
+        "1",
+        "-P",
+        str(repo / "bench" / "run_bench.py"),
+        "--",
+        "--host",
+        "colab",
+        "--profile",
+        profile,
+        "--out",
+        str(out),
+        "--frames",
+        str(frames),
+    ]
 
 
 def shot_argv(
@@ -69,7 +154,7 @@ def shot_argv(
     start: float | None = None,
     performance: str | None = None,
 ) -> list[str]:
-    """The Xvfb-wrapped Blender argv for one director render."""
+    """The Xvfb-wrapped Blender argv for one director render (absolute scene/out paths)."""
     argv = [
         *XVFB,
         str(blender),
@@ -81,7 +166,7 @@ def shot_argv(
         str(repo / "blender" / "director.py"),
         "--",
         str(repo / scene),
-        str(out),
+        str(Path(out).resolve()),
         "--profile",
         profile,
         "--frames",
@@ -115,13 +200,22 @@ def blender_python(blender_dir: Path) -> Path:
     return found[0]
 
 
-def write_tar_out(out_dir: Path, tar_path: Path) -> list[str]:
-    """Pack ``preview*.png`` from ``out_dir`` at the archive root (no directory entries)."""
-    frames = sorted(p for p in Path(out_dir).glob("preview*.png") if p.is_file())
+def write_tar_out(out_dir: Path, tar_path: Path, names: list[str] | None = None) -> list[str]:
+    """Pack regular ``preview*.png`` files at the root of a ``.tar.gz`` (no directory entries)."""
+    out_dir = Path(out_dir)
+    if names is None:
+        frames = sorted(
+            p for p in out_dir.glob("preview*.png") if p.is_file() and not p.is_symlink()
+        )
+    else:
+        frames = [out_dir / n for n in names]
     if not frames:
         raise RuntimeError(f"no preview*.png in {out_dir}")
+    for f in frames:
+        if f.is_symlink() or not f.is_file():
+            raise RuntimeError(f"refusing non-regular frame {f}")
     Path(tar_path).parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(tar_path, "w") as tf:
+    with tarfile.open(tar_path, "w:gz") as tf:
         for f in frames:
             tf.add(f, arcname=f.name, recursive=False)
     return [f.name for f in frames]
@@ -140,6 +234,9 @@ def verify_sha256(tarball: Path, checksums: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.frames < 1:
+        print("colab_render: --frames must be positive", file=sys.stderr)
+        return 2
     t0 = time.time()
     tarball = WORKDIR / BLENDER_TAR
     run(["curl", "-sSL", "--retry", "3", "-o", str(tarball), BLENDER_BASE + BLENDER_TAR])
@@ -149,16 +246,44 @@ def main(argv: list[str] | None = None) -> int:
     progress("Checksum verified")
     run(["tar", "-xf", str(tarball), "-C", str(WORKDIR)])
     blender_dir = next(d for d in WORKDIR.glob("blender-*") if d.is_dir())
+    blender = blender_dir / "blender"
 
-    repo = WORKDIR / "slate-stage"
-    run(["git", "clone", "-q", REPO_URL, str(repo)])
-    run(["git", "-C", str(repo), "checkout", "-q", args.ref])
-    run(bsite_install_cmd(blender_python(blender_dir), repo))
+    repo = synced_repo(Path.cwd(), args.scene)
+    if repo is None:
+        repo = WORKDIR / "slate-stage"
+        run(["git", "clone", "-q", REPO_URL, str(repo)])
+        run(["git", "-C", str(repo), "checkout", "-q", checkout_target(args)])
+        head = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        verify_commit(head, args.commit)
+        progress(f"cloned {checkout_target(args)} at {head}")
+    else:
+        progress(f"using synced working tree {repo} (--commit/--ref not applied)")
 
-    out = Path(args.out)
+    out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    since = time.time()
+    if args.scene is None:
+        run(
+            bench_argv(blender, repo, args.bench_profile, out, args.frames),
+            env={"__GLX_VENDOR_LIBRARY_NAME": "nvidia"},
+            timeout=3600,
+        )
+        result = out / "results" / f"colab-{args.bench_profile}.json"
+        if not result.is_file() or result.stat().st_mtime < since:
+            raise RuntimeError(f"benchmark wrote no fresh {result}")
+        progress(f"benchmark done in {time.time() - t0:.0f}s: {result}")
+        return 0
+
+    run(bsite_install_cmd(blender_python(blender_dir), repo))
+    clean_stale_frames(out)
+    since = time.time()
     cmd = shot_argv(
-        blender_dir / "blender",
+        blender,
         repo,
         args.scene,
         out,
@@ -169,8 +294,10 @@ def main(argv: list[str] | None = None) -> int:
         args.performance,
     )
     run(cmd, env=shot_env(repo), timeout=3600)
-    names = write_tar_out(out, Path(args.tar_out))
-    progress(f"packed {len(names)} frames into {args.tar_out} in {time.time() - t0:.0f}s")
+    names = [p.name for p in validate_frames(out, args.frames, since)]
+    if args.tar_out:
+        write_tar_out(out, Path(args.tar_out).resolve(), names)
+        progress(f"packed {len(names)} frames into {args.tar_out} in {time.time() - t0:.0f}s")
     return 0
 
 

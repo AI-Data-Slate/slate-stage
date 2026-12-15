@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import shutil
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -37,10 +38,27 @@ def resolve_args(argv: list[str]) -> tuple[Path, Path] | None:
     return Path(argv[0]).resolve(), Path(argv[1]).resolve()
 
 
+def fresh_file(path: Path, since: float) -> bool:
+    """A non-empty regular file (not a symlink) written at or after ``since``."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    st = path.stat()
+    return st.st_size > 0 and st.st_mtime >= since - 1
+
+
 def director_argv(scene: Path, out: Path) -> list[str]:
     return [
-        "blender", "--", str(scene), str(out), "--profile", "show", "--frames", "1",
-        "--hide-cast", "--resolution", "960x540",
+        "blender",
+        "--",
+        str(scene),
+        str(out),
+        "--profile",
+        "show",
+        "--frames",
+        "1",
+        "--hide-cast",
+        "--resolution",
+        "960x540",
     ]
 
 
@@ -54,6 +72,10 @@ def main() -> int:
         return 2
     scene_path, out = paths
     director = _load_director()
+    out.mkdir(parents=True, exist_ok=True)
+    for stale in ("preview0001.png", "on.png", "off.png"):  # only this run's frames may pass
+        (out / stale).unlink(missing_ok=True)
+    started = time.time()
     sys.argv = director_argv(scene_path, out)
     try:
         director.main()
@@ -61,8 +83,8 @@ def main() -> int:
         if exc.code not in (0, None):
             return int(exc.code) if isinstance(exc.code, int) else 1
     frame = out / "preview0001.png"
-    if not frame.is_file():
-        print(f"post_check: director wrote no {frame}", file=sys.stderr)
+    if not fresh_file(frame, started):
+        print(f"post_check: director wrote no fresh {frame}", file=sys.stderr)
         return 1
     shutil.copyfile(frame, out / "on.png")
     scene = bpy.context.scene
@@ -73,7 +95,7 @@ def main() -> int:
     scene.frame_set(1)
     scene.render.filepath = str(out / "off.png")
     bpy.ops.render.render(write_still=True)
-    if not (out / "off.png").is_file():
+    if not fresh_file(out / "off.png", started):
         print("post_check: off.png was not written", file=sys.stderr)
         return 1
     print(f"post_check: wrote {out / 'on.png'} and {out / 'off.png'}")

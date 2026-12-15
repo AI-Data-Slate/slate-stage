@@ -109,3 +109,77 @@ def test_verify_sha256(tmp_path):
         cr.verify_sha256(f, f"{'0' * 64}  {cr.BLENDER_TAR}\n")
     with pytest.raises(RuntimeError, match="No linux"):
         cr.verify_sha256(f, "abc  other.tar\n")
+
+
+# --- round-2 review: modes, commit verification, gzip archive, frame freshness -------------
+
+
+def test_synced_tree_is_used_only_with_scene(tmp_path):
+    (tmp_path / "blender").mkdir()
+    (tmp_path / "blender" / "director.py").write_text("")
+    assert cr.synced_repo(tmp_path, "scenes/x.yaml") == tmp_path
+    assert cr.synced_repo(tmp_path, None) is None  # benchmark mode clones
+    assert cr.synced_repo(tmp_path / "empty", "scenes/x.yaml") is None
+
+
+def test_commit_wins_over_ref_and_is_verified():
+    args = cr.build_parser().parse_args(["--ref", "dev", "--commit", "abc1234"])
+    assert cr.checkout_target(args) == "abc1234"
+    assert cr.checkout_target(cr.build_parser().parse_args([])) == "main"
+    cr.verify_commit("abc1234def", "abc1234")
+    with pytest.raises(RuntimeError, match="expected commit"):
+        cr.verify_commit("ffff000", "abc1234")
+    with pytest.raises(RuntimeError, match="hex SHA"):
+        cr.verify_commit("abc1234", "main; rm -rf")
+
+
+def test_bench_argv_has_no_site_or_cache():
+    argv = cr.bench_argv(Path("/b/blender"), Path("/r"), "eevee_fast", Path("/o"), 48)
+    joined = " ".join(argv)
+    assert "run_bench.py" in joined and "--frames" in argv and ".bsite" not in joined
+
+
+def _frames(d, n, start=1):
+    d.mkdir(parents=True, exist_ok=True)
+    for i in range(start, n + 1):
+        (d / f"preview{i:04d}.png").write_bytes(b"x")
+
+
+def test_validate_frames_requires_complete_fresh_regular_sequence(tmp_path):
+    import time
+
+    since = time.time() - 5
+    _frames(tmp_path, 3)
+    assert len(cr.validate_frames(tmp_path, 3, since)) == 3
+    with pytest.raises(RuntimeError, match="missing"):
+        cr.validate_frames(tmp_path, 4, since)
+    with pytest.raises(RuntimeError, match="extra"):
+        cr.validate_frames(tmp_path, 2, since)
+    with pytest.raises(RuntimeError, match="stale"):
+        cr.validate_frames(tmp_path, 3, time.time() + 100)
+    with pytest.raises(RuntimeError, match="positive"):
+        cr.validate_frames(tmp_path, 0, since)
+    (tmp_path / "preview0002.png").unlink()
+    (tmp_path / "preview0002.png").symlink_to(tmp_path / "preview0001.png")
+    with pytest.raises(RuntimeError, match="non-regular"):
+        cr.validate_frames(tmp_path, 3, since)
+
+
+def test_tar_out_is_gzip_flat_regular_frames(tmp_path):
+    import tarfile
+
+    _frames(tmp_path, 2)
+    out = tmp_path / "o" / "frames.tar.gz"
+    assert cr.write_tar_out(tmp_path, out) == ["preview0001.png", "preview0002.png"]
+    with tarfile.open(out, "r:gz") as tf:
+        assert tf.getnames() == ["preview0001.png", "preview0002.png"]
+    empty = tmp_path / "e"
+    empty.mkdir()
+    with pytest.raises(RuntimeError, match="no preview"):
+        cr.write_tar_out(empty, tmp_path / "x.tar.gz")
+
+
+def test_clean_stale_frames(tmp_path):
+    _frames(tmp_path, 2)
+    cr.clean_stale_frames(tmp_path)
+    assert not list(tmp_path.glob("preview*.png"))
