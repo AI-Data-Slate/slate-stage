@@ -518,3 +518,117 @@ def test_unknown_actor_turn_is_bad_input(ep09_cues: dict, ep09_perf: dict):
     )
     problem = validate_inputs(cues, ep09_perf)
     assert problem is not None and "unsupported actor" in problem
+
+
+# --- SS-SLICE.3: max_offset_frames / analyze --------------------------------
+
+
+def _write(tmp_path, name: str, doc: dict) -> Path:
+    path = tmp_path / name
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path
+
+
+def test_max_offset_frames_is_zero_for_committed_fixture(ep09_cues, ep09_perf):
+    from slate_stage.qa.sync import max_offset_frames
+
+    assert max_offset_frames(ep09_cues, ep09_perf) == 0
+
+
+def test_max_offset_frames_reports_one_frame_shift(ep09_cues, ep09_perf):
+    from slate_stage.qa.sync import max_offset_frames
+
+    shifted = _shift_jaw(ep09_perf, 1)
+    assert max_offset_frames(ep09_cues, shifted) == 1
+
+
+def test_max_offset_frames_reports_two_frame_shift(ep09_cues, ep09_perf):
+    from slate_stage.qa.sync import max_offset_frames
+
+    shifted = _shift_jaw(ep09_perf, 2)
+    assert max_offset_frames(ep09_cues, shifted) == 2
+
+
+def test_max_offset_frames_not_found_is_max_search_plus_one(ep09_cues, ep09_perf):
+    from slate_stage.qa.sync import max_offset_frames
+
+    shifted = _shift_jaw(ep09_perf, 40)
+    assert max_offset_frames(ep09_cues, shifted, max_search=3) == 4
+
+
+def test_max_offset_frames_zero_without_nine_visemes(ep09_cues, ep09_perf):
+    from slate_stage.qa.sync import max_offset_frames
+
+    cues = copy.deepcopy(ep09_cues)
+    cues["visemes"] = [v for v in cues["visemes"] if v["actor"] != "nine"]
+    assert max_offset_frames(cues, ep09_perf) == 0
+
+
+def test_analyze_passes_on_committed_fixture():
+    from slate_stage.qa.sync import analyze
+
+    res = analyze(CUES_PATH, PERF_PATH)
+    assert res == {"passed": True, "reasons": [], "max_offset_frames": 0}
+
+
+def test_analyze_fails_on_two_frame_shift(tmp_path, ep09_perf):
+    from slate_stage.qa.sync import analyze
+
+    perf_path = _write(tmp_path, "perf.json", _shift_jaw(ep09_perf, 2))
+    res = analyze(CUES_PATH, perf_path)
+    assert res["passed"] is False
+    assert res["reasons"]
+    assert res["max_offset_frames"] == 2
+
+
+def test_analyze_bad_input_raises_value_error(tmp_path, ep09_cues, ep09_perf):
+    from slate_stage.qa.sync import analyze
+
+    bad = dict(ep09_cues)
+    bad["version"] = 2
+    cues_path = _write(tmp_path, "cues.json", bad)
+    with pytest.raises(ValueError, match="version 1"):
+        analyze(cues_path, PERF_PATH)
+
+
+def test_max_offset_frames_reports_negative_shift(ep09_cues, ep09_perf):
+    from slate_stage.qa.sync import max_offset_frames
+
+    assert max_offset_frames(ep09_cues, _shift_jaw(ep09_perf, -1)) == 1
+    assert max_offset_frames(ep09_cues, _shift_jaw(ep09_perf, -3)) == 3
+
+
+def test_max_offset_frames_search_boundary(ep09_cues, ep09_perf):
+    from slate_stage.qa.sync import max_offset_frames
+
+    shifted = _shift_jaw(ep09_perf, 3)
+    assert max_offset_frames(ep09_cues, shifted, max_search=3) == 3
+    assert max_offset_frames(ep09_cues, shifted, max_search=2) == 3  # max_search + 1
+
+
+def test_analyze_tolerance_boundary(tmp_path, ep09_perf):
+    from slate_stage.qa.sync import analyze
+
+    one = _write(tmp_path, "one.json", _shift_jaw(ep09_perf, 1))
+    two = _write(tmp_path, "two.json", _shift_jaw(ep09_perf, 2))
+    assert analyze(CUES_PATH, one, tolerance=1)["passed"] is True
+    assert analyze(CUES_PATH, one, tolerance=0)["passed"] is False
+    assert analyze(CUES_PATH, two, tolerance=1)["passed"] is False
+    assert analyze(CUES_PATH, two, tolerance=2)["passed"] is True
+    assert analyze(CUES_PATH, one)["max_offset_frames"] == 1
+
+
+def test_analyze_negative_shift_fails_and_reports(tmp_path, ep09_perf):
+    from slate_stage.qa.sync import analyze
+
+    res = analyze(CUES_PATH, _write(tmp_path, "neg.json", _shift_jaw(ep09_perf, -2)))
+    assert res["passed"] is False and res["max_offset_frames"] == 2
+
+
+def test_analyze_bad_performance_raises_value_error(tmp_path, ep09_perf):
+    from slate_stage.qa.sync import analyze
+
+    bad = dict(ep09_perf)
+    del bad["actors"]
+    with pytest.raises(ValueError, match="actors"):
+        analyze(CUES_PATH, _write(tmp_path, "perf.json", bad))
