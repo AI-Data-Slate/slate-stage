@@ -62,7 +62,8 @@ def test_cut_pngs_split_teeth_from_jaw(tmp_path):
     src.save(jaw_in)
     jaw_out, teeth = jaw_cut_pngs(src, jaw_in, rig, tmp_path)
     with Image.open(jaw_out) as jaw, Image.open(teeth) as up:
-        assert jaw.getpixel((60, 85))[3] == 0  # teeth moved to the fixed card
+        assert jaw.getpixel((60, 80))[3] == 0  # paint above the teeth is fixed
+        assert jaw.getpixel((60, 88))[3] == 255  # dark mouth fill rides the jaw
         assert jaw.getpixel((60, 95))[3] == 255  # jaw body untouched
         assert up.getpixel((60, 85))[3] > 200
         assert up.getpixel((60, 95))[3] == 0
@@ -76,3 +77,62 @@ def test_cut_disabled_by_default(monkeypatch):
     monkeypatch.setenv("SLATE_NINE_JAW_CUT", "1")
     assert jaw_cut_enabled({"cut": CUT}) is True
     assert jaw_cut_enabled({}) is False  # no cut block, nothing to do
+
+
+def _gradient_src() -> Image.Image:
+    """Source whose every row has a unique colour so slid pixels are detectable."""
+    image = Image.new("RGBA", SIZE, (0, 0, 0, 255))
+    for y in range(SIZE[1]):
+        for x in range(SIZE[0]):
+            image.putpixel((x, y), (y, 200, 100, 255))
+    for x in range(SIZE[0]):
+        image.putpixel((x, SEAM_Y), (10, 10, 10, 255))  # the bite line
+    return image
+
+
+def _composite(src, rig, tmp_path, shift):
+    from slate_stage.rigs.jaw_cut import jaw_cut_pngs
+
+    jaw_in = tmp_path / "jaw.png"
+    src.save(jaw_in)
+    jaw_out, teeth_out = jaw_cut_pngs(src, jaw_in, rig, tmp_path)
+    out = Image.new("RGBA", src.size, (0, 0, 0, 255))
+    with Image.open(jaw_out) as jaw, Image.open(teeth_out) as teeth:
+        moved = Image.new("RGBA", src.size, (0, 0, 0, 0))
+        moved.paste(jaw, (0, shift))
+        out.alpha_composite(moved)
+        out.alpha_composite(teeth)
+    return out
+
+
+def test_open_jaw_slides_no_paint_over_the_fixed_teeth(tmp_path):
+    """Composited open pose: rows above the seam stay put (no tan band)."""
+    rig = {"cut": CUT}
+    src = _gradient_src()
+    shift = 4  # jaw opens 4 px; the dark fill is 5 px tall
+    out = _composite(src, rig, tmp_path, shift)
+    for x in (50, 60, 70):
+        for y in range(0, SEAM_Y - 1):  # everything above the bite seam
+            assert out.getpixel((x, y))[:3] == src.getpixel((x, y))[:3], (x, y)
+
+
+def test_open_jaw_shows_dark_mouth_then_lower_teeth(tmp_path):
+    rig = {"cut": CUT}
+    src = _gradient_src()
+    shift = 4
+    out = _composite(src, rig, tmp_path, shift)
+    dark = tuple(round(255 * c) for c in CUT["fill"])
+    for y in range(SEAM_Y + 1, SEAM_Y + shift):  # the gap is the dark mouth
+        r, g, b, _ = out.getpixel((60, y))
+        assert max(abs(r - dark[0]), abs(g - dark[1]), abs(b - dark[2])) < 12, y
+    for y in range(SEAM_Y + shift + 2, SEAM_Y + 20):  # lower teeth moved down
+        assert out.getpixel((60, y))[:3] == src.getpixel((60, y - shift))[:3], y
+
+
+def test_closed_jaw_composite_matches_the_source(tmp_path):
+    rig = {"cut": CUT}
+    src = _gradient_src()
+    out = _composite(src, rig, tmp_path, 0)
+    for y in range(0, SIZE[1], 3):
+        got, want = out.getpixel((60, y))[:3], src.getpixel((60, y))[:3]
+        assert max(abs(a - b) for a, b in zip(got, want, strict=True)) <= 3, y  # seam row is dark either way

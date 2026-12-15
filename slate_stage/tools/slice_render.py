@@ -55,6 +55,8 @@ SHOT_CAMS = {
 # while the set plate stays within noise). Global defaults are untouched.
 HOST_LIGHT_GAIN = "6,4"
 HOST_LIGHT_VOLUME = "0"
+# Slice-only Nine bite: fixed upper teeth + dark mouth (opt-in env; rig default is off).
+JAW_CUT_ENV = "SLATE_NINE_JAW_CUT=1"
 SYNC_FILES = [
     "blender", "slate_stage", "tools", "bench", "assets", SCENE_REL, "scenes/ep09_s02_excerpt",
     "cache/set_art", "cache/rig_art", "cache/slice_glass",
@@ -118,6 +120,7 @@ def _media(host: str, repo: Path, *flags: str, cmd: list[str]) -> list[str]:
 
 def render_argv(host: str, shot: Shot, repo: Path, profile: str) -> list[str]:
     flags = ["--free-gpu"] if host == "gaming" else []
+    flags += ["--env", JAW_CUT_ENV]
     for rel in SYNC_FILES:
         flags += ["--sync", rel]
     flags += ["--pull", shot.rel_dir, "--force-pull"]

@@ -67,6 +67,11 @@ def test_render_argv_exact(scene):
     # slice-only host light correction (readable hosts; set plate untouched)
     assert tail[tail.index("--host-light-gain") + 1] == "6,4"
     assert tail[tail.index("--host-light-volume") + 1] == "0"
+    # slice-only Nine jaw cut: the env flag reaches the remote Blender process
+    for host in ("mbp", "gaming"):
+        flags = sr.render_argv(host, shot, Path("/repo"), "show")
+        flags = flags[: flags.index("--")]
+        assert flags[flags.index("--env") + 1] == "SLATE_NINE_JAW_CUT=1"
 
 
 class FakeRunner:

@@ -77,10 +77,13 @@ def jaw_cut_masks(image: Image.Image, cut: dict) -> tuple[Image.Image, Image.Ima
         inx = _smooth((x - x0) / soft) * _smooth((x1 - x) / soft)
         inx_fill = _smooth((x - x0 - soft) / soft) * _smooth((x1 - soft - x) / soft)
         line = seam[x]
-        for y in range(max(0, int(line - up) - 2), min(h, int(line) + 2)):
+        # Everything above the seam in these columns is fixed: paint left in
+        # the moving card above the teeth would slide down over them (a tan
+        # band) when the jaw opens.
+        for y in range(0, min(h, int(line) + 2)):
             above = min(1.0, max(0.0, (line - y) / 1.5 + 0.5))
             v = (line - y) / up
-            kp[x, y] = round(255 * inx * above * _smooth((1 - v) / 0.25))
+            kp[x, y] = round(255 * inx * above)
             fp[x, y] = round(255 * inx_fill * above * _smooth((0.7 - v) / 0.2))
     return keep, fill
 
@@ -97,9 +100,13 @@ def jaw_cut_pngs(
     with Image.open(jaw_png) as opened:
         jaw = opened.convert("RGBA")
     dark_layer = Image.new("RGBA", jaw.size, (*dark, 255))
-    jaw = Image.composite(dark_layer, jaw, fill)
-    original_alpha = Image.open(jaw_png).convert("RGBA").getchannel("A")
-    jaw.putalpha(ImageChops.multiply(original_alpha, ImageChops.invert(keep)))
+    original_alpha = jaw.getchannel("A")
+    # Dark wherever the fill is present at all; its softness rides on alpha.
+    jaw = Image.composite(dark_layer, jaw, fill.point(lambda v: 255 if v else 0))
+    # The moving card keeps only what is not fixed, plus the dark mouth fill
+    # (hidden behind the fixed teeth until the jaw opens).
+    fixed = ImageChops.multiply(keep, ImageChops.invert(fill))
+    jaw.putalpha(ImageChops.multiply(original_alpha, ImageChops.invert(fixed)))
     teeth = source.convert("RGBA")
     teeth.putalpha(ImageChops.multiply(teeth.getchannel("A"), keep))
     dest_dir = Path(dest_dir)
