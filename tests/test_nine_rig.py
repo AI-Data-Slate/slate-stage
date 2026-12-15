@@ -112,3 +112,32 @@ def test_hover_and_tilt_steps_are_eased():
     # a window that opens inside a held value does not ramp in
     held = {"push": [(f, 1.05) for f in range(10, 40)]}
     assert pose_for_frame(held, 10, 1).push == pytest.approx(1.05)
+
+
+def test_jaw_drive_scales_angle_and_clamps_without_changing_jaw_channel():
+    from rigs.nine import pose_for_frame
+
+    plan = {"jaw": [(1, 0.5), (2, 0.25), (3, 0.0)]}
+    base = pose_for_frame(plan, start_frame=1, frame=1)
+    assert base.jaw_angle_deg == pytest.approx(4.0)  # default drive unchanged
+    p = pose_for_frame(plan, start_frame=1, frame=1, jaw_drive=2.0)
+    assert p.jaw == pytest.approx(0.5)  # cue channel untouched (sync)
+    assert p.jaw_angle_deg == pytest.approx(8.0)
+    assert pose_for_frame(plan, 1, 2, jaw_drive=2.0).jaw_angle_deg == pytest.approx(4.0)
+    assert pose_for_frame(plan, 1, 3, jaw_drive=2.0).jaw_angle_deg == 0.0
+    # never exceeds the rig's full-open angle
+    big = pose_for_frame({"jaw": [(1, 1.0)]}, 1, 1, jaw_drive=3.0)
+    assert big.jaw_angle_deg == pytest.approx(8.0)
+
+
+def test_jaw_drive_from_env(monkeypatch):
+    from rigs.nine import jaw_drive_from_env
+
+    monkeypatch.delenv("SLATE_NINE_JAW_DRIVE", raising=False)
+    assert jaw_drive_from_env() == 1.0
+    monkeypatch.setenv("SLATE_NINE_JAW_DRIVE", "2.0")
+    assert jaw_drive_from_env() == 2.0
+    monkeypatch.setenv("SLATE_NINE_JAW_DRIVE", "junk")
+    assert jaw_drive_from_env() == 1.0
+    monkeypatch.setenv("SLATE_NINE_JAW_DRIVE", "-1")
+    assert jaw_drive_from_env() == 1.0
