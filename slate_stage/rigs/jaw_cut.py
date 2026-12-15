@@ -1,0 +1,111 @@
+"""Opt-in port of the warp rig's jaw ``cut`` onto the Nine card rig.
+
+The rig JSON's ``cut`` block marks a bite seam: the upper teeth stay fixed and
+the paint under the seam drops, with a dark mouth behind the teeth in the
+moving layer. The card port ignored it, so both tooth rows moved together.
+Pillow only (Blender's embedded Python has no numpy). Off unless
+``SLATE_NINE_JAW_CUT=1``; global rig defaults are unchanged.
+"""
+from __future__ import annotations
+
+import os
+import statistics
+from pathlib import Path
+
+from PIL import Image
+
+ENV_FLAG = "SLATE_NINE_JAW_CUT"
+
+
+def jaw_cut_enabled(rig: dict) -> bool:
+    return bool(rig.get("cut")) and os.environ.get(ENV_FLAG, "") == "1"
+
+
+def _smooth(t: float) -> float:
+    t = min(1.0, max(0.0, t))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _columns(size: tuple[int, int], cut: dict) -> tuple[int, int, int, int]:
+    w, h = size
+    x0, x1 = (int(v / 100 * w) for v in cut["x"])
+    y0, y1 = (int(v / 100 * h) for v in cut["search_y"])
+    return max(0, x0), min(w, x1), max(0, y0), min(h, y1)
+
+
+def seam_rows(image: Image.Image, cut: dict) -> dict[int, float]:
+    """Bite seam row per column: darkest row of the search band, de-outliered."""
+    rgba = image.convert("RGBA")
+    w, _ = rgba.size
+    x0, x1, y0, y1 = _columns(rgba.size, cut)
+    px = rgba.load()
+    k = max(3, int(0.012 * w))
+
+    def lum(x: int, y: int) -> float:
+        r, g, b, a = px[x, y]
+        return (r + g + b) / 3.0 / max(a / 255.0, 1e-3)
+
+    raw: dict[int, int] = {}
+    for x in range(x0, x1):
+        best_y, best = y0, float("inf")
+        for y in range(y0, y1):
+            xs = range(max(0, x - k), min(w, x + k + 1))
+            mean = sum(lum(i, y) for i in xs) / len(xs)
+            if mean < best:
+                best, best_y = mean, y
+        raw[x] = best_y
+    cols = sorted(raw)
+    kk = max(2, int(0.008 * w))
+    smoothed: dict[int, float] = {}
+    for i, x in enumerate(cols):
+        window = [raw[c] for c in cols[max(0, i - 4 * kk): i + 4 * kk + 1]]
+        smoothed[x] = float(statistics.median(window))
+    return smoothed
+
+
+def jaw_cut_masks(image: Image.Image, cut: dict) -> tuple[Image.Image, Image.Image]:
+    """(keep, fill) L masks: the fixed upper teeth and the dark mouth fill."""
+    w, h = image.size
+    x0, x1, _, _ = _columns(image.size, cut)
+    seam = seam_rows(image, cut)
+    up = float(cut["up"]) / 100 * h
+    soft = 0.02 * w
+    keep = Image.new("L", image.size, 0)
+    fill = Image.new("L", image.size, 0)
+    kp, fp = keep.load(), fill.load()
+    for x in range(x0, x1):
+        inx = _smooth((x - x0) / soft) * _smooth((x1 - x) / soft)
+        inx_fill = _smooth((x - x0 - soft) / soft) * _smooth((x1 - soft - x) / soft)
+        line = seam[x]
+        for y in range(max(0, int(line - up) - 2), min(h, int(line) + 2)):
+            above = min(1.0, max(0.0, (line - y) / 1.5 + 0.5))
+            v = (line - y) / up
+            kp[x, y] = round(255 * inx * above * _smooth((1 - v) / 0.25))
+            fp[x, y] = round(255 * inx_fill * above * _smooth((0.7 - v) / 0.2))
+    return keep, fill
+
+
+def jaw_cut_pngs(
+    source: Image.Image, jaw_png: Path, rig: dict, dest_dir: Path
+) -> tuple[Path, Path]:
+    """Write (jaw with teeth removed + dark fill, fixed upper-teeth card) PNGs."""
+    from PIL import ImageChops
+
+    cut = rig["cut"]
+    keep, fill = jaw_cut_masks(source, cut)
+    dark = tuple(round(255 * float(c)) for c in cut["fill"])
+    with Image.open(jaw_png) as opened:
+        jaw = opened.convert("RGBA")
+    dark_layer = Image.new("RGBA", jaw.size, (*dark, 255))
+    jaw = Image.composite(dark_layer, jaw, fill)
+    original_alpha = Image.open(jaw_png).convert("RGBA").getchannel("A")
+    jaw.putalpha(ImageChops.multiply(original_alpha, ImageChops.invert(keep)))
+    teeth = source.convert("RGBA")
+    teeth.putalpha(ImageChops.multiply(teeth.getchannel("A"), keep))
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    jaw_out = dest_dir / "R045_jaw_cut.png"
+    teeth_out = dest_dir / "R045_teeth.png"
+    jaw.save(jaw_out)
+    teeth.save(teeth_out)
+    return jaw_out, teeth_out

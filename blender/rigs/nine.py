@@ -459,7 +459,29 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     jaw_png = jaw_masked_png(
         png, rig, art_dir / "R045_jaw.png", (width_px, height_px)
     )
+    teeth_png = None
+    from slate_stage.rigs.jaw_cut import jaw_cut_enabled, jaw_cut_pngs
+
+    if jaw_cut_enabled(rig):
+        # Opt-in (SLATE_NINE_JAW_CUT=1): fixed upper teeth + dark mouth fill,
+        # as in the warp rig's `cut`. Default build is unchanged.
+        from PIL import Image
+
+        with Image.open(png) as source:
+            jaw_png, teeth_png = jaw_cut_pngs(
+                source.convert("RGBA"), jaw_png, rig, art_dir
+            )
     jaw_hinge_xyz = hinge
+    if teeth_png is not None:
+        teeth = build_card(
+            f"{actor}_teeth",
+            teeth_png,
+            height_m,
+            origin_pct=feet,
+            location=(0, -0.003, 0),  # fixed, in front of the moving jaw card
+        )
+        teeth.parent = root
+        teeth.matrix_parent_inverse = root.matrix_world.inverted()
     jaw = build_card(
         f"{actor}_jaw",
         jaw_png,
