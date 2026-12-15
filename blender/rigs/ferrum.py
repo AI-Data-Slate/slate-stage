@@ -48,6 +48,15 @@ _PROP_PREFIX = "ferrum_"
 
 # Amber grille glow, set explicitly rather than relying on Blender defaults.
 EMISSION_COLOR = (1.0, 0.45, 0.05, 1.0)
+GRILLE_AMBER = (255, 130, 20)
+# Speech values peak near 0.46; the Standard view transform of the show profile
+# still needs a strong boost for a readable glow on dark bronze.
+GRILLE_EMISSION_GAIN = 8.0
+# The bottom-up fill is revealed in registered horizontal bands: the amber mask
+# stays fixed on the real slat gaps while bands switch on from the bottom slat.
+GRILLE_BANDS = 10
+# Overlay depth in -Y (toward camera); the grille must not be coplanar with head.
+_CARD_DEPTH_Y = {"monocle_iris": -0.00025, "grille": -0.00035, "monocle_lid": -0.00050}
 
 # Bone-local +Y is world up for a bone built head->tail along world +Z.
 # Lift channels are vertical offsets; keep the mapping testable without bpy.
@@ -217,6 +226,54 @@ def _lens_layer(src, rig, name):
     return dest
 
 
+def _grille_layer(src, rig):
+    """Amber emission layer: only the dark slat gaps inside the grille box."""
+    import math
+
+    from PIL import Image, ImageChops
+
+    src = Path(src)
+    with Image.open(src) as image:
+        rgba = image.convert("RGBA")
+    w, h = rgba.size
+    bx0, by0, bx1, by1 = rig["boxes"]["grille"]
+    x0, y0 = max(0, int(w * bx0 / 100)), max(0, int(h * by0 / 100))
+    x1, y1 = min(w, int(w * bx1 / 100)), min(h, int(h * by1 / 100))
+    bw, bh = x1 - x0, y1 - y0
+    layer = Image.new("RGBA", (w, h), (*GRILLE_AMBER, 0))
+    if bw > 1 and bh > 1:
+        lum = rgba.crop((x0, y0, x1, y1)).convert("L")
+        hist, acc, p95 = lum.histogram(), 0, 255
+        for level, count in enumerate(hist):
+            acc += count
+            if acc >= 0.95 * bw * bh:
+                p95 = level
+                break
+        lut = [
+            int(255 * min(1.0, max(0.0, 1.5 - 2.6 * v / (p95 + 1e-6))) ** 1.4)
+            for v in range(256)
+        ]
+        gaps = lum.point(lut)
+        taper = Image.new("L", (bw, 1))
+        taper.putdata([
+            int(255 * max(0.0, math.sin(math.pi * i / (bw - 1))) ** 0.5) for i in range(bw)
+        ])
+        feather = Image.new("L", (1, bh))
+        edge = max(1, bh // 8)
+        feather.putdata([
+            int(255 * min(1.0, (min(j, bh - 1 - j) + 0.5) / edge)) for j in range(bh)
+        ])
+        gaps = ImageChops.multiply(gaps, taper.resize((bw, bh)))
+        gaps = ImageChops.multiply(gaps, feather.resize((bw, bh)))
+        gaps = ImageChops.multiply(gaps, rgba.getchannel("A").crop((x0, y0, x1, y1)))
+        alpha = Image.new("L", (w, h), 0)
+        alpha.paste(gaps, (x0, y0))
+        layer.putalpha(alpha)
+    dest = src.with_name(f"{src.stem}_grille.png")
+    layer.save(dest)
+    return dest
+
+
 def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = None):
     """Build the Ferrum rig root object (or None when bpy is unavailable)."""
     if not HAS_BPY:
@@ -275,11 +332,22 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         (pivots["body"][1] - 50.0) / 100.0 * height_m
         + arm.data.bones["body"].length
     )
+    pieces = []
     for card in layout.cards:
+        if card.name == "grille":
+            pieces.extend(
+                (card, name, crop, band)
+                for name, crop, band in _grille_bands(card, rig)
+            )
+        else:
+            pieces.append((card, card.name, card.crop, None))
+    for card, piece_name, piece_crop, band in pieces:
         pivot = layout.pivots[card.pivot_name]
         if card.name in ('monocle_iris','monocle_lid'):
             card_png = _lens_layer(png, rig, card.name)
             pivot = layout.pivots['monocle_iris']
+        elif card.name == "grille":
+            card_png = _grille_layer(png, rig)
         elif card.name == "body":
             card_png = body_png
         elif card.name in _BODY_KNOCKOUT_CARDS:
@@ -289,11 +357,11 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         else:
             card_png = png
         obj = build_card(
-            f"{actor}_{card.name}",
+            f"{actor}_{piece_name}",
             card_png,
             height_m,
             origin_pct=pivot,
-            uv_crop=card.crop,
+            uv_crop=piece_crop,
         )
         if obj is None:
             continue
@@ -313,14 +381,13 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         # pixel-for-pixel at rest, or the extra alpha breaks the silhouette.
         bone = arm.data.bones[card.pivot_name]
         obj.matrix_parent_inverse = bone.matrix_local.inverted()
-        x0, y0, x1, y1 = card.crop
         pivot_x, pivot_y = pivot
         # With the bone's rest matrix cancelled, the mesh's local centre is
         # ((crop centre - pivot)/100 * frame) and location shifts it into the
         # full-frame coordinate system where the body card already sits.
         obj.location = (
             (pivot_x / 100.0 - 0.5) * height_m * aspect,
-            {'monocle_iris': -.00025, 'monocle_lid': -.00050}.get(card.name, obj.location.y),
+            _CARD_DEPTH_Y.get(card.name, obj.location.y),
             (hem_rest_center + (50.0 - pivot_y) / 100.0 * height_m),
         )
         obj["slate_card"] = card.name
@@ -334,6 +401,10 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
             ]
             obj["ferrum_emission_channel"] = card.channel
             overlay_names.append(obj.name)
+            if band is not None:
+                obj["ferrum_grille_band"] = band
+                rest = CHANNEL_SPECS["ferrum"]["grille"]["rest"]
+                obj.scale = (1.0, 1.0, _band_scale(band, rest))
             if card.channel == "monocle_lid":
                 rest_open = _shutter_opacity(CHANNEL_SPECS["ferrum"]["monocle_lid"]["rest"])
                 for material in obj.data.materials:
@@ -346,9 +417,36 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
                             principled.inputs["Emission Color"].default_value = (
                                 EMISSION_COLOR
                             )
+                        if principled and "Emission Strength" in principled.inputs:
+                            principled.inputs["Emission Strength"].default_value = 0.0
     # Scope overlay collection to this actor's root, not all of bpy.data.
     root["ferrum_overlay_names"] = overlay_names
     return root
+
+
+def _grille_bands(card, rig):
+    """Split the grille card into registered bottom-up bands: (name, crop, index)."""
+    cx0, cy0, cx1, cy1 = card.crop
+    bx0, by0, bx1, by1 = rig["boxes"]["grille"]
+    by0, by1 = max(cy0, by0), min(cy1, by1)
+    step = (by1 - by0) / GRILLE_BANDS
+    bands = []
+    for k in range(GRILLE_BANDS):
+        top = by1 - (k + 1) * step
+        bottom = by1 - k * step
+        # Edge bands also own the card margin; alpha is zero there anyway.
+        if k == GRILLE_BANDS - 1:
+            top = cy0
+        if k == 0:
+            bottom = cy1
+        name = "grille" if k == 0 else f"grille_b{k}"
+        bands.append((name, (cx0, top, cx1, bottom), k))
+    return bands
+
+
+def _band_scale(band: int, value: float) -> float:
+    """Band k is shown (scale 1) once the fill passes its lower edge, else collapsed."""
+    return 1.0 if value * GRILLE_BANDS > band + 1e-9 else 1e-4
 
 
 def _shutter_opacity(value: float) -> float:
@@ -526,7 +624,12 @@ def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> 
             if socket is None:
                 continue
             for frame, value in keyed_frames:
-                socket.default_value = 0.3 if channel == "monocle_lid" else value
+                if channel == "monocle_lid":
+                    socket.default_value = 0.3
+                elif channel == "grille":
+                    socket.default_value = value * GRILLE_EMISSION_GAIN
+                else:
+                    socket.default_value = value
                 socket.keyframe_insert(data_path="default_value", frame=frame)
                 if channel == "monocle_lid":
                     factor = _shutter_factor(material, _shutter_opacity(value))
@@ -561,8 +664,11 @@ def _key_overlay_scale(root, channel: str, keyed_frames: list[tuple[int, float]]
         obj = objects.get(name)
         if obj is None or obj.get("ferrum_emission_channel") != channel:
             continue
+        band = obj.get("ferrum_grille_band") if channel == "grille" else None
         for frame, value in keyed_frames:
-            if channel == "grille":
+            if band is not None:
+                scale = (1.0, 1.0, _band_scale(band, value))
+            elif channel == "grille":
                 scale = (1.0, 1.0, max(value, 1e-4))
             elif channel == "monocle_iris":
                 s = 0.5 + 0.5 * value
