@@ -306,6 +306,20 @@ def test_jaw_drive_env_only_for_shot_4():
         assert not any("JAW_DRIVE" in e for e in envs(other))
 
 
+def test_grille_calibration_env_only_for_show_profile():
+    def envs(host, profile):
+        shot = sr.Shot(3, "b", "s", 23.1, 62, "cam", "receipt")
+        flags = sr.render_argv(host, shot, Path("/repo"), profile)
+        flags = flags[: flags.index("--")]
+        return [flags[i + 1] for i, f in enumerate(flags) if f == "--env"]
+
+    for host in ("mbp", "gaming"):
+        show = envs(host, "show")
+        assert "SLATE_FERRUM_GRILLE_CALIBRATION=ep09_show" in show
+        assert show.index("SLATE_NINE_JAW_CUT=1") < show.index(sr.GRILLE_CALIBRATION_ENV)
+        assert not any("GRILLE_CALIBRATION" in e for e in envs(host, "preview"))
+
+
 # --------------------------------------------------------------------------------------------
 # Off-box routing regression (#182): the control host never runs ffmpeg/ffprobe/PIL sheet/QA.
 # The fake below plays ONLY the far end of ``media-run run``: it copies exactly the --sync paths to
