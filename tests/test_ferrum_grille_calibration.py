@@ -46,6 +46,37 @@ def _shown(bands):
     return [k for k, b in enumerate(bands.values()) if b.scale == (1.0, 1.0, 1.0)]
 
 
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    monkeypatch.delenv("SLATE_FERRUM_GRILLE_CALIBRATION", raising=False)
+
+
+def test_env_opt_in_and_precedence(monkeypatch):
+    from rigs import ferrum
+
+    cal = ferrum.GRILLE_CALIBRATIONS["ep09_show"]
+    monkeypatch.setenv("SLATE_FERRUM_GRILLE_CALIBRATION", "ep09_show")
+    assert ferrum.resolve_grille_calibration(None, {}) is cal
+    assert ferrum.resolve_grille_calibration("", {}) is None  # explicit opt-out wins
+
+
+def test_opt_out_restores_default_emission_colour(monkeypatch):
+    from rigs import ferrum
+
+    ov, sock = _overlay("grille", "grille")
+    colour = type(sock)()
+    ov.data.materials[0].principled.inputs["Emission Color"] = colour
+    root = FakeRoot({})
+    root["ferrum_overlay_names"] = ["grille"]
+    monkeypatch.setattr(ferrum, "_bpy_objects", lambda: {"grille": ov})
+    cal = ferrum.GRILLE_CALIBRATIONS["ep09_show"]
+    ferrum._key_emission(root, "grille", [(1, 0.46)], calibration=cal)
+    assert colour.default_value == cal["emission_color"]
+    ferrum._key_emission(root, "grille", [(1, 0.46)], calibration=None)
+    assert colour.default_value == ferrum.EMISSION_COLOR
+    assert dict(sock.keyed)[1] == pytest.approx(0.46 * ferrum.GRILLE_EMISSION_GAIN)
+
+
 def test_calibration_is_opt_in_registry_entry():
     from rigs import ferrum
 
@@ -116,7 +147,7 @@ def test_calibrated_emission_color_only_when_opted_in(monkeypatch):
     root["ferrum_overlay_names"] = ["grille"]
     monkeypatch.setattr(ferrum, "_bpy_objects", lambda: {"grille": ov})
     ferrum._key_emission(root, "grille", [(1, 0.46)])
-    assert colour.default_value == 0.0  # untouched by default
+    assert colour.default_value == ferrum.EMISSION_COLOR  # default colour, no tint
     ferrum._key_emission(
         root, "grille", [(1, 0.0), (2, 0.46)], calibration=ferrum.GRILLE_CALIBRATIONS["ep09_show"]
     )

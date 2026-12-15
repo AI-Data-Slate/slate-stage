@@ -675,11 +675,16 @@ def _key_emission(
             if socket is None:
                 continue
             gain = GRILLE_EMISSION_GAIN
-            if channel == "grille" and calibration is not None:
-                gain = calibration["emission_gain"]
+            if channel == "grille":
+                # Always set the colour so opting out of a prior calibrated bake
+                # restores the default instead of leaving the old tint behind.
                 colour = principled.inputs.get("Emission Color")
-                if colour is not None:
-                    colour.default_value = calibration["emission_color"]
+                if calibration is not None:
+                    gain = calibration["emission_gain"]
+                    if colour is not None:
+                        colour.default_value = calibration["emission_color"]
+                elif colour is not None:
+                    colour.default_value = EMISSION_COLOR
             for frame, value in keyed_frames:
                 if channel == "monocle_lid":
                     socket.default_value = 0.3
