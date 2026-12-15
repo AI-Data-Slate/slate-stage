@@ -63,7 +63,9 @@ Workflow for agents iterating on a scene before any full render.
    performance. One reason per line on failure, naming the turn and time. See [`CUES_FORMAT.md`](CUES_FORMAT.md) and
    [`PERFORMANCE_FORMAT.md`](PERFORMANCE_FORMAT.md) for the input formats.
 
-3. **Vision check**: run `vision_analyze` on both artifacts. Use the contact-sheet
+3. **Vision check** (3 of 3 rule: run `vision_analyze` three independent times on each sheet;
+   the sheet passes only if **all three** runs answer PASS, any FAIL or disagreement fails it):
+   run `vision_analyze` on both artifacts. Use the contact-sheet
    prompt for `contact_sheet.png` and the blocking prompt for `blocking.png`.
 
    `contact_sheet.png`:
@@ -134,6 +136,11 @@ the order given (wide, close, gap, feed). Pass it to `vision_analyze` with this 
 (pass = yes, yes, yes, no):
 
 > A 2x2 sheet of four camera setups of one set: top-left wide, top-right close, bottom-left gap, bottom-right feed. Answer yes or no with one sentence each: (1) Is every cell a readable, non-black image of a dark gothic machine shrine? (2) Does the wide cell show a green screen with bright green text or an emblem, and candles with warm light? (3) Does the feed cell show the same screen larger? (4) Is there an obvious rendering defect: magenta or pink areas, a hard rectangular seam or doubled outline around the machine housing or the candles, a blown-out white area, or a stretched image?
+
+Halo wording: when a render shows a bright rim or glow around a cutout, card or housing edge, ask
+it as its own question, `Is there a bright or colored halo (a fringe of lighter or tinted pixels)
+along the outline of the actors, cards or machine housing?` (pass = no). Each sheet is read three
+times (3 of 3 rule above); one FAIL in any read fails the sheet.
 
 Plate parity has two modes. Plain `qa.plate_parity` (SSIM >= 0.85, luma ratio 0.90..1.10) is the
 gate of the bare diorama and runs on a bare render: `SLATE_SET_HOOKS=off`, or

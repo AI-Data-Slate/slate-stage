@@ -168,7 +168,9 @@ def render_frames(
     elif profile is not None:
         import profiles
 
-        profiles.apply(scene, profile)
+        cfg = profiles.apply(scene, profile)
+        if cfg["engine"] != "CYCLES":  # Cycles is verified inside apply()
+            profiles.device_check("EEVEE")  # software/llvmpipe renders are errors
     else:
         engines = {i.identifier for i in scene.render.bl_rna.properties["engine"].enum_items}
         engine = "BLENDER_EEVEE" if "BLENDER_EEVEE" in engines else "BLENDER_EEVEE_NEXT"
@@ -180,7 +182,9 @@ def render_frames(
     scene.frame_start = 1
     scene.frame_end = frame_count
 
-    bpy.ops.render.render(animation=True)
+    status = bpy.ops.render.render(animation=True)
+    if status is not None and "FINISHED" not in status:
+        raise RuntimeError(f"render did not finish ({sorted(status)})")
 
 
 def resolve_bake_inputs(
@@ -202,9 +206,7 @@ def resolve_bake_inputs(
         lead_s = read_lead_s(cues_path)
         perf = load_performance(perf_path)
         if expected_fps is not None and perf.fps != expected_fps:
-            raise ValueError(
-                f"{perf_path}: fps {perf.fps} does not match scene fps {expected_fps}"
-            )
+            raise ValueError(f"{perf_path}: fps {perf.fps} does not match scene fps {expected_fps}")
         return perf_path, lead_s, perf
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         # A bad --performance path or artifact is an input error: the process
@@ -340,9 +342,19 @@ def main():
     )
     start_frame = scene_start_frame(args.start, scene.meta.fps, lead_s)
     baked = director_bake_and_export(
-        out_dir, scene, actor_objects, scene.meta.fps,
-        start_frame, args.frames, lead_s, cues_path, perf_path, perf,
-        bool(perf_path), repo_root, start_s=args.start,
+        out_dir,
+        scene,
+        actor_objects,
+        scene.meta.fps,
+        start_frame,
+        args.frames,
+        lead_s,
+        cues_path,
+        perf_path,
+        perf,
+        bool(perf_path),
+        repo_root,
+        start_s=args.start,
     )
     if baked:
         print(f"Baked pose Actions: {', '.join(baked)}")
