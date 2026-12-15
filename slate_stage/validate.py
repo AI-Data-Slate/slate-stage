@@ -40,12 +40,27 @@ def load_scene(path: Path) -> tuple[Scene | None, list[str]]:
     return scene, errors
 
 
-def validate_semantics(scene: Scene, scene_path: Path) -> list[str]:
+def validate_semantics(
+    scene: Scene, scene_path: Path, *, strict_continuity: bool = False
+) -> list[str]:
     """Run semantic checks on a parsed scene. Returns error messages."""
     errors: list[str] = []
 
     actor_ids = {c.id for c in scene.cast}
     setup_ids = {s.id for s in scene.setups}
+
+    # Unique beat ids and minimum cut duration (prevent 1-frame flash slivers)
+    seen_beats: set[str] = set()
+    min_beat_s = 2.0 / scene.meta.fps
+    for beat in scene.beats:
+        if beat.id in seen_beats:
+            errors.append(f"Duplicate beat id '{beat.id}'")
+        seen_beats.add(beat.id)
+        if (beat.t_end - beat.t_start) < min_beat_s - 1e-9:
+            errors.append(
+                f"Beat '{beat.id}' duration {beat.t_end - beat.t_start:.4f}s is shorter "
+                f"than 2 frames ({min_beat_s:.4f}s at {scene.meta.fps} fps)"
+            )
 
     # Unknown actor in beats
     for beat in scene.beats:
@@ -148,9 +163,39 @@ def validate_semantics(scene: Scene, scene_path: Path) -> list[str]:
 
     # Explicit pose references must exist for the actor's rig. Free-text
     # emotions are aliases (unknown -> rest), never validation failures.
-    from slate_stage.rigs.poses import validate_scene_poses
+    from slate_stage.rigs.poses import library_for_rig, validate_scene_poses
+    from slate_stage.transitions import check_screen_axis, inside_camera_move
 
     errors.extend(validate_scene_poses(scene))
+
+    # Shot-transition contract checks
+    rigs_by_actor = {actor.id: actor.rig_ref for actor in scene.cast}
+    for beat in scene.beats:
+        tr = beat.transition
+        if tr is None:
+            continue
+        if tr.cut_type == "hard_cut" and inside_camera_move(scene, beat.t_start):
+            errors.append(
+                f"Beat '{beat.id}' declares cut_type='hard_cut' at t={beat.t_start}s "
+                f"inside an active camera_move; use cut_type='camera_move' or align move bounds"
+            )
+        entry_pose = (tr.entry_pose or "").strip().lower()
+        if entry_pose:
+            rig_ref = rigs_by_actor.get(beat.actor_id)
+            library = library_for_rig(rig_ref) if rig_ref else None
+            if library is None:
+                errors.append(
+                    f"Beat '{beat.id}' transition.entry_pose '{entry_pose}' has no pose "
+                    f"library for rig {rig_ref!r}"
+                )
+            elif entry_pose not in library.poses:
+                known = ", ".join(sorted(library.poses))
+                errors.append(
+                    f"Beat '{beat.id}' transition.entry_pose references unknown pose "
+                    f"'{entry_pose}' for rig '{rig_ref}'; known poses: {known}"
+                )
+
+    errors.extend(check_screen_axis(scene, only_explicit=not strict_continuity))
 
     return errors
 
@@ -190,6 +235,11 @@ def _read_audio_end(scene: Scene, scene_path: Path) -> float | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate a Slate Stage scene.yaml")
     parser.add_argument("scene", type=Path, help="Path to scene.yaml")
+    parser.add_argument(
+        "--strict-continuity",
+        action="store_true",
+        help="Enforce 180-degree screen-axis continuity across all cuts (even without transition:)",
+    )
     args = parser.parse_args(argv)
 
     scene_path = args.scene
@@ -198,7 +248,9 @@ def main(argv: list[str] | None = None) -> int:
         return _report(errors)
 
     assert scene is not None
-    errors = validate_semantics(scene, scene_path)
+    errors = validate_semantics(
+        scene, scene_path, strict_continuity=args.strict_continuity
+    )
     if errors:
         return _report(errors)
 

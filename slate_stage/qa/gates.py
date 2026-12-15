@@ -14,7 +14,11 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
 
-from PIL import Image, ImageStat
+try:
+    from PIL import Image, ImageStat
+except ImportError:  # pragma: no cover - Blender embedded Python has no Pillow
+    Image = None  # type: ignore[assignment]
+    ImageStat = None  # type: ignore[assignment]
 
 
 @dataclass(frozen=True)
