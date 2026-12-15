@@ -50,6 +50,11 @@ SHOT_CAMS = {
     "cog_skull_cam": ("cog_gap", "green"),
     "cog_intercept_green": ("cog_feed", "receipt"),
 }
+# Slice-only host lighting: the global show defaults leave hosts underlit against the
+# set (measured: x6 key / x4 rim with host-light volume scatter off lifts host crops
+# while the set plate stays within noise). Global defaults are untouched.
+HOST_LIGHT_GAIN = "6,4"
+HOST_LIGHT_VOLUME = "0"
 SYNC_FILES = [
     "blender", "slate_stage", "tools", "bench", "assets", SCENE_REL, "scenes/ep09_s02_excerpt",
     "cache/set_art", "cache/rig_art", "cache/slice_glass",
@@ -118,7 +123,9 @@ def render_argv(host: str, shot: Shot, repo: Path, profile: str) -> list[str]:
     flags += ["--pull", shot.rel_dir, "--force-pull"]
     cmd = ["python", "tools/render_scene.py", host, SCENE_REL, shot.rel_dir,
            "--start", shot.start_arg, "--frames", str(shot.frames),
-           "--performance", PERF_REL, "--profile", profile]  # fmt: skip
+           "--performance", PERF_REL, "--profile", profile,
+           "--host-light-gain", HOST_LIGHT_GAIN,
+           "--host-light-volume", HOST_LIGHT_VOLUME]  # fmt: skip
     return _media(host, repo, *flags, cmd=cmd)
 
 

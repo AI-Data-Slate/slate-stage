@@ -91,6 +91,8 @@ def director_argv(
     start: float | str | None = None,
     performance: Path | None = None,
     resolution: str | None = None,
+    host_light_gain: str | None = None,
+    host_light_volume: float | None = None,
 ) -> list[str]:
     argv = [
         str(blender),
@@ -118,6 +120,10 @@ def director_argv(
         argv += ["--performance", str(performance)]
     if resolution is not None:
         argv += ["--resolution", resolution]
+    if host_light_gain is not None:
+        argv += ["--host-light-gain", host_light_gain]
+    if host_light_volume is not None:
+        argv += ["--host-light-volume", str(host_light_volume)]
     return argv
 
 
@@ -187,6 +193,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--start", type=float, default=None)
     parser.add_argument("--performance", type=Path, default=None)
     parser.add_argument("--resolution", default=None, metavar="WxH")
+    parser.add_argument("--host-light-gain", default=None, metavar="KEY,RIM")
+    parser.add_argument("--host-light-volume", type=float, default=None, metavar="F")
     return parser
 
 
@@ -227,6 +235,7 @@ def main(argv=None, runner=None, clock=time.monotonic, root: Path = ROOT) -> int
         argv = director_argv(
             blender, root, args.scene, out, args.profile, frames, args.qa, args.hide_cast,
             args.start, args.performance, args.resolution,
+            args.host_light_gain, args.host_light_volume,
         )  # fmt: skip
         return runner.run(argv, env)
 

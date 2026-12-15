@@ -257,6 +257,27 @@ def test_director_argv_forwards_start_performance_resolution_only_when_set():
     assert tail[tail.index("--resolution") + 1] == "320x180"
 
 
+def test_director_argv_forwards_host_light_flags_only_when_set():
+    base = rs.director_argv(Path("b"), Path("/r"), SCENE, Path("o"), "show", 1, False, False)
+    assert "--host-light-gain" not in base and "--host-light-volume" not in base
+    argv = rs.director_argv(
+        Path("b"), Path("/r"), SCENE, Path("o"), "show", 1, False, False,
+        host_light_gain="6,4", host_light_volume=0.0,
+    )  # fmt: skip
+    assert argv[argv.index("--host-light-gain") + 1] == "6,4"
+    assert argv[argv.index("--host-light-volume") + 1] == "0.0"
+
+
+def test_main_forwards_host_light_flags(tmp_path):
+    runner = FakeRunner()
+    args = ["mbp", str(SCENE), str(tmp_path / "o"), "--frames", "1",
+            "--host-light-gain", "6,4", "--host-light-volume", "0"]  # fmt: skip
+    assert rs.main(args, runner=runner, root=tmp_path) == 0
+    argv = runner.calls[0][0]
+    assert argv[argv.index("--host-light-gain") + 1] == "6,4"
+    assert argv[argv.index("--host-light-volume") + 1] == "0.0"
+
+
 def test_main_forwards_start_and_resolves_relative_performance(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     runner = FakeRunner()

@@ -64,6 +64,9 @@ def test_render_argv_exact(scene):
     assert tail[tail.index("--frames") + 1] == "397"
     assert tail[tail.index("--performance") + 1] == "scenes/ep09_s02_excerpt/performance.json"
     assert "--free-gpu" not in sr.render_argv("mbp", shot, Path("/repo"), "show")
+    # slice-only host light correction (readable hosts; set plate untouched)
+    assert tail[tail.index("--host-light-gain") + 1] == "6,4"
+    assert tail[tail.index("--host-light-volume") + 1] == "0"
 
 
 class FakeRunner:

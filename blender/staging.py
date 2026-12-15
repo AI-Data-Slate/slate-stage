@@ -63,8 +63,30 @@ def build_stage_actors(scene, setup, repo_root, placeholder_fn, art_root=None) -
     return out
 
 
-def host_light_specs(actors_meta: list[dict]) -> list[dict]:
-    """Two shadowless POINT lights per actor: warm key + cool rim (pure Python)."""
+def parse_host_light_gain(text: str | None) -> tuple[float, float]:
+    """``"KEY,RIM"`` -> ``(key_gain, rim_gain)``; ``None`` -> ``(1.0, 1.0)``."""
+    if text is None:
+        return 1.0, 1.0
+    parts = text.split(",")
+    if len(parts) != 2:
+        raise ValueError(f"host light gain must be KEY,RIM; got {text!r}")
+    key, rim = float(parts[0]), float(parts[1])
+    if key <= 0 or rim <= 0:
+        raise ValueError(f"host light gains must be > 0; got {text!r}")
+    return key, rim
+
+
+def host_light_specs(
+    actors_meta: list[dict],
+    key_gain: float = 1.0,
+    rim_gain: float = 1.0,
+    volume_factor: float = 1.0,
+) -> list[dict]:
+    """Two shadowless POINT lights per actor: warm key + cool rim (pure Python).
+
+    ``key_gain``/``rim_gain`` scale energy and ``volume_factor`` is the lights'
+    volume-scatter contribution; the defaults reproduce the global look.
+    """
     specs: list[dict] = []
     for meta in actors_meta:
         px, py, pz = meta["position"]
@@ -74,7 +96,8 @@ def host_light_specs(actors_meta: list[dict]) -> list[dict]:
             {
                 "actor_id": meta["id"],
                 "name": f"HostKey_{meta['id']}",
-                "energy": KEY_ENERGY,
+                "energy": KEY_ENERGY * key_gain,
+                "volume_factor": volume_factor,
                 "color": KEY_COLOR,
                 "radius": KEY_RADIUS,
                 "location": (px - 0.8 * sign_x, py - 1.2, pz + 1.1 * h),
@@ -84,7 +107,8 @@ def host_light_specs(actors_meta: list[dict]) -> list[dict]:
             {
                 "actor_id": meta["id"],
                 "name": f"HostRim_{meta['id']}",
-                "energy": RIM_ENERGY,
+                "energy": RIM_ENERGY * rim_gain,
+                "volume_factor": volume_factor,
                 "color": RIM_COLOR,
                 "radius": RIM_RADIUS,
                 "location": (px + 0.9 * sign_x, py - 0.8, pz + 1.3 * h),
@@ -100,7 +124,15 @@ def _actor_receiver_collection(actor_id: str, root):
     return coll
 
 
-def add_host_lights(scene, actor_objects, setup, manifests=None) -> None:
+def add_host_lights(
+    scene,
+    actor_objects,
+    setup,
+    manifests=None,
+    key_gain: float = 1.0,
+    rim_gain: float = 1.0,
+    volume_factor: float = 1.0,
+) -> None:
     if not HAS_BPY or not hasattr(bpy.types, "ObjectLightLinking"):
         print(
             "[staging] ObjectLightLinking unavailable; skipping host lights (set plate parity)"
@@ -130,9 +162,10 @@ def add_host_lights(scene, actor_objects, setup, manifests=None) -> None:
                 "height_m": (manifest.height_m if manifest else 1.0) * scale,
             }
         )
-    for spec in host_light_specs(meta):
+    for spec in host_light_specs(meta, key_gain, rim_gain, volume_factor):
         data = bpy.data.lights.new(spec["name"], "POINT")
         data.energy, data.color = spec["energy"], spec["color"]
+        data.volume_factor = spec["volume_factor"]
         data.shadow_soft_size = spec["radius"]
         data.use_shadow = False
         obj = bpy.data.objects.new(spec["name"], data)
