@@ -209,3 +209,40 @@ def test_qa_rejects_malformed_speech_intervals(tmp_path, interval):
     )
     with pytest.raises(UsageError):
         evaluate_transitions(scene, tmp_path, cues_path=cues)
+
+
+def _two_cut_scene():
+    # Cuts at 0.5s (frame 6) and 0.7s (frame 8) at 10 fps.
+    return _scene(
+        [_beat("b1", 0.0, 0.5, "a"), _beat("b2", 0.5, 0.7, "c"), _beat("b3", 0.7, 1.0, "a")]
+    )
+
+
+def _kind_frames(tmp_path, kinds):
+    for f, kind in enumerate(kinds, start=1):
+        _render_pattern(tmp_path / f"preview{f:04d}.png", kind)
+
+
+def test_qa_ordered_matching_assigns_distinct_chronological_discontinuities(tmp_path):
+    # Discontinuities at frames 5 and 7 (a|a|a|a|b|b|a|a|a|a): cut 6 -> 5, cut 8 -> 7.
+    _kind_frames(tmp_path, ["shot_a"] * 4 + ["shot_b"] * 2 + ["shot_a"] * 4)
+    res, report = evaluate_transitions(_two_cut_scene(), tmp_path)
+    assert res.passed, res.reasons
+    assert [c["matched_frame"] for c in report["cuts_checked"]] == [5, 7]
+
+
+def test_qa_ordered_matching_never_crosses_matches_with_wide_tolerance(tmp_path):
+    _kind_frames(tmp_path, ["shot_a"] * 4 + ["shot_b"] * 2 + ["shot_a"] * 4)
+    res, report = evaluate_transitions(_two_cut_scene(), tmp_path, cut_tolerance_frames=2)
+    matched = [c["matched_frame"] for c in report["cuts_checked"]]
+    assert matched == sorted(matched) and len(set(matched)) == len(matched)
+    assert matched == [5, 7]
+    assert res.passed, res.reasons
+
+
+def test_qa_huge_tolerance_is_bounded_by_available_frames(tmp_path):
+    scene = _scene([_beat("b1", 0.0, 0.5, "a"), _beat("b2", 0.5, 1.0, "c")])
+    _frames(tmp_path, 10, 6)
+    res, report = evaluate_transitions(scene, tmp_path, cut_tolerance_frames=10**9)
+    assert res.passed, res.reasons
+    assert report["cuts_checked"][0]["matched_frame"] == 6

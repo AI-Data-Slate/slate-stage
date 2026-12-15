@@ -243,12 +243,23 @@ def evaluate_transitions(
     # discontinuity can never satisfy two scheduled cuts.
     scheduled_frames: set[int] = set()
     checked_cuts: list[dict] = []
-    claimed: set[int] = set()
+    # Ordered one-to-one matching: cuts are processed chronologically and each
+    # takes the earliest valid discontinuity strictly after the previous match
+    # (optimal for monotone windows), so matches are distinct and in order.
+    last_matched = -1
+
+    def window_of(center: int) -> range:
+        # Clamp to frames that can have a pair, so a huge tolerance can never
+        # materialise an unbounded range.
+        lo = max(center - cut_tolerance_frames, min_frame + 1)
+        hi = min(center + cut_tolerance_frames, max_frame)
+        return range(lo, hi + 1)
+
     for ev in sorted(cut_events(scene, fps, start_s), key=lambda e: e.frame):
         local_f = ev.frame
         if local_f <= min_frame or local_f > max_frame:
             continue  # cut outside the rendered window
-        window = range(local_f - cut_tolerance_frames, local_f + cut_tolerance_frames + 1)
+        window = window_of(local_f)
         scheduled_frames.update(window)
         candidates = [(k, 1.0 - pair_ssim[k]) for k in window if k in pair_ssim]
         if not candidates:
@@ -258,11 +269,15 @@ def evaluate_transitions(
                 "(missing frames)"
             )
             continue
-        free = [c for c in candidates if c[0] not in claimed]
-        pool = free or candidates
-        best_frame, best_delta = max(pool, key=lambda item: (item[1], -abs(item[0] - local_f)))
-        if best_delta >= cut_threshold and free:
-            claimed.add(best_frame)
+        valid = [c for c in candidates if c[1] >= cut_threshold]
+        ordered = [c for c in valid if c[0] > last_matched]
+        if ordered:
+            best_frame, best_delta = min(ordered, key=lambda item: item[0])
+            last_matched = best_frame
+        else:
+            best_frame, best_delta = max(
+                candidates, key=lambda item: (item[1], -abs(item[0] - local_f))
+            )
         checked_cuts.append(
             {
                 "beat_id": ev.label,
@@ -272,12 +287,12 @@ def evaluate_transitions(
                 "delta": round(best_delta, 4),
             }
         )
-        if not free:
+        if not ordered and valid:
             res.fail(
                 f"cut_timing: cut '{ev.label}' at t={ev.t:.2f}s (frame {local_f}) only "
-                "reuses a discontinuity already matched to another cut"
+                "reuses a discontinuity already matched to an earlier cut"
             )
-        elif best_delta < cut_threshold:
+        elif not ordered:
             res.fail(
                 f"cut_timing: cut '{ev.label}' at t={ev.t:.2f}s (frame {local_f}) "
                 f"max delta {best_delta:.3f} < {cut_threshold:.2f} within "
@@ -288,13 +303,11 @@ def evaluate_transitions(
     for move in scene.camera_moves:
         for edge_t in (move.t_start, move.t_end):
             edge_f = first_sample_index(edge_t, fps, start_s) + 1
-            for k in range(edge_f - cut_tolerance_frames, edge_f + cut_tolerance_frames + 1):
-                scheduled_frames.add(k)
+            scheduled_frames.update(window_of(edge_f))
     for b in boundaries:
         if b.expect_lighting_shift and b.prev_beat_id is not None:
             lf = boundary_local_frame(scene, b, fps, start_s)
-            for k in range(lf - cut_tolerance_frames, lf + cut_tolerance_frames + 1):
-                scheduled_frames.add(k)
+            scheduled_frames.update(window_of(lf))
 
     # 3. Unscheduled hard discontinuities
     for f, score in sorted(pair_ssim.items()):
