@@ -48,6 +48,11 @@ _PROP_PREFIX = "ferrum_"
 
 # Amber grille glow, set explicitly rather than relying on Blender defaults.
 EMISSION_COLOR = (1.0, 0.45, 0.05, 1.0)
+GRILLE_AMBER = (255, 130, 20)
+# Speech values peak near 0.46; AgX needs a strong boost for a readable glow.
+GRILLE_EMISSION_GAIN = 8.0
+# Overlay depth in -Y (toward camera); the grille must not be coplanar with head.
+_CARD_DEPTH_Y = {"monocle_iris": -0.00025, "grille": -0.00035, "monocle_lid": -0.00050}
 
 # Bone-local +Y is world up for a bone built head->tail along world +Z.
 # Lift channels are vertical offsets; keep the mapping testable without bpy.
@@ -217,6 +222,54 @@ def _lens_layer(src, rig, name):
     return dest
 
 
+def _grille_layer(src, rig):
+    """Amber emission layer: only the dark slat gaps inside the grille box."""
+    import math
+
+    from PIL import Image, ImageChops
+
+    src = Path(src)
+    with Image.open(src) as image:
+        rgba = image.convert("RGBA")
+    w, h = rgba.size
+    bx0, by0, bx1, by1 = rig["boxes"]["grille"]
+    x0, y0 = max(0, int(w * bx0 / 100)), max(0, int(h * by0 / 100))
+    x1, y1 = min(w, int(w * bx1 / 100)), min(h, int(h * by1 / 100))
+    bw, bh = x1 - x0, y1 - y0
+    layer = Image.new("RGBA", (w, h), (*GRILLE_AMBER, 0))
+    if bw > 1 and bh > 1:
+        lum = rgba.crop((x0, y0, x1, y1)).convert("L")
+        hist, acc, p95 = lum.histogram(), 0, 255
+        for level, count in enumerate(hist):
+            acc += count
+            if acc >= 0.95 * bw * bh:
+                p95 = level
+                break
+        lut = [
+            int(255 * min(1.0, max(0.0, 1.5 - 2.6 * v / (p95 + 1e-6))) ** 1.4)
+            for v in range(256)
+        ]
+        gaps = lum.point(lut)
+        taper = Image.new("L", (bw, 1))
+        taper.putdata([
+            int(255 * max(0.0, math.sin(math.pi * i / (bw - 1))) ** 0.5) for i in range(bw)
+        ])
+        feather = Image.new("L", (1, bh))
+        edge = max(1, bh // 8)
+        feather.putdata([
+            int(255 * min(1.0, (min(j, bh - 1 - j) + 0.5) / edge)) for j in range(bh)
+        ])
+        gaps = ImageChops.multiply(gaps, taper.resize((bw, bh)))
+        gaps = ImageChops.multiply(gaps, feather.resize((bw, bh)))
+        gaps = ImageChops.multiply(gaps, rgba.getchannel("A").crop((x0, y0, x1, y1)))
+        alpha = Image.new("L", (w, h), 0)
+        alpha.paste(gaps, (x0, y0))
+        layer.putalpha(alpha)
+    dest = src.with_name(f"{src.stem}_grille.png")
+    layer.save(dest)
+    return dest
+
+
 def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = None):
     """Build the Ferrum rig root object (or None when bpy is unavailable)."""
     if not HAS_BPY:
@@ -280,6 +333,8 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         if card.name in ('monocle_iris','monocle_lid'):
             card_png = _lens_layer(png, rig, card.name)
             pivot = layout.pivots['monocle_iris']
+        elif card.name == "grille":
+            card_png = _grille_layer(png, rig)
         elif card.name == "body":
             card_png = body_png
         elif card.name in _BODY_KNOCKOUT_CARDS:
@@ -320,7 +375,7 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         # full-frame coordinate system where the body card already sits.
         obj.location = (
             (pivot_x / 100.0 - 0.5) * height_m * aspect,
-            {'monocle_iris': -.00025, 'monocle_lid': -.00050}.get(card.name, obj.location.y),
+            _CARD_DEPTH_Y.get(card.name, obj.location.y),
             (hem_rest_center + (50.0 - pivot_y) / 100.0 * height_m),
         )
         obj["slate_card"] = card.name
@@ -346,6 +401,8 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
                             principled.inputs["Emission Color"].default_value = (
                                 EMISSION_COLOR
                             )
+                        if principled and "Emission Strength" in principled.inputs:
+                            principled.inputs["Emission Strength"].default_value = 0.0
     # Scope overlay collection to this actor's root, not all of bpy.data.
     root["ferrum_overlay_names"] = overlay_names
     return root
@@ -526,7 +583,12 @@ def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> 
             if socket is None:
                 continue
             for frame, value in keyed_frames:
-                socket.default_value = 0.3 if channel == "monocle_lid" else value
+                if channel == "monocle_lid":
+                    socket.default_value = 0.3
+                elif channel == "grille":
+                    socket.default_value = value * GRILLE_EMISSION_GAIN
+                else:
+                    socket.default_value = value
                 socket.keyframe_insert(data_path="default_value", frame=frame)
                 if channel == "monocle_lid":
                     factor = _shutter_factor(material, _shutter_opacity(value))
