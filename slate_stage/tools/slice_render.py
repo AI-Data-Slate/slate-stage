@@ -97,7 +97,7 @@ LISTING_DIR_REL = "out/slice"  # concat listing sits above the shots so ffmpeg r
 WORKER_SYNC = ["slate_stage", PLAN_REL, MANIFEST_REL]
 STRIP_H = 104  # contact-sheet caption strip (same value as slate_stage.qa.contact_sheet)
 _FRAME_RE = re.compile(r"preview.*?(\d+)\.png$")  # loose twin of qa.contact_sheet (QA tooling)
-_FRAME_NAME_RE = re.compile(r"preview(\d{4})\.png")  # the only names the pipeline accepts
+_FRAME_NAME_RE = re.compile(r"preview(\d{4})\.png", re.ASCII)  # the only names the pipeline accepts
 WAV_RATE = 48000
 FRAME_MAX = 9999
 # media-run worker venvs (mbp, skavenblight) carry PIL/numpy/yaml but NOT pydantic; the QA CLIs load
@@ -153,12 +153,35 @@ class Shot:
         return f"{self.base}/shot_{self.index}"
 
 
-def find_frames(render_dir: Path) -> dict[int, Path]:
-    """Canonical frames of one shot directory: ``previewNNNN.png`` regular, non-symlink files that
-    live directly in ``render_dir``. Any other ``preview*`` entry (alias, symlink, odd name,
-    sub-directory) is an error rather than being skipped, so nothing unvalidated reaches ffmpeg.
-    Stdlib twin of ``slate_stage.qa.contact_sheet.find_frames`` (that module needs pydantic)."""
+def _reject_symlinked_ancestors(root: Path, trusted: Path) -> None:
+    """``root`` must sit under ``trusted`` with no symlink on any path component below it."""
+    try:
+        rel = root.relative_to(trusted)
+    except ValueError as exc:
+        raise SliceError(f"{root}: not under the trusted shots root {trusted}", 1) from exc
+    cur = trusted
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise SliceError(f"{root}: path component {cur} is a symlink", 1)
+    try:
+        inside = root.resolve().is_relative_to(trusted.resolve())
+    except OSError:
+        inside = False
+    if not inside:
+        raise SliceError(f"{root}: resolves outside the trusted shots root {trusted}", 1)
+
+
+def find_frames(render_dir: Path, trusted_root: Path | None = None) -> dict[int, Path]:
+    """Canonical frames of one shot directory: ``previewNNNN.png`` (ASCII digits) regular,
+    non-symlink files that live directly in ``render_dir``. Any other ``preview*`` entry (alias,
+    symlink, odd name, sub-directory, duplicate index) is an error rather than being skipped, so
+    nothing unvalidated reaches ffmpeg. With ``trusted_root`` no component between it and the
+    shot directory may be a symlink. Stdlib twin of ``slate_stage.qa.contact_sheet.find_frames``
+    (that module needs pydantic)."""
     root = Path(render_dir)
+    if trusted_root is not None:
+        _reject_symlinked_ancestors(root, Path(trusted_root))
     if root.is_symlink():
         raise SliceError(f"{root}: shot directory is a symlink", 1)
     if not root.is_dir():
@@ -171,8 +194,21 @@ def find_frames(render_dir: Path) -> dict[int, Path]:
         m = _FRAME_NAME_RE.fullmatch(p.name)
         if not m or p.is_symlink() or not p.is_file() or p.resolve().parent != real_root:
             raise SliceError(f"{root}: non-canonical frame entry {p.name!r}", 1)
-        frames[int(m.group(1))] = p
+        idx = int(m.group(1))
+        if idx in frames:
+            raise SliceError(f"{root}: duplicate frame index {idx}", 1)
+        frames[idx] = p
     return frames
+
+
+def shot_frames(shot: Shot, shot_dir) -> dict[int, Path]:
+    """``find_frames`` for one shot, anchored at the repo root the shot's rel_dir hangs off."""
+    d = Path(shot_dir(shot))
+    try:
+        trusted = d.parents[len(Path(shot.rel_dir).parts) - 1]
+    except IndexError:
+        trusted = None
+    return find_frames(d, trusted_root=trusted)
 
 
 def plan_shots(scene: Scene, run_id: str | None = None) -> list[Shot]:
@@ -294,7 +330,7 @@ def _timing(pil_wall_s: float, blender_wall_s: float, host_wall_s: dict) -> dict
 def check_frame_total(shots: list[Shot], shot_dir) -> int:
     total = 0
     for s in shots:
-        got = sorted(find_frames(shot_dir(s)))
+        got = sorted(shot_frames(s, shot_dir))
         if got != list(range(1, s.frames + 1)):
             raise SliceError(
                 f"shot_{s.index}: frame indices {got[:3]}..{got[-3:]} ({len(got)}) are not the "
@@ -330,6 +366,11 @@ def verify_wav_slice_manifest(src: Path, dst: Path, t0: float = EXCERPT_T0,
                               dur: float = EXCERPT_DUR) -> dict:  # fmt: skip
     want, _ = _pcm(src, t0, dur)
     got = wav_manifest(dst)
+    with wave.open(str(src), "rb") as r:
+        fmt = (r.getframerate(), r.getnchannels(), r.getsampwidth())
+    if fmt != (got["rate"], got["channels"], got["sampwidth"]):
+        have = (got["rate"], got["channels"], got["sampwidth"])
+        raise SliceError(f"trimmed wav format (rate, channels, width) {have} != source {fmt}", 1)
     a = hashlib.sha256(want).hexdigest()
     if a != got["pcm_sha256"]:
         raise SliceError(f"trimmed wav PCM sha256 {got['pcm_sha256']} != source slice {a}", 1)
@@ -384,7 +425,7 @@ def frame_listing(shots: list[Shot], shot_dir, base: Path) -> list[str]:
     from ``find_frames`` output, so every entry is a validated canonical regular file."""
     out = []
     for s in shots:
-        for _, p in sorted(find_frames(shot_dir(s)).items()):
+        for _, p in sorted(shot_frames(s, shot_dir).items()):
             out.append(Path(os.path.relpath(os.path.abspath(p), os.path.abspath(base))).as_posix())
     return out
 
@@ -457,6 +498,16 @@ def locked_requirements(lock: Path, names=QA_LOCKED_PACKAGES) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _deps_valid(deps_dir: Path, key: str) -> bool:
+    """A published QA deps dir: marker matches AND pydantic is a real package (has Python code)."""
+    marker = deps_dir / ".lock-digest"
+    try:
+        return (marker.is_file() and marker.read_text() == key
+                and (deps_dir / "pydantic" / "__init__.py").is_file())  # fmt: skip
+    except OSError:
+        return False
+
+
 def ensure_qa_deps(runner, deps_dir: Path | None = None, lock: Path | None = None) -> dict | None:
     """The QA CLIs load the scene through pydantic, which the media-run worker venvs lack.
     ALWAYS uses the uv.lock-pinned, hash-verified set (no deps resolution, wheels only): an
@@ -470,9 +521,7 @@ def ensure_qa_deps(runner, deps_dir: Path | None = None, lock: Path | None = Non
     abi = f"{sys.implementation.cache_tag}-{sys.platform}-{sysconfig.get_platform()}"
     key = hashlib.sha256(f"{digest}\0{abi}".encode()).hexdigest()
     deps_dir = deps_dir if deps_dir is not None else QA_DEPS_ROOT / key[:16]
-    marker = deps_dir / ".lock-digest"
-    if not ((deps_dir / "pydantic").is_dir() and marker.is_file()
-            and marker.read_text() == key):  # fmt: skip
+    if not _deps_valid(deps_dir, key):
         deps_dir.parent.mkdir(parents=True, exist_ok=True)
         stage = Path(tempfile.mkdtemp(prefix=f".{deps_dir.name}.stage-", dir=deps_dir.parent))
         try:
@@ -484,16 +533,24 @@ def ensure_qa_deps(runner, deps_dir: Path | None = None, lock: Path | None = Non
                                 "--target", target, "-r", reqfile])  # fmt: skip
             if res.returncode != 0:
                 raise SliceError(f"QA dependency install failed: {res.stderr}", 2)
-            if not (target / "pydantic").is_dir():
-                raise SliceError("QA dependency install produced no pydantic", 2)
-            (target / ".lock-digest").write_text(key)
-            if deps_dir.exists():  # stale/partial published dir: replace it
-                shutil.rmtree(deps_dir)
+            if target.is_dir():
+                (target / ".lock-digest").write_text(key)
+            if not _deps_valid(target, key):
+                raise SliceError("QA dependency install produced no usable pydantic package", 2)
             try:
                 target.rename(deps_dir)  # atomic publish (same filesystem)
             except OSError:
-                if not (marker.is_file() and marker.read_text() == key):  # lost race => fine
-                    raise
+                if _deps_valid(deps_dir, key):  # another publisher won: keep its valid dir
+                    pass
+                else:  # invalid leftover: move it aside (never delete a possible winner), retry
+                    aside = deps_dir.parent / f".{deps_dir.name}.stale-{uuid.uuid4().hex}"
+                    deps_dir.rename(aside)
+                    try:
+                        target.rename(deps_dir)
+                    except OSError:
+                        if not _deps_valid(deps_dir, key):
+                            raise
+                    shutil.rmtree(aside, ignore_errors=True)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
     old = os.environ.get("PYTHONPATH")
@@ -968,7 +1025,7 @@ def main(argv=None, runner=_real_runner) -> int:
             raise SliceError(f"--mux-host must be one of {MUX_HOSTS}, got {mux_host!r}", 2)
         shots = plan_shots(scene, run_id)
         queues = assign_lpt(shots, hosts)
-        _fresh_dir(repo / SHOTS_REL)  # no frames from any earlier run can survive
+        _fresh_dir(repo / SHOTS_REL / run_id)  # only THIS run's tree; earlier runs are kept
         wav = remote_audio_check(runner, args.pilot, repo, run_id)
         preflight_sites(runner, hosts, repo)
         t0 = time.monotonic()

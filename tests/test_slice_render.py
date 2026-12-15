@@ -352,6 +352,12 @@ def _parse_media(argv):
     return got
 
 
+def _fake_pydantic(target: Path) -> None:
+    """What a successful hash-pinned install leaves behind: a package with Python code."""
+    (target / "pydantic").mkdir(parents=True, exist_ok=True)
+    (target / "pydantic" / "__init__.py").write_text("")
+
+
 class OffboxFake(FakeRunner):
     """Spy at the execution boundary. Anything that is not media-run is control-host exec."""
 
@@ -451,7 +457,7 @@ class OffboxFake(FakeRunner):
             fake.remote_exec.append((host, argv))
             exe = Path(argv[0]).name
             if "pip" in argv and "--target" in argv:  # the locked-wheel install (hash-verified)
-                (Path(argv[argv.index("--target") + 1]) / "pydantic").mkdir(parents=True)
+                _fake_pydantic(Path(argv[argv.index("--target") + 1]))
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             if exe == "ffprobe":
                 return SimpleNamespace(returncode=0, stdout=json.dumps(PROBE), stderr="")
@@ -504,6 +510,7 @@ def offbox(tmp_path, monkeypatch):
     pil = tmp_path / "pil.json"
     pil.write_text(json.dumps({"pil_wall_s": 267.0}))
     monkeypatch.setattr(sr, "LAB_ROOT", lab, raising=False)
+    monkeypatch.setattr(sr, "QA_DEPS_ROOT", tmp_path / "qa-deps-cache")  # never the real home
     # the worker guard must be satisfied only by the env media-run exports, never by hostname here
     monkeypatch.setattr(sr, "_hostname", lambda: "far-end", raising=False)
     fake = OffboxFake(tmp_path, repo)
@@ -1006,7 +1013,7 @@ def test_qa_worker_installs_pinned_deps_when_pydantic_missing(tmp_path, monkeypa
 
     def runner(argv, **k):
         calls.append([str(a) for a in argv])
-        (Path(argv[argv.index("--target") + 1]) / "pydantic").mkdir(parents=True)
+        _fake_pydantic(Path(argv[argv.index("--target") + 1]))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     deps = tmp_path / "deps"
@@ -1084,7 +1091,7 @@ def test_stale_cache_with_different_lock_reinstalls(tmp_path, monkeypatch):
 
     def runner(argv, **k):
         calls.append(argv)
-        (Path(argv[argv.index("--target") + 1]) / "pydantic").mkdir(parents=True)
+        _fake_pydantic(Path(argv[argv.index("--target") + 1]))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     deps = tmp_path / "deps"
@@ -1354,7 +1361,7 @@ def test_lab_root_is_configurable_and_remote_paths_are_relative(tmp_path, monkey
         with pytest.raises(sr.SliceError):
             sr._safe_rel(bad, "t")
     assert not hasattr(sr, "REMOTE_LAB")
-    assert "/home/ilintner" not in Path(sr.__file__).read_text()
+    assert str(Path.home()) not in Path(sr.__file__).read_text()
 
 
 def test_ambient_pydantic_is_never_trusted_and_missing_lock_fails_closed(tmp_path, monkeypatch):
@@ -1392,9 +1399,136 @@ def test_deps_cache_is_keyed_by_abi_and_failed_publish_leaves_nothing(tmp_path, 
         monkeypatch.setattr(sr.sysconfig, "get_platform", lambda plat=plat: plat)
 
         def ok(argv, **k):
-            (Path(argv[argv.index("--target") + 1]) / "pydantic").mkdir(parents=True)
+            _fake_pydantic(Path(argv[argv.index("--target") + 1]))
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         sr.ensure_qa_deps(ok, None, lock=lock)
         published.append(sorted(p.name for p in (tmp_path / "root").iterdir()))
     assert len(published[1]) == 2 and published[0][0] in published[1]  # new ABI => new dir
+
+
+# --- review 6350459008 (round 2) --------------------------------------------------------------
+
+
+def test_failed_run_keeps_previous_runs_frames(offbox):
+    old = offbox.repo / sr.SHOTS_REL / "earlier-run" / "shot_1"
+    old.mkdir(parents=True)
+    (old / "preview0001.png").write_bytes(b"keep")
+    (offbox.repo / sr.WAV_REL).unlink()  # this run now fails at the audio stage
+    assert _main(offbox) != 0
+    assert (old / "preview0001.png").read_bytes() == b"keep"
+
+
+def test_find_frames_rejects_fullwidth_digit_alias(tmp_path):
+    (tmp_path / "preview0002.png").write_bytes(b"x")
+    (tmp_path / "preview\uff10\uff10\uff10\uff12.png").write_bytes(b"x")
+    with pytest.raises(sr.SliceError):
+        sr.find_frames(tmp_path)
+
+
+def test_find_frames_rejects_symlinked_ancestor_below_trusted_root(tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "shot_1").mkdir(parents=True)
+    (outside / "shot_1" / "preview0001.png").write_bytes(b"x")
+    trusted = tmp_path / "repo"
+    (trusted / "out").mkdir(parents=True)
+    (trusted / "out" / "run").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(sr.SliceError):
+        sr.find_frames(trusted / "out" / "run" / "shot_1", trusted_root=trusted)
+    (trusted / "out" / "run").unlink()
+    (trusted / "out" / "run" / "shot_1").mkdir(parents=True)
+    (trusted / "out" / "run" / "shot_1" / "preview0001.png").write_bytes(b"x")
+    assert list(sr.find_frames(trusted / "out" / "run" / "shot_1", trusted_root=trusted)) == [1]
+
+
+def test_shot_frames_anchors_at_repo_root_and_rejects_symlinked_run(scene, tmp_path):
+    shots = sr.plan_shots(scene, "r1")
+    outside = tmp_path / "outside"
+    for s in shots:
+        d = outside / f"shot_{s.index}"
+        d.mkdir(parents=True)
+        for n in range(1, s.frames + 1):
+            (d / f"preview{n:04d}.png").write_bytes(b"x")
+    repo = tmp_path / "repo"
+    (repo / sr.SHOTS_REL).mkdir(parents=True)
+    (repo / sr.SHOTS_REL / "r1").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(sr.SliceError):
+        sr.check_frame_total(shots, lambda s: repo / s.rel_dir)
+
+
+def test_wav_verify_rejects_different_channels_or_width_with_same_payload(tmp_path):
+    src = tmp_path / "src.wav"
+    _wav(src, 48000 * 60)
+    with wave.open(str(src), "rb") as r:
+        r.setpos(round(sr.EXCERPT_T0 * 48000))
+        pcm = r.readframes(round(sr.EXCERPT_DUR * 48000))
+    for ch, width in ((2, 1), (1, 1), (2, 2)):
+        out = tmp_path / f"o{ch}{width}.wav"
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(ch), w.setsampwidth(width), w.setframerate(48000)
+            w.writeframes(pcm)
+        with pytest.raises(sr.SliceError):
+            sr.verify_wav_slice_manifest(src, out)
+
+
+def _worker_env(monkeypatch):
+    monkeypatch.setenv("MEDIA_WORKER", "1")
+    monkeypatch.setenv("MEDIA_WORKER_HOST", "skavenblight")
+    monkeypatch.setattr(sr, "_hostname", lambda: "far-end")
+
+
+def test_empty_pydantic_dir_with_matching_marker_is_not_trusted(tmp_path, monkeypatch):
+    _worker_env(monkeypatch)
+    lock = _write_lock(tmp_path)
+    reqs = sr.locked_requirements(lock)
+    key = hashlib.sha256(
+        (
+            hashlib.sha256(reqs.encode()).hexdigest()
+            + "\0"
+            + f"{sys.implementation.cache_tag}-{sys.platform}-{sr.sysconfig.get_platform()}"
+        ).encode()
+    ).hexdigest()
+    deps = tmp_path / "deps"
+    (deps / "pydantic").mkdir(parents=True)  # zero Python files
+    (deps / ".lock-digest").write_text(key)
+    calls = []
+
+    def runner(argv, **k):
+        calls.append(argv)
+        _fake_pydantic(Path(argv[argv.index("--target") + 1]))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    sr.ensure_qa_deps(runner, deps, lock=lock)
+    assert len(calls) == 1 and (deps / "pydantic" / "__init__.py").is_file()
+
+
+def test_publish_never_deletes_a_valid_winner(tmp_path, monkeypatch):
+    _worker_env(monkeypatch)
+    lock = _write_lock(tmp_path)
+    deps = tmp_path / "deps"
+
+    # make the winner's marker equal to the key ensure_qa_deps computes
+    seen = {}
+    real_valid = sr._deps_valid
+
+    def spy(d, key):
+        seen["key"] = key
+        return real_valid(d, key)
+
+    monkeypatch.setattr(sr, "_deps_valid", spy)
+
+    def racing2(argv, **k):
+        mine = Path(argv[argv.index("--target") + 1])
+        _fake_pydantic(mine)
+        _fake_pydantic(deps)
+        (deps / "winner.txt").write_text("w")
+        (deps / ".lock-digest").write_text(seen["key"])
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    sr.ensure_qa_deps(racing2, deps, lock=lock)
+    assert (deps / "winner.txt").read_text() == "w"
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".deps")) == []
+
+
+def test_test_suite_does_not_embed_the_operator_home_path():
+    assert str(Path.home()) not in Path(__file__).read_text()
