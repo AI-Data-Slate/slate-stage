@@ -47,3 +47,12 @@ def test_layer_plan_adds_pose_offsets_and_clamps():
 def test_layer_plan_unknown_pose_is_rest():
     plan = {"push": [(10, 1.0)]}
     assert layer_plan(plan, "skull_mk3", "unknown", 10, 1) == {"push": [(10, 1.0)]}
+
+
+def test_gltf_export_kwargs_crops_negative_frames_only_for_offset_shots():
+    from rigs.poses import gltf_export_kwargs
+
+    assert gltf_export_kwargs(0) == {"export_format": "GLB", "export_animations": True}
+    offset = gltf_export_kwargs(755)
+    assert offset["export_negative_frame"] == "CROP"
+    assert offset["export_animations"] is True
