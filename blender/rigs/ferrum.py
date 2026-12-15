@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import os
 from pathlib import Path
 
 from slate_stage.perform.channels import CHANNEL_SPECS, clamp
@@ -55,6 +56,21 @@ GRILLE_EMISSION_GAIN = 8.0
 # The bottom-up fill is revealed in registered horizontal bands: the amber mask
 # stays fixed on the real slat gaps while bands switch on from the bottom slat.
 GRILLE_BANDS = 10
+# Opt-in show calibrations (experiment, never a default). ``ep09_show`` is the
+# Trial-B grille look: a darker linear emission colour tames the peak arch and
+# spill, and the registered band fill runs ``min(1, fill_gain * value)`` so a
+# peak (~0.46) reaches the upper slats. Performance values are never altered.
+GRILLE_CALIBRATIONS = {
+    "ep09_show": {
+        "emission_color": (0.335, 0.093, 0.009, 1.0),
+        "emission_gain": GRILLE_EMISSION_GAIN,
+        "fill_gain": 1.95,
+        # Weak drive (<= lo) keeps default fill so low values do not linger.
+        "fill_ramp": (0.05, 0.2),
+    }
+}
+# Environment opt-in for headless show renders (kwarg and root property win).
+GRILLE_CALIBRATION_ENV = "SLATE_FERRUM_GRILLE_CALIBRATION"
 # Overlay depth in -Y (toward camera); the grille must not be coplanar with head.
 _CARD_DEPTH_Y = {"monocle_iris": -0.00025, "grille": -0.00035, "monocle_lid": -0.00050}
 
@@ -444,6 +460,36 @@ def _grille_bands(card, rig):
     return bands
 
 
+def resolve_grille_calibration(name, root_props) -> dict | None:
+    """Return the opted-in calibration, or ``None`` (default semantics).
+
+    Precedence: explicit ``name`` argument (``""`` forces default), then the
+    root's ``ferrum_grille_calibration`` property, then the environment.
+    """
+    if name is None:
+        name = root_props.get("ferrum_grille_calibration") or os.environ.get(
+            GRILLE_CALIBRATION_ENV
+        )
+    if not name:
+        return None
+    try:
+        return GRILLE_CALIBRATIONS[name]
+    except KeyError:
+        raise ValueError(f"unknown Ferrum grille calibration {name!r}") from None
+
+
+def _calibrated_fill(value: float, calibration: dict | None) -> float:
+    """Band-fill level for a grille value; identity unless calibrated."""
+    if calibration is None:
+        return value
+    # Weak drive keeps the default fill (no afterglow lift); the gain eases in
+    # across ``fill_ramp`` and is full above it. Zero stays exactly zero.
+    lo, hi = calibration["fill_ramp"]
+    t = min(1.0, max(0.0, (value - lo) / (hi - lo)))
+    ease = t * t * (3.0 - 2.0 * t)
+    return min(1.0, value * (1.0 + (calibration["fill_gain"] - 1.0) * ease))
+
+
 def _band_scale(band: int, value: float) -> float:
     """Band k is shown (scale 1) once the fill passes its lower edge, else collapsed."""
     return 1.0 if value * GRILLE_BANDS > band + 1e-9 else 1e-4
@@ -598,7 +644,12 @@ def _apply_interpolation(root) -> None:
                 _set_interpolation(curve, "CONSTANT")
 
 
-def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> None:
+def _key_emission(
+    root,
+    channel: str,
+    keyed_frames: list[tuple[int, float]],
+    calibration: dict | None = None,
+) -> None:
     """Key Principled emission strength on this actor's overlay materials.
 
     Grille's 0..1 fill drives its mask bottom-up through emission strength.
@@ -623,11 +674,22 @@ def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> 
             socket = principled.inputs.get("Emission Strength")
             if socket is None:
                 continue
+            gain = GRILLE_EMISSION_GAIN
+            if channel == "grille":
+                # Always set the colour so opting out of a prior calibrated bake
+                # restores the default instead of leaving the old tint behind.
+                colour = principled.inputs.get("Emission Color")
+                if calibration is not None:
+                    gain = calibration["emission_gain"]
+                    if colour is not None:
+                        colour.default_value = calibration["emission_color"]
+                elif colour is not None:
+                    colour.default_value = EMISSION_COLOR
             for frame, value in keyed_frames:
                 if channel == "monocle_lid":
                     socket.default_value = 0.3
                 elif channel == "grille":
-                    socket.default_value = value * GRILLE_EMISSION_GAIN
+                    socket.default_value = value * gain
                 else:
                     socket.default_value = value
                 socket.keyframe_insert(data_path="default_value", frame=frame)
@@ -650,7 +712,12 @@ def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> 
                     iris.keyframe_insert(data_path="hide_render", frame=frame)
 
 
-def _key_overlay_scale(root, channel: str, keyed_frames: list[tuple[int, float]]) -> None:
+def _key_overlay_scale(
+    root,
+    channel: str,
+    keyed_frames: list[tuple[int, float]],
+    calibration: dict | None = None,
+) -> None:
     """Key the overlay card's scale (a GLB-exportable facial performance channel).
 
     The shutter and iris contract concentrically about the glass. Object
@@ -667,7 +734,8 @@ def _key_overlay_scale(root, channel: str, keyed_frames: list[tuple[int, float]]
         band = obj.get("ferrum_grille_band") if channel == "grille" else None
         for frame, value in keyed_frames:
             if band is not None:
-                scale = (1.0, 1.0, _band_scale(band, value))
+                fill = _calibrated_fill(value, calibration)
+                scale = (1.0, 1.0, _band_scale(band, fill))
             elif channel == "grille":
                 scale = (1.0, 1.0, max(value, 1e-4))
             elif channel == "monocle_iris":
@@ -685,6 +753,7 @@ def bake(
     plan: dict[str, list[tuple[int, float]]],
     start_frame: int,
     variant: str | None = None,
+    grille_calibration: str | None = None,
 ) -> None:
     """Bake SS-PERF channel curves onto bones and emission/overlay properties.
 
@@ -701,6 +770,10 @@ def bake(
         except AttributeError:
             variant = "staff"
     is_staff = variant == "staff"
+    try:
+        calibration = resolve_grille_calibration(grille_calibration, root)
+    except AttributeError:  # root without .get(): default semantics
+        calibration = resolve_grille_calibration(grille_calibration, {})
 
     # Each channel is a step curve: sample-and-hold from its documented rest.
     for channel in CHANNELS:
@@ -746,8 +819,8 @@ def bake(
             )
         root[f"{_PROP_PREFIX}{channel}"] = final
         if channel in ("grille", "monocle_iris", "monocle_lid"):
-            _key_emission(root, channel, keyed_frames)
-            _key_overlay_scale(root, channel, keyed_frames)
+            _key_emission(root, channel, keyed_frames, calibration)
+            _key_overlay_scale(root, channel, keyed_frames, calibration)
 
     # head_lift is a speech channel: word onsets lift the head and shorten
     # the visible hem. Both must reach bones, not just an orphan property.

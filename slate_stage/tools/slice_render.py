@@ -74,6 +74,8 @@ HOST_LIGHT_VOLUME = "0"
 JAW_CUT_ENV = "SLATE_NINE_JAW_CUT=1"
 # Aired mouth = voice envelope (~1.0 on loud syllables); viseme keys top out at 0.5-0.6.
 JAW_DRIVE_ENV = "SLATE_NINE_JAW_DRIVE=1.5"
+# Opt-in Ferrum speech-light calibration (EP09 show only; rig default is off).
+GRILLE_CALIBRATION_ENV = "SLATE_FERRUM_GRILLE_CALIBRATION=ep09_show"
 JAW_DRIVE_SHOTS = frozenset({4})  # only the measured shot; other Nine shots stay at baseline
 SYNC_FILES = [
     "blender", "slate_stage", "tools", "bench", "assets", SCENE_REL, "scenes/ep09_s02_excerpt",
@@ -245,6 +247,8 @@ def _media(host: str, repo: Path, *flags: str, cmd: list[str]) -> list[str]:
 def render_argv(host: str, shot: Shot, repo: Path, profile: str) -> list[str]:
     flags = ["--free-gpu"] if host == "gaming" else []
     flags += ["--env", JAW_CUT_ENV]
+    if profile == "show":
+        flags += ["--env", GRILLE_CALIBRATION_ENV]
     if shot.index in JAW_DRIVE_SHOTS:
         flags += ["--env", JAW_DRIVE_ENV]
     for rel in SYNC_FILES:
