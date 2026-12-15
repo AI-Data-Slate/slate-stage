@@ -181,14 +181,20 @@ def validate_semantics(
                 f"inside an active camera_move; use cut_type='camera_move' or align move bounds"
             )
         actual = next((b for b in bounds if b.beat_id == beat.id), None)
-        if actual is not None and actual.prev_beat_id is not None:
+        if actual is not None:
+            # A first beat after a leading gap still enters on a real camera cut,
+            # so the contradiction check does not require a preceding beat.
             if tr.cut_type in ("hold", "camera_move") and actual.is_hard_cut:
                 errors.append(
                     f"Beat '{beat.id}' declares cut_type='{tr.cut_type}' at t={beat.t_start}s "
                     f"but the camera jumps ({actual.prev_setup_id} -> {actual.setup_id}); "
                     f"use cut_type='hard_cut' or 'match_cut'"
                 )
-            elif tr.cut_type in ("hard_cut", "match_cut") and not actual.is_hard_cut:
+            elif (
+                tr.cut_type in ("hard_cut", "match_cut")
+                and not actual.is_hard_cut
+                and actual.prev_beat_id is not None
+            ):
                 errors.append(
                     f"Beat '{beat.id}' declares cut_type='{tr.cut_type}' at t={beat.t_start}s "
                     f"but the camera does not cut there; use cut_type='hold' or 'camera_move'"

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,7 @@ from slate_stage.schema import Scene
 from slate_stage.transitions import (
     boundary_local_frame,
     check_screen_axis,
+    cut_events,
     extract_boundaries,
     first_sample_index,
 )
@@ -109,6 +111,41 @@ def _load_speech_intervals(cues_path: Path | None) -> list[tuple[float, float]]:
     return intervals
 
 
+def _finite(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _validate_controls(
+    *,
+    start_s: float,
+    cut_tolerance_frames: int,
+    thresholds: dict[str, float],
+    luma_drift_abs: float,
+    freeze_frames: int,
+    max_width: int,
+) -> None:
+    """Reject unusable controls up front (documented usage error, exit 2)."""
+    if not _finite(start_s) or start_s < 0:
+        raise UsageError(f"start must be a finite number >= 0, got {start_s!r}")
+    if (
+        isinstance(cut_tolerance_frames, bool)
+        or not isinstance(cut_tolerance_frames, int)
+        or cut_tolerance_frames < 0
+    ):
+        raise UsageError(
+            f"cut_tolerance_frames must be an integer >= 0, got {cut_tolerance_frames!r}"
+        )
+    for name, value in thresholds.items():
+        if not _finite(value) or not 0.0 < value <= 1.0:
+            raise UsageError(f"{name} must be a finite number in (0, 1], got {value!r}")
+    if not _finite(luma_drift_abs) or luma_drift_abs < 0:
+        raise UsageError(f"luma_drift_abs must be a finite number >= 0, got {luma_drift_abs!r}")
+    if isinstance(freeze_frames, bool) or not isinstance(freeze_frames, int) or freeze_frames < 1:
+        raise UsageError(f"freeze_frames must be an integer >= 1, got {freeze_frames!r}")
+    if isinstance(max_width, bool) or not isinstance(max_width, int) or max_width < 8:
+        raise UsageError(f"max_width must be an integer >= 8, got {max_width!r}")
+
+
 def _in_intervals(t: float, intervals: list[tuple[float, float]]) -> bool:
     return any(a <= t <= b for a, b in intervals)
 
@@ -126,13 +163,29 @@ def evaluate_transitions(
     freeze_frames: int = 45,
     freeze_mad: float = 0.2,
     luma_drift_ratio: float = 0.12,
-    luma_drift_abs: float = 5.0,
+    luma_drift_abs: float = 0.0,
     wb_drift_ratio: float = 0.10,
     cues_path: Path | None = None,
     check_axis: bool = False,
     max_width: int = DEFAULT_MAX_WIDTH,
 ) -> tuple[GateResult, dict]:
     """Evaluate temporal shot-transition quality across ``preview*.png`` frames."""
+    _validate_controls(
+        start_s=start_s,
+        cut_tolerance_frames=cut_tolerance_frames,
+        thresholds={
+            "cut_threshold": cut_threshold,
+            "unexpected_cut_threshold": unexpected_cut_threshold,
+            "flash_neighbor_ssim": flash_neighbor_ssim,
+            "flash_bridge_ssim": flash_bridge_ssim,
+            "freeze_mad": freeze_mad,
+            "luma_drift_ratio": luma_drift_ratio,
+            "wb_drift_ratio": wb_drift_ratio,
+        },
+        luma_drift_abs=luma_drift_abs,
+        freeze_frames=freeze_frames,
+        max_width=max_width,
+    )
     frames = find_frames(render_dir)
     if not frames:
         raise UsageError(f"no preview*.png frames in {render_dir}")
@@ -174,42 +227,63 @@ def evaluate_transitions(
                     f"(ssim_prev={s_prev:.3f}, ssim_next={s_next:.3f}, bridge={bridge:.3f})"
                 )
 
-    # 2. Scheduled hard-cut timing verification
+    # 2. Resolved camera cuts: each one needs its own real discontinuity. The
+    # events come from the camera program (not beat entries), so camera-only
+    # cuts are checked, simultaneous beats count once, and a single
+    # discontinuity can never satisfy two scheduled cuts.
     scheduled_frames: set[int] = set()
     checked_cuts: list[dict] = []
-    for b in boundaries:
-        if not b.is_hard_cut:
-            continue
-        local_f = boundary_local_frame(scene, b, fps, start_s)
+    claimed: set[int] = set()
+    for ev in sorted(cut_events(scene, fps, start_s), key=lambda e: e.frame):
+        local_f = ev.frame
         if local_f <= min_frame or local_f > max_frame:
-            continue
+            continue  # cut outside the rendered window
         window = range(local_f - cut_tolerance_frames, local_f + cut_tolerance_frames + 1)
         scheduled_frames.update(window)
         candidates = [(k, 1.0 - pair_ssim[k]) for k in window if k in pair_ssim]
         if not candidates:
+            res.fail(
+                f"cut_evidence: cut '{ev.label}' at t={ev.t:.2f}s (frame {local_f}) has no "
+                f"consecutive rendered frame pair within +/-{cut_tolerance_frames}f "
+                "(missing frames)"
+            )
             continue
-        best_frame, best_delta = max(candidates, key=lambda item: item[1])
+        free = [c for c in candidates if c[0] not in claimed]
+        pool = free or candidates
+        best_frame, best_delta = max(pool, key=lambda item: (item[1], -abs(item[0] - local_f)))
+        if best_delta >= cut_threshold and free:
+            claimed.add(best_frame)
         checked_cuts.append(
             {
-                "beat_id": b.beat_id,
-                "t": b.t,
+                "beat_id": ev.label,
+                "t": ev.t,
                 "expected_frame": local_f,
                 "matched_frame": best_frame,
                 "delta": round(best_delta, 4),
             }
         )
-        if best_delta < cut_threshold:
+        if not free:
             res.fail(
-                f"cut_timing: beat '{b.beat_id}' at t={b.t:.2f}s (frame {local_f}) "
+                f"cut_timing: cut '{ev.label}' at t={ev.t:.2f}s (frame {local_f}) only "
+                "reuses a discontinuity already matched to another cut"
+            )
+        elif best_delta < cut_threshold:
+            res.fail(
+                f"cut_timing: cut '{ev.label}' at t={ev.t:.2f}s (frame {local_f}) "
                 f"max delta {best_delta:.3f} < {cut_threshold:.2f} within "
                 f"+/-{cut_tolerance_frames}f"
             )
 
-    # Camera move endpoints are also valid scheduled transition frames
+    # Camera move endpoints and opted-in lighting shifts are also scheduled frames
     for move in scene.camera_moves:
         for edge_t in (move.t_start, move.t_end):
             edge_f = first_sample_index(edge_t, fps, start_s) + 1
             for k in range(edge_f - cut_tolerance_frames, edge_f + cut_tolerance_frames + 1):
+                scheduled_frames.add(k)
+    for b in boundaries:
+        if b.expect_lighting_shift and b.prev_beat_id is not None:
+            lf = boundary_local_frame(scene, b, fps, start_s)
+            for k in range(lf - cut_tolerance_frames, lf + cut_tolerance_frames + 1):
                 scheduled_frames.add(k)
 
     # 3. Unscheduled hard discontinuities
@@ -263,7 +337,13 @@ def evaluate_transitions(
 
     # 5. Intra-shot lighting / white-balance drift across hold boundaries
     for b in boundaries:
-        if b.is_hard_cut or b.prev_beat_id is None or b.expect_lighting_shift:
+        # Only same-setup holds: camera cuts and moves legitimately change lighting.
+        if (
+            b.is_hard_cut
+            or b.prev_beat_id is None
+            or b.expect_lighting_shift
+            or b.cut_type == "camera_move"
+        ):
             continue
         local_f = boundary_local_frame(scene, b, fps, start_s)
         if (local_f - 1) not in stats or local_f not in stats:

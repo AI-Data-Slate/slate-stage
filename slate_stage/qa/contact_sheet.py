@@ -150,7 +150,8 @@ def build_transition_contact_sheet(
     end_s: float | None = None,
 ) -> Path:
     """Build a 2-column outgoing/incoming cut-pair sheet for shot transitions."""
-    from slate_stage.transitions import boundary_local_frame, extract_boundaries
+    from slate_stage.qa.ssim import UsageError
+    from slate_stage.transitions import cut_events
 
     frames = find_frames(render_dir)
     if not frames:
@@ -163,12 +164,20 @@ def build_transition_contact_sheet(
         if end_s is not None
         else start_s + (max_frame - 1) / fps
     )
+    # One row per resolved camera cut (camera-only cuts included, simultaneous
+    # beats collapsed) whose incoming frame lies inside the rendered window.
     boundaries = [
-        b
-        for b in extract_boundaries(scene, fps)
-        if b.prev_beat_id is not None
-        and start_s < b.t <= window_end + 1e-9
+        ev
+        for ev in cut_events(scene, fps, start_s)
+        if min_frame < ev.frame <= max_frame and ev.t <= window_end + 1e-9
     ]
+    for ev in boundaries:
+        missing = [i for i in (ev.frame - 1, ev.frame) if i not in frames]
+        if missing:
+            raise UsageError(
+                f"cut '{ev.label}' at t={ev.t:.2f}s needs frames {missing} "
+                f"(OUT {ev.frame - 1} / IN {ev.frame}) but they are missing from {render_dir}"
+            )
 
     w, h = scene.meta.resolution
     thumb_h = round(cell_width * h / w)
@@ -198,26 +207,26 @@ def build_transition_contact_sheet(
     else:
         for row_idx, b in enumerate(boundaries):
             cy = row_idx * cell_h
-            in_want = boundary_local_frame(scene, b, fps, start_s)
-            out_want = max(min_frame, in_want - 1)
-            out_id = min(frames, key=lambda i: (abs(i - out_want), i))
-            in_id = min(frames, key=lambda i: (abs(i - in_want), i))
+            in_id = b.frame
+            out_id = in_id - 1
             out_t = start_s + (out_id - 1) / fps
             in_t = start_s + (in_id - 1) / fps
+            kind = b.entering[0].cut_type if b.entering else "camera_cut"
+            prev_beat = next((e.prev_beat_id for e in b.entering if e.prev_beat_id), None)
             cells = [
                 (
                     0,
                     out_id,
                     f"OUT f={out_id} t={out_t:.2f}s",
-                    f"beat: {b.prev_beat_id or '-'}",
-                    f"setup: {b.prev_setup_id or '-'}",
+                    f"beat: {prev_beat or '-'}",
+                    f"setup: {b.cut.prev_setup_id or '-'}",
                 ),
                 (
                     cell_width,
                     in_id,
-                    f"IN f={in_id} t={in_t:.2f}s [{b.cut_type}]",
-                    f"beat: {b.beat_id}",
-                    f"setup: {b.setup_id or '-'}",
+                    f"IN f={in_id} t={in_t:.2f}s [{kind}]",
+                    f"beat: {b.label}",
+                    f"setup: {b.cut.setup_id or '-'}",
                 ),
             ]
             for cx, fid, line1, line2, line3 in cells:

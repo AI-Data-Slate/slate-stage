@@ -28,8 +28,11 @@ AXIS_DEADZONE_PX = 5.0
 # Tolerance (in frames) when mapping a time to a sample index, so float noise
 # such as 1.0000000000002s * 24 never bumps a boundary a frame late.
 _SAMPLE_TOL = 1e-6
-_CUT_EPS_S = 1e-7
-_POSE_TOL = 1e-6
+# Probe offset for one-sided limits. Tiny on purpose: the continuous change of a
+# move across the probe is removed by slope compensation (see ``_jump``).
+_CUT_EPS_S = 1e-9
+_POSE_TOL = 1e-5
+_TIME_MATCH_S = 1e-7
 
 PoseMix = tuple[tuple[str, float], ...]
 
@@ -94,14 +97,12 @@ def inside_camera_move(scene: Scene, t: float) -> bool:
     return False
 
 
+def _vec(state) -> tuple[float, ...]:
+    return (*state.position, *state.rotation, *state.shift, state.lens_mm)
+
+
 def _same_pose(a, b) -> bool:
-    pairs = [
-        *zip(a.position, b.position, strict=True),
-        *zip(a.rotation, b.rotation, strict=True),
-        *zip(a.shift, b.shift, strict=True),
-        (a.lens_mm, b.lens_mm),
-    ]
-    return all(abs(x - y) <= _POSE_TOL for x, y in pairs)
+    return all(abs(x - y) <= _POSE_TOL for x, y in zip(_vec(a), _vec(b), strict=True))
 
 
 def _setup_id_at(scene: Scene, t: float) -> str | None:
@@ -109,12 +110,47 @@ def _setup_id_at(scene: Scene, t: float) -> str | None:
     return owner.id if owner is not None else None
 
 
+def _move_ends_at(scene: Scene, t: float) -> bool:
+    return any(m.target_setup_id and abs(m.t_end - t) < 1e-9 for m in scene.camera_moves)
+
+
+def _outgoing_t(scene: Scene, t: float) -> float:
+    """Time whose camera is the *outgoing* side of a boundary at ``t``.
+
+    A move owns its inclusive end, so the target station is still on screen at
+    exactly ``t_end``; anywhere else the left limit is just before ``t``.
+    """
+    return t if _move_ends_at(scene, t) else t - _CUT_EPS_S
+
+
+def _jump(scene: Scene, t: float) -> float:
+    """Largest slope-compensated pose discontinuity of the camera at ``t``.
+
+    Interpolation across the probe offset is predicted from each side's slope
+    and removed, so only a true jump (not a fast continuous move) is left.
+    """
+    e = _CUT_EPS_S
+    t_out = _outgoing_t(scene, t)
+    out_now = _vec(camera_state_at(scene, t_out))
+    out_prev = _vec(camera_state_at(scene, t_out - e))
+    in_now = _vec(camera_state_at(scene, t + e))
+    in_next = _vec(camera_state_at(scene, t + 2 * e))
+    span = (t + e) - t_out
+    worst = 0.0
+    for b, bp, a, an in zip(out_now, out_prev, in_now, in_next, strict=True):
+        slope = 0.5 * ((b - bp) / e + (an - a) / e)
+        worst = max(worst, abs(a - b - slope * span))
+    return worst
+
+
 def camera_cuts(scene: Scene) -> list[CameraCut]:
     """Every time the resolved camera jumps (limit from the left != limit from the right).
 
-    Candidates are all beat/move edges. Smooth move arrivals are continuous and
-    therefore not cuts; off-grid move starts/ends, gaps and overlapping beats
-    are judged by the same program the renderer keyframes.
+    Candidates are all beat/move edges. A cut is a slope-compensated pose jump
+    or a change of owning setup (cast marks / set / glass) that is not a move's
+    own smooth arrival; the outgoing owner at a move's inclusive end is the
+    move's target. Off-grid move starts/ends, gaps and overlapping beats are
+    judged by the same program the renderer keyframes.
     """
     if not getattr(scene, "setups", None):
         return []
@@ -134,21 +170,10 @@ def camera_cuts(scene: Scene) -> list[CameraCut]:
         times.append(t)
     cuts: list[CameraCut] = []
     for t in times:
-        before = camera_state_at(scene, t - _CUT_EPS_S)
-        after = camera_state_at(scene, t + _CUT_EPS_S)
-        prev_id = _setup_id_at(scene, t - _CUT_EPS_S)
+        prev_id = _setup_id_at(scene, _outgoing_t(scene, t))
         next_id = _setup_id_at(scene, t + _CUT_EPS_S)
-        if _same_pose(before, after):
-            # Same camera pose, different setup (cast marks / set / glass) is
-            # still a cut, except a move's own smooth arrival at its target.
-            arrival = any(
-                m.target_setup_id == next_id
-                and m.setup_id == prev_id
-                and abs(m.t_end - t) < 1e-7
-                for m in scene.camera_moves
-            )
-            if prev_id == next_id or arrival:
-                continue
+        if prev_id == next_id and _jump(scene, t) <= _POSE_TOL:
+            continue
         cuts.append(CameraCut(t=t, prev_setup_id=prev_id, setup_id=next_id))
     return cuts
 
@@ -159,17 +184,22 @@ def cut_sample_index(
     """0-based index of the first rendered sample that shows the post-cut camera.
 
     Samples sit at ``start_s + n / rate``. A sample landing exactly on ``cut.t``
-    still shows the outgoing pose when a move owns its inclusive end, so such a
-    sample is skipped.
+    shows the incoming camera only when the resolved owner there already is the
+    incoming one (a beat boundary); a move's inclusive end still shows the
+    outgoing target, so that sample is skipped. Identical-transform setup
+    changes are therefore not delayed a frame.
     """
     n = first_sample_index(cut.t, rate, start_s)
-    before = camera_state_at(scene, cut.t - _CUT_EPS_S)
-    for _ in range(2):
-        t_n = start_s + n / rate
-        if t_n <= cut.t + _CUT_EPS_S and _same_pose(camera_state_at(scene, t_n), before):
+    t_n = start_s + n / rate
+    if abs(t_n - cut.t) <= _TIME_MATCH_S:
+        state = camera_state_at(scene, cut.t)
+        owner = _setup_id_at(scene, cut.t)
+        outgoing = camera_state_at(scene, _outgoing_t(scene, cut.t))
+        incoming = owner == cut.setup_id and (
+            cut.setup_id != cut.prev_setup_id or not _same_pose(state, outgoing)
+        )
+        if not incoming:
             n += 1
-        else:
-            break
     return n
 
 
@@ -182,6 +212,40 @@ def cut_local_frame(
 
 def _cut_at(cuts: list[CameraCut], t: float) -> CameraCut | None:
     return next((c for c in cuts if abs(c.t - t) < 1e-7), None)
+
+
+@dataclass(frozen=True)
+class CutEvent:
+    """One physical camera cut with the 1-based render frame that first shows it."""
+
+    cut: CameraCut
+    frame: int
+    entering: tuple[ShotBoundary, ...]
+
+    @property
+    def t(self) -> float:
+        return self.cut.t
+
+    @property
+    def label(self) -> str:
+        """Entering beat ids, or ``camera`` when no beat starts at the cut."""
+        return "+".join(b.beat_id for b in self.entering) or "camera"
+
+
+def cut_events(scene: Scene, rate: float, start_s: float = 0.0) -> list[CutEvent]:
+    """Resolved camera cuts as events (QA and sheets share this, not beat entries).
+
+    Simultaneous beats entering one cut collapse into a single event; cuts that
+    no beat starts on (off-grid move edges, gaps) are still events.
+    """
+    bounds = extract_boundaries(scene)
+    events: list[CutEvent] = []
+    for cut in camera_cuts(scene):
+        entering = tuple(b for b in bounds if abs(b.t - cut.t) < 1e-7)
+        events.append(
+            CutEvent(cut=cut, frame=cut_local_frame(scene, cut, rate, start_s), entering=entering)
+        )
+    return events
 
 
 def boundary_local_frame(
@@ -218,11 +282,12 @@ def extract_boundaries(scene: Scene, fps: int | None = None) -> list[ShotBoundar
         tr = beat.transition
         explicit = tr is not None
         entry = entry_pose_of(tr)
-        cut = _cut_at(cuts, beat.t_start) if prior_group_beat is not None else None
+        # The first beat after a leading gap still enters on a camera cut.
+        cut = _cut_at(cuts, beat.t_start)
         frame = first_sample_index(beat.t_start, rate) + 1
         from_setup, to_setup = prior_group_setup, curr_setup_id
 
-        if prior_group_beat is None:
+        if prior_group_beat is None and cut is None:
             cut_type = tr.cut_type if tr is not None else "hold"
             is_hard_cut = False
             flush_history = (
@@ -298,7 +363,8 @@ def hard_cut_frames(
 
     Setting ``CONSTANT`` interpolation on each returned frame in Blender holds
     the outgoing camera pose/optics until the cut frame, preventing linear smear
-    across hard cuts during sub-frame sampling or glTF playback.
+    across hard cuts during sub-frame sampling in Blender. ``scene.glb`` does not
+    export the camera, so this guarantee does not extend to glTF playback.
     """
     if not getattr(scene, "setups", None):
         return set()
@@ -340,6 +406,7 @@ def pose_mix_schedule(
     fps: int,
     lead_s: float = 0.0,
     assets: Path | None = None,
+    origin_s: float | None = None,
 ) -> dict[int, PoseMix]:
     """Effective pose weights ``((pose, w), ..., (target, w))`` for frames ``0..last_frame``.
 
@@ -348,7 +415,14 @@ def pose_mix_schedule(
     current effective mix* (an interrupted blend continues rather than jumping
     to the previous target); camera cuts snap; an actor with no active beat
     eases back to rest unless a cut lands on that frame.
+
+    Performance frame ``f`` shows scene time ``origin_s + f / fps``. ``origin_s``
+    defaults to ``-lead_s``; render windows pass the actual sampling origin
+    (``start_s - start_frame / fps``) so poses, flushes and the camera agree
+    for fractional ``--start`` and off-grid audio lead. A beat is active from
+    the frame its entering camera cut (or boundary) first shows.
     """
+    origin = -lead_s if origin_s is None else origin_s
     actor = next((a for a in scene.cast if a.id == actor_id), None)
     library = library_for_rig(actor.rig_ref, assets) if actor is not None else None
     if library is None:
@@ -358,7 +432,16 @@ def pose_mix_schedule(
     actor_beats = sorted(
         (b for b in scene.beats if b.actor_id == actor_id), key=lambda b: b.t_start
     )
-    cut_frames = {cut_sample_index(scene, c, fps, -lead_s) for c in camera_cuts(scene)}
+    cuts = camera_cuts(scene)
+    cut_frames = {cut_sample_index(scene, c, fps, origin) for c in cuts}
+
+    def edge_frame(t: float) -> int:
+        cut = _cut_at(cuts, t)
+        if cut is not None:
+            return cut_sample_index(scene, cut, fps, origin)
+        return first_sample_index(t, fps, origin)
+
+    spans = [(edge_frame(b.t_start), edge_frame(b.t_end), b) for b in actor_beats]
 
     out: dict[int, PoseMix] = {}
     current: PoseMix = ((REST, 1.0),)
@@ -366,11 +449,7 @@ def pose_mix_schedule(
     unset = "\0unset"
     prev_key: str | None = unset
     for frame in range(0, last_frame + 1):
-        t_s = frame / fps - lead_s
-        beat = next(
-            (b for b in actor_beats if b.t_start - 1e-9 <= t_s < b.t_end - 1e-9),
-            None,
-        )
+        beat = next((b for lo, hi, b in spans if lo <= frame < hi), None)
         key = beat.id if beat is not None else None
         target = (
             library.resolve(beat.actions.pose, beat.actions.emotion)
@@ -419,6 +498,7 @@ def pose_blend_schedule(
     fps: int,
     lead_s: float = 0.0,
     assets: Path | None = None,
+    origin_s: float | None = None,
 ) -> dict[int, tuple[str, str, float]]:
     """Map each frame in ``[start_frame, start_frame + frame_count)`` to ``(from, to, alpha)``.
 
@@ -429,7 +509,7 @@ def pose_blend_schedule(
     explicit ``transition.entry_pose`` is provided.
     """
     last = start_frame + frame_count - 1
-    mixes = pose_mix_schedule(scene, actor_id, max(last, 0), fps, lead_s, assets)
+    mixes = pose_mix_schedule(scene, actor_id, max(last, 0), fps, lead_s, assets, origin_s)
     schedule: dict[int, tuple[str, str, float]] = {}
     for frame in range(start_frame, start_frame + frame_count):
         mix = mixes.get(frame, ((REST, 1.0),))
@@ -442,13 +522,16 @@ def pose_blend_schedule(
     return schedule
 
 
-def history_flush_frames(scene: Scene, fps: int, lead_s: float = 0.0) -> set[int]:
+def history_flush_frames(
+    scene: Scene, fps: int, lead_s: float = 0.0, origin_s: float | None = None
+) -> set[int]:
     """Scene-timeline frames where local rig easing history must be flushed.
 
     Every camera cut flushes (unless a beat entering at that cut sets
     ``flush_rig_history=false``); an explicit ``flush_rig_history=true`` on a
     beat also flushes at that beat's first sample.
     """
+    origin = -lead_s if origin_s is None else origin_s
     cuts = camera_cuts(scene)
     boundaries = extract_boundaries(scene, fps)
     frames: set[int] = set()
@@ -456,10 +539,10 @@ def history_flush_frames(scene: Scene, fps: int, lead_s: float = 0.0) -> set[int
         entering = [b for b in boundaries if abs(b.t - cut.t) < 1e-7]
         if any(b.explicit and not b.flush_history for b in entering):
             continue
-        frames.add(cut_sample_index(scene, cut, fps, -lead_s))
+        frames.add(cut_sample_index(scene, cut, fps, origin))
     for b in boundaries:
         if b.flush_history and _cut_at(cuts, b.t) is None:
-            frames.add(first_sample_index(b.t, fps, -lead_s))
+            frames.add(first_sample_index(b.t, fps, origin))
     return frames
 
 
@@ -513,7 +596,7 @@ def check_screen_axis(scene: Scene, *, only_explicit: bool = False) -> list[str]
         if cut.prev_setup_id == cut.setup_id:
             continue
 
-        before = visible_centers(max(0.0, cut.t - _CUT_EPS_S))
+        before = visible_centers(max(0.0, _outgoing_t(scene, cut.t)))
         after = visible_centers(cut.t + _CUT_EPS_S)
         label = (
             f"Beat '{entering[0].beat_id}'"

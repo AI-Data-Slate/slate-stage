@@ -337,7 +337,7 @@ def main():
     baked = director_bake_and_export(
         out_dir, scene, actor_objects, scene.meta.fps,
         start_frame, args.frames, lead_s, cues_path, perf_path, perf,
-        bool(perf_path), repo_root,
+        bool(perf_path), repo_root, start_s=args.start,
     )
     if baked:
         print(f"Baked pose Actions: {', '.join(baked)}")

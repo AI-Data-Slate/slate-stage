@@ -115,8 +115,9 @@ def finish_optics(cam, hard_cut_frames=()):
     """Set interpolation once after the bake (not per frame).
 
     Lens/shift go LINEAR except on outgoing hard-cut frames (CONSTANT so
-    sub-frame sampling and glTF playback never smear across a cut). DOF
-    channels are always CONSTANT. Only optics data paths are touched.
+    sub-frame sampling in Blender never smears across a cut; the exported GLB
+    carries no camera, so this guarantee is Blender-only). DOF channels are
+    always CONSTANT. Only optics data paths are touched.
     """
     if not HAS_BPY or cam is None or getattr(cam, "data", None) is None:
         return
