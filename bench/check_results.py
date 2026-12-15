@@ -13,7 +13,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 RESULTS = Path(__file__).resolve().parent / "results"
@@ -23,6 +25,12 @@ BASELINE_FRAMES = 48
 
 class CheckError(Exception):
     """Unusable input (missing/malformed file, host or non-positive timing)."""
+
+
+def split_tag(profile: str) -> tuple[str, int | None]:
+    """``eevee_show-l12`` -> ``("eevee_show", 12)``; a plain profile has no light tag."""
+    match = re.fullmatch(r"(.+)-l(\d+)", profile)
+    return (match.group(1), int(match.group(2))) if match else (profile, None)
 
 
 def baseline_path(host: str, profile: str, results: Path = RESULTS) -> Path:
@@ -53,14 +61,15 @@ def compare(
     host: str, profile: str, new_path: Path, results: Path = RESULTS, tolerance: float = TOLERANCE
 ) -> dict:
     """Return ``{passed, host, profile, recorded, new, delta_pct, tolerance_pct, ...}``."""
+    base, _ = split_tag(profile)
     recorded_path = baseline_path(host, profile, results)
     recorded_doc = _load(recorded_path, "baseline")
     new_doc = _load(new_path, "new run")
     for label, doc in (("baseline", recorded_doc), ("new run", new_doc)):
         if doc.get("host") != host:
             raise CheckError(f"{label} host is {doc.get('host')!r}, expected {host!r}")
-        if doc.get("profile") != profile:
-            raise CheckError(f"{label} profile is {doc.get('profile')!r}, expected {profile!r}")
+        if doc.get("profile") != base:
+            raise CheckError(f"{label} profile is {doc.get('profile')!r}, expected {base!r}")
         if doc.get("frames") != BASELINE_FRAMES:
             raise CheckError(
                 f"{label} frame count is {doc.get('frames')!r}; baselines are valid only at "
@@ -72,15 +81,16 @@ def compare(
                 f"{key} differs: baseline {recorded_doc.get(key)!r} vs new {new_doc.get(key)!r}"
             )
     recorded, new = _spf(recorded_doc, "baseline"), _spf(new_doc, "new run")
-    delta = abs(new - recorded) / recorded
+    # Exact decimal arithmetic: 12.9502 -> 11.65518 is exactly 10 % and must pass.
+    delta = abs(Fraction(str(new)) - Fraction(str(recorded))) / Fraction(str(recorded))
     return {
-        "passed": delta <= tolerance,
+        "passed": delta <= Fraction(str(tolerance)),
         "host": host,
         "profile": profile,
         "baseline": str(recorded_path),
         "recorded_sec_per_frame": recorded,
         "new_sec_per_frame": new,
-        "delta_pct": round(delta * 100, 3),
+        "delta_pct": round(float(delta) * 100, 3),
         "tolerance_pct": round(tolerance * 100, 3),
         "device": new_doc.get("device"),
         "backend": new_doc.get("backend"),

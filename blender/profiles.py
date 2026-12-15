@@ -83,10 +83,12 @@ def cycles_backend() -> str:
 
 
 def _usable_gpu(device, backend: str) -> bool:
-    """A device of ``backend``; OptiX devices must additionally be NVIDIA hardware."""
-    if device.type != backend:
-        return False
-    return backend != "OPTIX" or "nvidia" in device.name.lower()
+    """A device whose Cycles ``type`` is ``backend``.
+
+    Selection is by backend only: an OptiX device is NVIDIA hardware by definition, and its
+    marketing name need not say so (``Tesla T4``). CPU/software devices never match.
+    """
+    return device.type == backend
 
 
 def enable_cycles_device(scene) -> str:

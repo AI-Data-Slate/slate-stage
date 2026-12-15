@@ -84,14 +84,14 @@ def test_bsite_install_command():
 def test_tar_out_layout_root_pngs_no_dir_entries(tmp_path):
     out = tmp_path / "out"
     (out / "sub").mkdir(parents=True)
-    for n in ("preview_02.png", "preview_01.png", "other.png"):
+    for n in ("preview0002.png", "preview0001.png", "other.png"):
         (out / n).write_bytes(b"x")
-    (out / "sub" / "preview_99.png").write_bytes(b"x")
+    (out / "sub" / "preview0099.png").write_bytes(b"x")
     tar = tmp_path / "t" / "p.tar"
-    assert cr.write_tar_out(out, tar) == ["preview_01.png", "preview_02.png"]
+    assert cr.write_tar_out(out, tar) == ["preview0001.png", "preview0002.png"]
     with tarfile.open(tar) as tf:
         members = tf.getmembers()
-    assert [m.name for m in members] == ["preview_01.png", "preview_02.png"]
+    assert [m.name for m in members] == ["preview0001.png", "preview0002.png"]
     assert all(m.isfile() for m in members)
 
 

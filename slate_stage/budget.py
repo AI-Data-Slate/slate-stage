@@ -29,6 +29,7 @@ import contextlib
 import fcntl
 import json
 import math
+import re
 import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -163,12 +164,28 @@ def append_art(
 # --- Colab CU --------------------------------------------------------------------------
 
 
+_MONTH_RE = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
+
+
+def valid_month(value: Any, label: str = "month") -> str:
+    """``YYYY-MM`` with a real calendar month (01-12); anything else raises."""
+    if not isinstance(value, str) or not _MONTH_RE.fullmatch(value):
+        raise BudgetError(f"{label} must be YYYY-MM with month 01-12 (got {value!r})")
+    return value
+
+
 def _row_month(row: dict) -> str:
-    for key in ("month", "ts_utc", "ts"):
-        value = row.get(key)
-        if isinstance(value, str) and len(value) >= 7 and value[4] == "-":
-            return value[:7]
-    raise BudgetError(f"colab row has no month/ts_utc: {row!r}")
+    """The row's month, validated; a ``month`` that contradicts the timestamp is refused."""
+    stamp = next((row[k] for k in ("ts_utc", "ts") if isinstance(row.get(k), str)), None)
+    from_ts = valid_month(stamp[:7], "ts_utc month") if stamp else None
+    if row.get("month") is not None:
+        month = valid_month(row["month"], "month")
+        if from_ts is not None and month != from_ts:
+            raise BudgetError(f"colab row month {month} contradicts timestamp {stamp!r}")
+        return month
+    if from_ts is None:
+        raise BudgetError(f"colab row has no month/ts_utc: {row!r}")
+    return from_ts
 
 
 def month_cu(month: str, path: Path) -> float:
@@ -198,6 +215,7 @@ def check_colab(
     works: it checks the current month and returns the CU *remaining* afterwards.
     """
     if isinstance(month, str):
+        valid_month(month, "requested month")
         projected = max(month_cu(month, path), month_cu(month, host_path or HOST_COLAB))
         projected += _finite_nonneg(cu, "cu")
         if projected > cap + _EPS:
@@ -253,12 +271,21 @@ def record_colab(
     minutes: float,
     script: str = "",
     rc: int = 0,
+    cu_before: float | None = None,
+    cu_after: float | None = None,
     path: Path = COLAB,
     now: datetime | None = None,
 ) -> dict:
     """Pre-contract spelling of ``append_colab``; writes the canonical media-run row shape."""
+    stamp = _stamp(now)
+    if cu_before is None:  # derive the balance trail from this month's recorded use
+        cu_before = month_cu(stamp[:7], path)
+    if cu_after is None:
+        cu_after = cu_before + _finite_nonneg(cu_used, "cu_used")
     row = {
-        "ts_utc": _stamp(now),
+        "ts_utc": stamp,
+        "cu_before": cu_before,
+        "cu_after": cu_after,
         "session": session,
         "accelerator": gpu,
         "minutes": minutes,
@@ -279,8 +306,12 @@ def append_colab(row: dict, *, path: Path = COLAB) -> dict:
     """
     if not isinstance(row, dict):
         raise BudgetError("colab row must be an object")
+    row = dict(row)
+    if "accelerator" not in row and row.get("gpu") is not None:
+        row["accelerator"] = row.pop("gpu")  # legacy spelling -> canonical column
+    row.pop("gpu", None)
     missing = [k for k in COLAB_REQUIRED if k not in row]
-    if "accelerator" not in row and "gpu" not in row:
+    if not row.get("accelerator"):
         missing.append("accelerator")
     if missing:
         raise BudgetError(f"colab row lacks {', '.join(missing)}")
@@ -298,6 +329,12 @@ def append_colab(row: dict, *, path: Path = COLAB) -> dict:
     out["month"] = _row_month(out)
     with _locked(path):
         _rows(path)  # fail closed: never append onto an unreadable ledger
+        if out.get("cu_before") is None:  # canonical balance trail even for legacy callers
+            out["cu_before"] = month_cu(out["month"], path)
+        if out.get("cu_after") is None:
+            out["cu_after"] = out["cu_before"] + cu
+        for key in ("cu_before", "cu_after"):
+            out[key] = _finite_nonneg(out[key], key)
         _append(path, out)
     return out
 

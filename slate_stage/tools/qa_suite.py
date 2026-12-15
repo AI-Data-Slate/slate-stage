@@ -35,6 +35,8 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -50,6 +52,9 @@ SHOW_FRAMES = 48
 FEED_SCENE = "scenes/set_reliquary_cog_feed.yaml"
 WIDE_SCENE = "scenes/set_reliquary_cog_wide.yaml"
 SOFTWARE = ("llvmpipe", "software", "softpipe", "swrast")
+CPU_BACKENDS = ("CPU", "NONE", "SOFTWARE", "")
+GPU_BACKENDS = ("OPTIX", "CUDA", "HIP", "ONEAPI", "VULKAN", "OPENGL", "METAL")
+MANDATORY_CHECKS = ("black_frame", "flicker")  # a skip of these is a failed gate
 REQUIRED_KEYS = ("backend", "device", "blender")
 
 Runner = Callable[[list[str]], int]
@@ -73,8 +78,16 @@ def check_device(path: Path | None, platform: str | None = None) -> dict:
     lowered = device.lower()
     if any(word in lowered for word in SOFTWARE):
         return {"passed": False, "reason": f"software renderer: {device}", **picked}
-    if (platform or sys.platform) == "linux" and "nvidia" not in lowered:
+    backend = str(doc["backend"]).strip().upper()
+    if backend in CPU_BACKENDS or "cpu" in lowered:
+        return {"passed": False, "reason": f"CPU render, not a GPU: {backend} {device}", **picked}
+    plat = platform or sys.platform
+    if plat == "linux" and "nvidia" not in lowered and backend != "OPTIX":
         return {"passed": False, "reason": f"non-NVIDIA device on linux: {device}", **picked}
+    if plat == "darwin" and backend != "METAL":
+        return {"passed": False, "reason": f"expected METAL on macOS, got {backend}", **picked}
+    if plat == "win32" and backend not in GPU_BACKENDS:
+        return {"passed": False, "reason": f"unexpected GPU backend {backend} on Windows", **picked}
     return {"passed": True, **picked}
 
 
@@ -95,10 +108,21 @@ def _remote(
     return [*cmd, "--", *tail]
 
 
-def plan(host: str, repo_root: Path, work_dir: Path, cues: Path | None, perf: Path | None) -> dict:
-    """The deterministic job list (also what ``--dry-run`` prints)."""
+def plan(
+    host: str,
+    repo_root: Path,
+    work_dir: Path,
+    cues: Path | None,
+    perf: Path | None,
+    run_id: str = "<run-id>",
+) -> dict:
+    """The deterministic job list (also what ``--dry-run`` prints).
+
+    Every output lives under ``<work-dir>/<run-id>/`` so an earlier run's remote or local files
+    can never satisfy this run's checks.
+    """
     try:
-        work_rel = work_dir.resolve().relative_to(repo_root.resolve()).as_posix()
+        work_rel = (work_dir / run_id).resolve().relative_to(repo_root.resolve()).as_posix()
     except ValueError as exc:
         raise UsageError(f"--work-dir {work_dir} must be inside {repo_root}") from exc
     code = ["blender", "slate_stage"]
@@ -194,6 +218,7 @@ def plan(host: str, repo_root: Path, work_dir: Path, cues: Path | None, perf: Pa
         "host": host,
         "repo_root": str(repo_root),
         "work_dir": str(work_dir),
+        "run_id": run_id,
         "preflight": preflight,
         "jobs": jobs,
         "probed": False,
@@ -206,22 +231,23 @@ def _open(path: Path) -> Image.Image:
     return image
 
 
-def _fresh(path: Path) -> bool:
+def _fresh(path: Path, since: float = 0.0) -> bool:
+    """Regular, non-empty file not older than ``since`` (a pull never keeps an earlier mtime)."""
     if path.is_symlink() or not path.is_file():
         return False
     stat = path.stat()
-    return stat.st_size > 0
+    return stat.st_size > 0 and stat.st_mtime >= since
 
 
-def frame_sequence(directory: Path, count: int) -> str | None:
+def frame_sequence(directory: Path, count: int, since: float = 0.0) -> str | None:
     """``None`` if ``preview0001..count.png`` are all present, fresh and regular; else why not."""
     for i in range(1, count + 1):
         path = directory / f"preview{i:04d}.png"
-        if not _fresh(path):
+        if not _fresh(path, since):
             return f"missing, empty, stale or non-regular {path.name}"
     extra = sorted(p.name for p in directory.glob("preview*.png"))
-    if len(extra) != count:
-        return f"expected {count} frames, found {len(extra)}"
+    if extra != [f"preview{i:04d}.png" for i in range(1, count + 1)]:
+        return f"expected exactly preview0001..{count:04d}, found {len(extra)} frames"
     return None
 
 
@@ -245,7 +271,10 @@ def run_suite(
     platform: str | None = None,
 ) -> dict:
     """Execute the plan and return the report (never raises on a failed gate)."""
-    spec = plan(host, repo_root, work_dir, cues, perf)
+    run_id = f"{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}-{uuid.uuid4().hex[:8]}"
+    started = time.time() - 2.0  # small allowance for clock rounding
+    spec = plan(host, repo_root, work_dir, cues, perf, run_id)
+    work_dir = work_dir / run_id
     jobs = {j["name"]: j for j in spec["jobs"]}
     checks: list[dict] = []
     wide = repo_root / WIDE_SCENE
@@ -281,7 +310,7 @@ def run_suite(
         if rc != 0:
             raise UsageError("post_check did not run cleanly")
         for name in ("on.png", "off.png"):
-            if not _fresh(post / name):
+            if not _fresh(post / name, started):
                 raise UsageError(f"{name} missing, empty or stale in {post}")
         res = post_delta.compare(_open(post / "on.png"), _open(post / "off.png"))
         checks.append(
@@ -301,7 +330,7 @@ def run_suite(
     try:
         if rc != 0:
             raise UsageError(f"render rc {rc}")
-        if not _fresh(bare):
+        if not _fresh(bare, started):
             raise UsageError(f"{bare.name} missing, empty or stale")
         if not Path(plate_parity.DEFAULT_PLATE).is_file():
             raise UsageError(f"plate {plate_parity.DEFAULT_PLATE} not staged")
@@ -323,10 +352,25 @@ def run_suite(
     try:
         if rc != 0:
             raise UsageError(f"render rc {rc}")
-        problem = frame_sequence(show, SHOW_FRAMES)
+        problem = frame_sequence(show, SHOW_FRAMES, started)
         if problem:
             raise UsageError(problem)
         res = set_gates.analyze(show, wide)
+        skipped = [
+            n for n in MANDATORY_CHECKS if (res.get("checks") or {}).get(n, {}).get("skipped")
+        ]
+        if skipped:
+            res = {
+                **res,
+                "passed": False,
+                "reasons": [
+                    *res.get("reasons", []),
+                    *(
+                        f"{n} skipped: {res['checks'][n].get('reason', 'no reason')}"
+                        for n in skipped
+                    ),
+                ],
+            }
         checks.append(
             _check(
                 "set_gates", res["passed"], rc, "ok" if res["passed"] else "; ".join(res["reasons"])

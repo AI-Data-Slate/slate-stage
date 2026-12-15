@@ -120,23 +120,27 @@ def _png(path, color=(128, 128, 128), size=(64, 36)):
 class FakeRunner:
     """Pretends to be media-run: records argv and 'pulls' files per scenario."""
 
-    def __init__(self, work, rc=0, write_show=True, write_post=True, write_bare=True):
-        self.work, self.rc = work, rc
+    def __init__(self, root, rc=0, write_show=True, write_post=True, write_bare=True):
+        self.root, self.rc = root, rc
         self.write_show, self.write_post, self.write_bare = write_show, write_post, write_bare
         self.calls: list[list[str]] = []
+
+    def _dir(self, cmd):  # outputs are run-specific: taken from the command's --pull path
+        return self.root / cmd[cmd.index("--pull") + 1]
 
     def __call__(self, cmd):
         self.calls.append(cmd)
         if "--site-only" in cmd or self.rc:
             return self.rc
         if "blender/post_check.py" in cmd and self.write_post:
-            _png(self.work / "post" / "on.png")
-            _png(self.work / "post" / "off.png", (10, 10, 10))
-        if "--bare-set" in cmd and self.write_bare:
-            _png(self.work / "bare_wide" / "preview0001.png")
-        if "show" in cmd and self.write_show:
+            _png(self._dir(cmd) / "on.png")
+            _png(self._dir(cmd) / "off.png", (10, 10, 10))
+        if "--bare-set" in cmd:
+            if self.write_bare:
+                _png(self._dir(cmd) / "preview0001.png")
+        elif "show" in cmd and self.write_show:
             for i in range(1, 49):
-                _png(self.work / "show_wide" / f"preview{i:04d}.png")
+                _png(self._dir(cmd) / f"preview{i:04d}.png")
         return 0
 
 
@@ -153,33 +157,32 @@ def _by_name(report):
 
 
 def test_missing_plate_fails_instead_of_skipping(tmp_path, monkeypatch):
-    runner = FakeRunner(tmp_path / "work")
+    runner = FakeRunner(tmp_path)
     report = _suite(tmp_path, monkeypatch, runner)
     c = _by_name(report)["bare_plate_parity"]
     assert c["passed"] is False and "not staged" in c["details"] and report["passed"] is False
 
 
 def test_short_show_sequence_fails(tmp_path, monkeypatch):
-    runner = FakeRunner(tmp_path / "work", write_show=False)
-    _png(tmp_path / "work" / "show_wide" / "preview0001.png")
+    runner = FakeRunner(tmp_path, write_show=False)
     report = _suite(tmp_path, monkeypatch, runner)
     assert _by_name(report)["set_gates"]["passed"] is False
 
 
 def test_missing_post_images_fail_post_delta(tmp_path, monkeypatch):
-    runner = FakeRunner(tmp_path / "work", write_post=False)
+    runner = FakeRunner(tmp_path, write_post=False)
     report = _suite(tmp_path, monkeypatch, runner)
     assert _by_name(report)["post_delta"]["passed"] is False
 
 
 def test_failed_site_preflight_fails_everything(tmp_path, monkeypatch):
-    runner = FakeRunner(tmp_path / "work", rc=7)
+    runner = FakeRunner(tmp_path, rc=7)
     report = _suite(tmp_path, monkeypatch, runner)
     assert report["passed"] is False and _by_name(report)["optics_check"]["rc"] == 7
 
 
 def test_full_pass_with_plate_and_device(tmp_path, monkeypatch):
-    runner = FakeRunner(tmp_path / "work")
+    runner = FakeRunner(tmp_path)
     _png(tmp_path / "plate.png", size=(1920, 1080))
     monkeypatch.setattr(
         qs.plate_parity,
@@ -203,8 +206,44 @@ def test_full_pass_with_plate_and_device(tmp_path, monkeypatch):
 
 def test_cli_writes_report_and_exit_code(tmp_path, monkeypatch):
     monkeypatch.setattr(qs, "REPO_ROOT", tmp_path)
-    runner = FakeRunner(tmp_path / "out" / "qa_suite", rc=1)
+    runner = FakeRunner(tmp_path, rc=1)
     out = tmp_path / "report.json"
     assert qs.main(["--host", "gaming", "--out", str(out)], runner=runner) == 1
     doc = json.loads(out.read_text())
     assert doc["host"] == "gaming" and doc["passed"] is False
+
+
+def test_stale_remote_frames_cannot_satisfy_a_new_run(tmp_path, monkeypatch):
+    """Frames left in an old run's directory are ignored: outputs are per-run."""
+    old = tmp_path / "work" / "20200101T000000-deadbeef" / "show_wide"
+    for i in range(1, 49):
+        _png(old / f"preview{i:04d}.png")
+    report = _suite(tmp_path, monkeypatch, FakeRunner(tmp_path, write_show=False))
+    assert _by_name(report)["set_gates"]["passed"] is False
+
+
+def test_skipped_mandatory_flicker_gate_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(qs.plate_parity, "DEFAULT_PLATE", tmp_path / "plate.png")
+    skipped = {"flicker": {"skipped": True, "passed": True, "reason": "no flame"}}
+    monkeypatch.setattr(
+        qs.set_gates,
+        "analyze",
+        lambda *a, **k: {"passed": True, "reasons": [], "checks": skipped},
+    )
+    report = qs.run_suite("mbp", tmp_path, tmp_path / "work", FakeRunner(tmp_path))
+    gate = _by_name(report)["set_gates"]
+    assert gate["passed"] is False and "flicker skipped" in gate["details"]
+
+
+@pytest.mark.parametrize(
+    ("backend", "device", "platform"),
+    [("CPU", "Intel Xeon", "win32"), ("CPU", "Apple M4", "darwin"), ("NONE", "x", "win32")],
+)
+def test_cpu_telemetry_fails_on_every_platform(tmp_path, backend, device, platform):
+    p = _json(tmp_path / "d.json", {"backend": backend, "device": device, "blender": "5"})
+    assert qs.check_device(p, platform)["passed"] is False
+
+
+def test_optix_tesla_t4_passes_on_linux(tmp_path):
+    p = _json(tmp_path / "d.json", {"backend": "OPTIX", "device": "Tesla T4", "blender": "5"})
+    assert qs.check_device(p, "linux")["passed"] is True

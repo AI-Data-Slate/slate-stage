@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -24,6 +25,8 @@ sys.path.insert(0, str(HERE))
 import bench_scene  # noqa: E402
 
 FRAMES = 48
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+FRAME_RE = re.compile(r"frame\d{4,}\.png")
 
 
 def expected_frames() -> int:
@@ -32,15 +35,22 @@ def expected_frames() -> int:
 
 
 def measure(host: str, profile: str, out_dir: Path, lights: int | None = None) -> dict:
+    for label, value in (("host", host), ("profile", profile)):
+        if not NAME_RE.fullmatch(value):
+            raise RuntimeError(f"invalid {label} {value!r} (letters, digits, '_', '-' only)")
     tag = profile if lights is None else f"{profile}-l{lights}"
-    frames = out_dir / "out" / host / tag
+    out_dir = Path(out_dir).resolve()
+    frames = (out_dir / "out" / host / tag).resolve()
+    if not frames.is_relative_to(out_dir):
+        raise RuntimeError(f"frame directory {frames} escapes --out {out_dir}")
     frames.mkdir(parents=True, exist_ok=True)
     count = expected_frames()
     device = bench_scene.build(profile, 6 if lights is None else lights)
     if count < 1:
         raise RuntimeError(f"{profile}: frame count must be positive (got {count})")
     for stale in frames.glob("frame*.png"):  # isolate this run from earlier ones
-        stale.unlink()
+        if FRAME_RE.fullmatch(stale.name):  # only our own numbered frames, never other files
+            stale.unlink()
     bpy.context.scene.render.filepath = str(frames / "frame")
     wall_start = time.time()
     start = time.perf_counter()
@@ -48,9 +58,11 @@ def measure(host: str, profile: str, out_dir: Path, lights: int | None = None) -
     wall = time.perf_counter() - start
     if status is not None and "FINISHED" not in status:
         raise RuntimeError(f"{profile}: render did not finish ({sorted(status)})")
-    produced = sorted(frames.glob("frame*.png"))
-    if len(produced) != count:
-        raise RuntimeError(f"{profile}: expected {count} frames, got {len(produced)}")
+    names = sorted(p.name for p in frames.glob("frame*.png") if FRAME_RE.fullmatch(p.name))
+    wanted = [f"frame{i:04d}.png" for i in range(1, count + 1)]
+    if names != wanted:
+        raise RuntimeError(f"{profile}: expected frame0001..frame{count:04d}, got {names[:3]}...")
+    produced = [frames / n for n in wanted]
     for path in produced:
         if path.is_symlink() or not path.is_file():
             raise RuntimeError(f"{profile}: non-regular frame {path}")

@@ -175,7 +175,7 @@ def test_record_colab_matches_media_run_row_schema(tmp_path):
     )
     assert set(row) == {
         "ts_utc", "month", "session", "accelerator", "cu_used", "cu_source", "minutes", "script",
-        "rc",
+        "rc", "cu_before", "cu_after",
     }  # fmt: skip
     assert row["ts_utc"] == "2026-06-15T00:00:00Z" and row["month"] == "2026-06"
     assert json.loads(p.read_text()) == row
@@ -206,3 +206,30 @@ def test_cli(tmp_path, capsys):
     assert st["usd"]["spent"] == 5.0 and st["colab_cu"]["cap"] == 300.0
     assert b.main(base + ["bogus"]) == 2
     assert b.main(base + ["art", "tex", "prov", "1", "--note", "n"]) == 0
+
+
+def test_malformed_months_are_refused_not_ignored(tmp_path, monkeypatch):
+    monkeypatch.setattr(b, "_now", lambda: JUNE)
+    p = tmp_path / "c.jsonl"
+    bad = {"ts_utc": "2026-06-02T00:00:00Z", "month": "2026-99", "cu_used": 299}
+    p.write_text(json.dumps(bad) + "\n")
+    with pytest.raises(b.BudgetError):
+        b.check_colab("2026-06", 2, path=p)
+    p.write_text(json.dumps({"ts_utc": "2026-06-02T00:00:00Z", "cu_used": 299}) + "\n")
+    with pytest.raises(b.BudgetError, match="requested month"):
+        b.check_colab("2026-6", 2, path=p)
+    with pytest.raises(b.BudgetError):
+        b.check_colab("2026-13", 2, path=p)
+
+
+def test_append_colab_canonicalizes_legacy_gpu_and_balances(tmp_path):
+    p = tmp_path / "c.jsonl"
+    row = {
+        "ts_utc": "2026-06-15T00:00:00Z", "month": "2026-06", "session": "s", "gpu": "T4",
+        "cu_used": 2, "cu_source": "estimated", "minutes": 5, "script": "x", "rc": 0,
+    }  # fmt: skip
+    out = b.append_colab(row, path=p)
+    assert out["accelerator"] == "T4" and "gpu" not in out
+    assert "cu_before" in out and "cu_after" in out
+    with pytest.raises(b.BudgetError):
+        b.append_colab({**row, "month": "2026-99"}, path=p)

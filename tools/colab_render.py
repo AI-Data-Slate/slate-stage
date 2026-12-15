@@ -34,6 +34,8 @@ BLENDER_TAR = f"blender-{BLENDER_VERSION}-linux-x64.tar.xz"
 REPO_URL = "https://github.com/AI-Data-Slate/slate-stage.git"
 WORKDIR = Path("/content")
 SITE_PACKAGES = ["PyYAML", "pydantic", "Pillow"]
+BENCH_PROFILES = ("cycles_64", "eevee_fast", "eevee_show", "eevee_show_ref")
+FRAME_RE = re.compile(r"preview\d{4,}\.png")
 XVFB = ["xvfb-run", "-a", "-s", "-screen 0 1920x1080x24"]
 
 
@@ -59,7 +61,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--performance", default=None, help="performance.json, relative to repo root")
     p.add_argument("--ref", default="main", help="git ref to clone when no synced tree is present")
     p.add_argument("--commit", default=None, help="exact commit SHA to check out (wins over --ref)")
-    p.add_argument("--bench-profile", default="cycles_64", help="bench profile when no --scene")
+    p.add_argument(
+        "--bench-profile",
+        choices=BENCH_PROFILES,
+        default="cycles_64",
+        help="bench profile when no --scene",
+    )
     p.add_argument("--out", default="out/colab_render", help="render output directory")
     p.add_argument("--tar-out", default=None, help="write a .tar.gz of preview*.png here")
     return p
@@ -87,6 +94,26 @@ def verify_commit(actual: str, requested: str | None) -> None:
         raise RuntimeError(f"checked out {actual}, expected commit {requested}")
 
 
+def resolve_revision(repo: Path, target: str) -> str:
+    """Resolve ``target`` to a full commit SHA; ``RuntimeError`` unless it names a commit.
+
+    ``git checkout <name>`` also accepts a tracked file as a pathspec and leaves HEAD alone, so
+    the ref is resolved with ``rev-parse --verify <target>^{commit}`` first.
+    """
+    if not target or target.startswith("-"):
+        raise RuntimeError(f"invalid git ref {target!r}")
+    for name in (target, f"origin/{target}"):  # a clone only has local ``main``
+        done = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "-q", f"{name}^{{commit}}"],
+            capture_output=True,
+            text=True,
+        )
+        sha = done.stdout.strip()
+        if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", sha):
+            return sha
+    raise RuntimeError(f"ref {target!r} does not resolve to a commit")
+
+
 def expected_frame_names(frames: int) -> list[str]:
     if frames < 1:
         raise RuntimeError(f"--frames must be positive (got {frames})")
@@ -94,9 +121,11 @@ def expected_frame_names(frames: int) -> list[str]:
 
 
 def clean_stale_frames(out_dir: Path) -> None:
-    """Remove ``preview*.png`` from earlier runs so only this run's frames can pass."""
+    """Remove numbered ``preview####.png`` frames of earlier runs (nothing else, e.g. a
+    ``preview_reference.png``) so only this run's frames can pass."""
     for old in Path(out_dir).glob("preview*.png"):
-        old.unlink()
+        if FRAME_RE.fullmatch(old.name):
+            old.unlink()
 
 
 def validate_frames(out_dir: Path, frames: int, since: float) -> list[Path]:
@@ -113,7 +142,11 @@ def validate_frames(out_dir: Path, frames: int, since: float) -> list[Path]:
             raise RuntimeError(f"stale frame {path} (older than this run)")
         paths.append(path)
     wanted = {p.name for p in paths}
-    extra = sorted(p.name for p in Path(out_dir).glob("preview*.png") if p.name not in wanted)
+    extra = sorted(
+        p.name
+        for p in Path(out_dir).glob("preview*.png")
+        if FRAME_RE.fullmatch(p.name) and p.name not in wanted
+    )
     if extra:
         raise RuntimeError(f"unexpected extra frames {extra[:3]}")
     return paths
@@ -205,7 +238,9 @@ def write_tar_out(out_dir: Path, tar_path: Path, names: list[str] | None = None)
     out_dir = Path(out_dir)
     if names is None:
         frames = sorted(
-            p for p in out_dir.glob("preview*.png") if p.is_file() and not p.is_symlink()
+            p
+            for p in out_dir.glob("preview*.png")
+            if FRAME_RE.fullmatch(p.name) and p.is_file() and not p.is_symlink()
         )
     else:
         frames = [out_dir / n for n in names]
@@ -252,7 +287,8 @@ def main(argv: list[str] | None = None) -> int:
     if repo is None:
         repo = WORKDIR / "slate-stage"
         run(["git", "clone", "-q", REPO_URL, str(repo)])
-        run(["git", "-C", str(repo), "checkout", "-q", checkout_target(args)])
+        wanted = resolve_revision(repo, checkout_target(args))
+        run(["git", "-C", str(repo), "checkout", "-q", "--detach", wanted])
         head = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "HEAD"],
             capture_output=True,
@@ -260,6 +296,8 @@ def main(argv: list[str] | None = None) -> int:
             check=True,
         ).stdout.strip()
         verify_commit(head, args.commit)
+        if head != wanted:
+            raise RuntimeError(f"checked out {head}, expected {wanted} ({checkout_target(args)})")
         progress(f"cloned {checkout_target(args)} at {head}")
     else:
         progress(f"using synced working tree {repo} (--commit/--ref not applied)")

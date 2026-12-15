@@ -94,7 +94,10 @@ def main() -> int:
     scene.render.use_compositing = False
     scene.frame_set(1)
     scene.render.filepath = str(out / "off.png")
-    bpy.ops.render.render(write_still=True)
+    status = bpy.ops.render.render(write_still=True)
+    if status is not None and "FINISHED" not in status:
+        print(f"post_check: render did not finish ({sorted(status)})", file=sys.stderr)
+        return 1
     if not fresh_file(out / "off.png", started):
         print("post_check: off.png was not written", file=sys.stderr)
         return 1

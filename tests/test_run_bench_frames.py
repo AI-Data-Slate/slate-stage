@@ -18,7 +18,7 @@ def rb(monkeypatch, tmp_path):
 
     def render(animation=True):
         for i in range(state["n"]):
-            (state["frames_dir"] / f"frame{i:04d}.png").write_bytes(b"x")
+            (state["frames_dir"] / f"frame{i + 1:04d}.png").write_bytes(b"x")
 
     bpy = types.ModuleType("bpy")
     bpy.context = types.SimpleNamespace(scene=types.SimpleNamespace(render=types.SimpleNamespace()))
@@ -59,7 +59,7 @@ def test_env_changes_expected_count_and_spf(rb, monkeypatch):
     monkeypatch.setenv("SLATE_BENCH_FRAMES", "8")
     rec = rb.go(8)
     assert rec["frames"] == 8 and rec["sec_per_frame"] == 12.0  # 96 s / 8 frames
-    with pytest.raises(RuntimeError, match="expected 8 frames, got 4"):
+    with pytest.raises(RuntimeError, match="expected frame0001..frame0008"):
         rb.go(4)
 
 
