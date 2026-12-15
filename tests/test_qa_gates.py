@@ -71,3 +71,23 @@ def test_sample_boxes_and_artifacts(tmp_path):
     Image.new("RGB", (192, 108), (50, 60, 70)).save(tmp_path / "preview0001.png")
     assert build_blocking_image(scene, tmp_path / "blocking.png").exists()
     assert (tmp_path / "bbox_overlay0001.png") in build_bbox_overlays(scene, tmp_path)
+
+
+def test_punchin_skips_bounds_and_overlap_but_needs_a_box_in_frame():
+    from slate_stage.qa.gates import check_any_box_in_frame, run_gates
+
+    edge = [Box(-40, 50, 120, 140, "a"), Box(100, 60, 260, 150, "b")]  # off-edge + overlap
+    assert not run_gates(valid_frame(), edge).passed
+    assert run_gates(valid_frame(), edge, framing="punchin").passed
+    assert not run_gates(valid_frame(), [], framing="punchin").passed
+    assert not run_gates(valid_frame(), [Box(400, 400, 500, 500, "far")], framing="punchin").passed
+    assert check_any_box_in_frame([Box(300, 170, 500, 500, "c")], 320, 180).passed
+    assert not run_gates(Image.new("RGB", (64, 64)), edge, framing="punchin").passed
+
+
+def test_cli_t_and_framing_flags(tmp_path):
+    img = tmp_path / "f.png"
+    valid_frame().save(img)
+    scene = str(Path("scenes/ep09_s02_excerpt.yaml"))
+    assert main(["--image", str(img), "--scene", scene, "--t", "25.0", "--framing", "punchin"]) == 0
+    assert main(["--image", str(img), "--framing", "bogus"]) == 2

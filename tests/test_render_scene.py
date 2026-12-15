@@ -242,3 +242,49 @@ def test_bare_set_with_timing_is_a_usage_error(tmp_path):
     assert rs.main(args, runner=runner, root=tmp_path) == 2
     assert runner.calls == []
     assert not (tmp_path / "bench").exists()
+
+
+def test_director_argv_forwards_start_performance_resolution_only_when_set():
+    base = rs.director_argv(Path("b"), Path("/r"), SCENE, Path("o"), None, 1, False, False)
+    assert "--start" not in base and "--performance" not in base and "--resolution" not in base
+    argv = rs.director_argv(
+        Path("b"), Path("/r"), SCENE, Path("o"), "show", 9, False, False,
+        start=25.166666, performance=Path("/p/perf.json"), resolution="320x180",
+    )  # fmt: skip
+    tail = argv[argv.index("--frames") :]
+    assert tail[tail.index("--start") + 1] == repr(25.166666)
+    assert tail[tail.index("--performance") + 1] == "/p/perf.json"
+    assert tail[tail.index("--resolution") + 1] == "320x180"
+
+
+def test_main_forwards_start_and_resolves_relative_performance(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    runner = FakeRunner()
+    args = ["mbp", str(SCENE), str(tmp_path / "o"), "--frames", "2", "--start", "1.333333",
+            "--performance", "rel/perf.json", "--resolution", "320x180"]  # fmt: skip
+    assert rs.main(args, runner=runner, root=tmp_path) == 0
+    argv = runner.calls[0][0]
+    assert argv[argv.index("--start") + 1] == "1.333333"
+    assert argv[argv.index("--performance") + 1] == str((tmp_path / "rel/perf.json").resolve())
+
+
+def test_site_only_runs_ensure_site_without_rendering(tmp_path, monkeypatch):
+    blender = _fake_install(tmp_path, mac=False)
+    monkeypatch.setattr(rs, "blender_binary", lambda host: blender)
+    runner = FakeRunner(codes=[0])
+    assert rs.main(["gaming", "--site-only"], runner=runner, root=tmp_path) == 0
+    assert len(runner.calls) == 1 and "-P" not in runner.calls[0][0]
+
+
+def test_site_only_failure_code_is_returned(tmp_path, monkeypatch):
+    blender = _fake_install(tmp_path, mac=False)
+    monkeypatch.setattr(rs, "blender_binary", lambda host: blender)
+    runner = FakeRunner(codes=[1, 0, 5])
+    assert rs.main(["gaming", "--site-only"], runner=runner, root=tmp_path) == 5
+
+
+def test_missing_scene_or_out_without_site_only_is_usage_error(tmp_path):
+    runner = FakeRunner()
+    assert rs.main(["mbp"], runner=runner, root=tmp_path) == 2
+    assert rs.main(["mbp", str(SCENE)], runner=runner, root=tmp_path) == 2
+    assert runner.calls == []
