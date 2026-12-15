@@ -49,8 +49,12 @@ _PROP_PREFIX = "ferrum_"
 # Amber grille glow, set explicitly rather than relying on Blender defaults.
 EMISSION_COLOR = (1.0, 0.45, 0.05, 1.0)
 GRILLE_AMBER = (255, 130, 20)
-# Speech values peak near 0.46; AgX needs a strong boost for a readable glow.
+# Speech values peak near 0.46; the Standard view transform of the show profile
+# still needs a strong boost for a readable glow on dark bronze.
 GRILLE_EMISSION_GAIN = 8.0
+# The bottom-up fill is revealed in registered horizontal bands: the amber mask
+# stays fixed on the real slat gaps while bands switch on from the bottom slat.
+GRILLE_BANDS = 10
 # Overlay depth in -Y (toward camera); the grille must not be coplanar with head.
 _CARD_DEPTH_Y = {"monocle_iris": -0.00025, "grille": -0.00035, "monocle_lid": -0.00050}
 
@@ -328,7 +332,16 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         (pivots["body"][1] - 50.0) / 100.0 * height_m
         + arm.data.bones["body"].length
     )
+    pieces = []
     for card in layout.cards:
+        if card.name == "grille":
+            pieces.extend(
+                (card, name, crop, band)
+                for name, crop, band in _grille_bands(card, rig)
+            )
+        else:
+            pieces.append((card, card.name, card.crop, None))
+    for card, piece_name, piece_crop, band in pieces:
         pivot = layout.pivots[card.pivot_name]
         if card.name in ('monocle_iris','monocle_lid'):
             card_png = _lens_layer(png, rig, card.name)
@@ -344,11 +357,11 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         else:
             card_png = png
         obj = build_card(
-            f"{actor}_{card.name}",
+            f"{actor}_{piece_name}",
             card_png,
             height_m,
             origin_pct=pivot,
-            uv_crop=card.crop,
+            uv_crop=piece_crop,
         )
         if obj is None:
             continue
@@ -368,7 +381,6 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         # pixel-for-pixel at rest, or the extra alpha breaks the silhouette.
         bone = arm.data.bones[card.pivot_name]
         obj.matrix_parent_inverse = bone.matrix_local.inverted()
-        x0, y0, x1, y1 = card.crop
         pivot_x, pivot_y = pivot
         # With the bone's rest matrix cancelled, the mesh's local centre is
         # ((crop centre - pivot)/100 * frame) and location shifts it into the
@@ -389,6 +401,10 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
             ]
             obj["ferrum_emission_channel"] = card.channel
             overlay_names.append(obj.name)
+            if band is not None:
+                obj["ferrum_grille_band"] = band
+                rest = CHANNEL_SPECS["ferrum"]["grille"]["rest"]
+                obj.scale = (1.0, 1.0, _band_scale(band, rest))
             if card.channel == "monocle_lid":
                 rest_open = _shutter_opacity(CHANNEL_SPECS["ferrum"]["monocle_lid"]["rest"])
                 for material in obj.data.materials:
@@ -406,6 +422,31 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     # Scope overlay collection to this actor's root, not all of bpy.data.
     root["ferrum_overlay_names"] = overlay_names
     return root
+
+
+def _grille_bands(card, rig):
+    """Split the grille card into registered bottom-up bands: (name, crop, index)."""
+    cx0, cy0, cx1, cy1 = card.crop
+    bx0, by0, bx1, by1 = rig["boxes"]["grille"]
+    by0, by1 = max(cy0, by0), min(cy1, by1)
+    step = (by1 - by0) / GRILLE_BANDS
+    bands = []
+    for k in range(GRILLE_BANDS):
+        top = by1 - (k + 1) * step
+        bottom = by1 - k * step
+        # Edge bands also own the card margin; alpha is zero there anyway.
+        if k == GRILLE_BANDS - 1:
+            top = cy0
+        if k == 0:
+            bottom = cy1
+        name = "grille" if k == 0 else f"grille_b{k}"
+        bands.append((name, (cx0, top, cx1, bottom), k))
+    return bands
+
+
+def _band_scale(band: int, value: float) -> float:
+    """Band k is shown (scale 1) once the fill passes its lower edge, else collapsed."""
+    return 1.0 if value * GRILLE_BANDS > band + 1e-9 else 1e-4
 
 
 def _shutter_opacity(value: float) -> float:
@@ -623,8 +664,11 @@ def _key_overlay_scale(root, channel: str, keyed_frames: list[tuple[int, float]]
         obj = objects.get(name)
         if obj is None or obj.get("ferrum_emission_channel") != channel:
             continue
+        band = obj.get("ferrum_grille_band") if channel == "grille" else None
         for frame, value in keyed_frames:
-            if channel == "grille":
+            if band is not None:
+                scale = (1.0, 1.0, _band_scale(band, value))
+            elif channel == "grille":
                 scale = (1.0, 1.0, max(value, 1e-4))
             elif channel == "monocle_iris":
                 s = 0.5 + 0.5 * value
