@@ -15,7 +15,12 @@ from pathlib import Path
 
 from slate_stage.sets.manifest import DEFAULT_ART_ROOT, load_manifest, manifest_path, staged_missing
 
-BUILDER_BY_SET: dict[str, str] = {"reliquary_v1": "sets.reliquary"}
+BUILDER_BY_SET: dict[str, str] = {
+    "reliquary_v1": "sets.reliquary",
+    "reliquary_portrait_v1": "sets.reliquary_portrait",
+}
+# Sets that reuse another set's staged art (manifest, layers, flames) instead of their own.
+ART_REF_BY_SET: dict[str, str] = {"reliquary_portrait_v1": "reliquary_v1"}
 HOOKS = ("atmosphere", "crt_glass", "post")
 POST_PROFILES = ("show", "hero")
 DEFAULT_LIGHTS = 12
@@ -64,7 +69,8 @@ def build_set(scene_model, setup, repo_root, profile, opts):
     repo_root = Path(repo_root)
     opts = dict(opts or {})
     art_root = Path(opts.get("art_root") or DEFAULT_ART_ROOT)
-    if not _staged_art(setup.set_ref, repo_root, art_root):
+    art_ref = ART_REF_BY_SET.get(setup.set_ref, setup.set_ref)
+    if not _staged_art(art_ref, repo_root, art_root):
         return None
     opts.setdefault("lights", DEFAULT_LIGHTS)
     ctx = {
@@ -72,6 +78,8 @@ def build_set(scene_model, setup, repo_root, profile, opts):
         "setup": setup,
         "repo_root": repo_root,
         "art_root": art_root,
+        "art_ref": art_ref,
+        "set_ref": setup.set_ref,
         "profile": profile,
         "opts": opts,
         "frame_count": opts.get("frame_count", 1),

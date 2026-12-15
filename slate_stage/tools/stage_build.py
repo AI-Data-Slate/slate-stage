@@ -70,10 +70,15 @@ def parse_resolution(text: str | None, default: tuple[int, int]) -> tuple[int, i
 
 
 def plan_shots(scene, out_rel: str) -> list[StageJob]:
-    """One shot per beat; ``sum(frames) == nf`` is asserted by the caller."""
+    """One shot per beat, tiling the timeline; the caller asserts ``sum(frames) == nf``."""
     shots = []
-    for i, beat in enumerate(scene.beats, 1):
-        frames = round((beat.t_end - beat.t_start) * scene.meta.fps)
+    fps = scene.meta.fps
+    beats = list(scene.beats)
+    # Shots tile the timeline: each runs to the next beat's start, so gaps between beats are
+    # rendered (as the previous shot's tail) and sum(frames) == the scene's frame count.
+    edges = [round(x.t_start * fps) for x in beats] + [round(beats[-1].t_end * fps)]
+    for i, beat in enumerate(beats, 1):
+        frames = edges[i] - edges[i - 1]
         if frames < 1:
             raise BuildError(f"beat {beat.id!r} has no frames", 2)
         shots.append({

@@ -29,8 +29,12 @@ def _layer_mesh(name: str, card: dict):
     mesh = bpy.data.meshes.new(f"{name}_mesh")
     # Upright in the XZ plane, wound so the face normal is -Y (towards the station).
     mesh.from_pydata(
-        [(-half_w, 0.0, -half_h), (half_w, 0.0, -half_h), (half_w, 0.0, half_h),
-         (-half_w, 0.0, half_h)],
+        [
+            (-half_w, 0.0, -half_h),
+            (half_w, 0.0, -half_h),
+            (half_w, 0.0, half_h),
+            (-half_w, 0.0, half_h),
+        ],
         [],
         [(0, 1, 2, 3)],
     )
@@ -95,7 +99,7 @@ def build(ctx: dict):
         return None
     from slate_stage.sets.reliquary_math import LAYERS, layer_card
 
-    layers_dir = Path(ctx["art_root"]) / SET_REF / "layers"
+    layers_dir = Path(ctx["art_root"]) / ctx.get("art_ref", SET_REF) / "layers"
     root = bpy.data.objects.new("ReliquarySet", None)
     bpy.context.collection.objects.link(root)
     for name in LAYERS:

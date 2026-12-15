@@ -28,6 +28,17 @@ class Keyframe:
     setup_id: str
 
 
+JPEG_QUALITY = 92
+
+
+def save_sheet(sheet, out_path) -> None:
+    """PNG by default; ``.jpg``/``.jpeg`` paths are written as JPEG at quality 92."""
+    if str(out_path).lower().endswith((".jpg", ".jpeg")):
+        sheet.convert("RGB").save(out_path, format="JPEG", quality=JPEG_QUALITY)
+    else:
+        sheet.save(out_path)
+
+
 def _active_beat(scene: Scene, t: float):
     for b in scene.beats:
         if b.t_start <= t < b.t_end:
@@ -135,7 +146,7 @@ def build_contact_sheet(
         draw.rectangle([cx, cy, cx + cell_width - 1, cy + cell_h - 1], outline=(60, 60, 70))
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(out_path)
+    save_sheet(sheet, out_path)
     return out_path
 
 
@@ -241,7 +252,7 @@ def build_transition_contact_sheet(
 
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(out_path)
+    save_sheet(sheet, out_path)
     return out_path
 
 

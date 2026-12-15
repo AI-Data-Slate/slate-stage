@@ -113,7 +113,7 @@ def _soft_emission_material(name: str, color, strength: float):
 
 def _load_anchors(ctx: dict) -> list[tuple[float, float]]:
     """Flame anchors in wide-frame px: staged ``flames.json``, else found on the plate."""
-    base = Path(ctx["art_root"]) / SET_REF
+    base = Path(ctx["art_root"]) / ctx.get("art_ref", SET_REF)
     try:
         data = json.loads((base / "flames.json").read_text(encoding="utf-8"))
         return [(float(x), float(y)) for x, y in data["flames"]]
@@ -140,6 +140,12 @@ def _load_anchors(ctx: dict) -> list[tuple[float, float]]:
     except Exception as exc:  # noqa: BLE001 - never fail a render over missing art
         _log(f"no flame anchors ({exc}); candles skipped")
         return []
+
+
+def _portrait_rect() -> dict:
+    from slate_stage.sets.reliquary_math import portrait_glass_rect_world
+
+    return portrait_glass_rect_world()
 
 
 def _frame_times(ctx: dict) -> list[tuple[int, float]]:
@@ -175,7 +181,7 @@ def _build_candles(ctx: dict, root, anchors, am, rm) -> None:
     heaviest = max((w for *_, w in clusters), default=1)
     receivers = _receiver_collection(root)
     for i, (px, py, weight) in enumerate(clusters):
-        x, _, z = rm.frame_to_world(px, py, CANDLE_Y)
+        x, _, z = rm.wide_to_portrait_world(px, py, CANDLE_Y)
         light = bpy.data.lights.new(f"Set_candle_light_{i:02d}", "POINT")
         light.color = LIGHT_COLOR
         light.shadow_soft_size = LIGHT_RADIUS_M
@@ -189,7 +195,7 @@ def _build_candles(ctx: dict, root, anchors, am, rm) -> None:
             light.energy = base * am.flicker(i, t, am.candle_depth(fx, t))
             light.keyframe_insert("energy", frame=frame)
     for i, (px, py) in enumerate(anchors):
-        x, _, z = rm.frame_to_world(px, py, CANDLE_Y)
+        x, _, z = rm.wide_to_portrait_world(px, py, CANDLE_Y)
         mat, emission = _soft_emission_material(f"Set_flame_{i:02d}", FLAME_COLOR, FLAME_STRENGTH)
         obj = bpy.data.objects.new(f"Set_flame_{i:02d}", _quad(f"Set_flame_{i:02d}", *FLAME_SIZE_M))
         obj.data.materials.append(mat)
@@ -228,7 +234,9 @@ def _volume_material(ctx: dict, am, duration_s: float):
     depth = math("ADD", xyz.outputs["Y"], 8.0)
     slope_x = math("DIVIDE", xyz.outputs["X"], depth)
     slope_z = math("DIVIDE", math("SUBTRACT", xyz.outputs["Z"], 1.35), depth)
-    pyramid = am.glass_pyramid()
+    pyramid = am.glass_pyramid(
+        _portrait_rect() if ctx.get("set_ref") == "reliquary_portrait_v1" else None
+    )
 
     def inside(slope, bounds):
         return math("MULTIPLY", math("GREATER_THAN", slope, bounds[0]),

@@ -45,9 +45,7 @@ def _mesh(rect: dict):
     (x0, x1), (z0, z1), y = rect["x"], rect["z"], rect["y"]
     mesh = bpy.data.meshes.new("Set_glass_mesh")
     # Same winding as the layer cards: face normal -Y, towards the station.
-    mesh.from_pydata(
-        [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)], [], [(0, 1, 2, 3)]
-    )
+    mesh.from_pydata([(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)], [], [(0, 1, 2, 3)])
     uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
     mesh.uv_layers.new(name="UVMap")
     for loop in mesh.loops:
@@ -78,12 +76,19 @@ def build(ctx: dict) -> None:
     """Add the emissive glass plane under the set root."""
     if not HAS_BPY:
         return
-    from slate_stage.sets.reliquary_math import glass_rect_world
+    from slate_stage.sets.reliquary_math import glass_rect_world, portrait_glass_rect_world
 
     png = resolve_glass_png(ctx)
     if png is None:
         return
-    obj = bpy.data.objects.new("Set_glass", _mesh(glass_rect_world()))
+    obj = bpy.data.objects.new(
+        "Set_glass",
+        _mesh(
+            portrait_glass_rect_world()
+            if ctx.get("set_ref") == "reliquary_portrait_v1"
+            else glass_rect_world()
+        ),
+    )
     obj.data.materials.append(_material(png))
     obj.parent = ctx["root"]
     obj.visible_shadow = False

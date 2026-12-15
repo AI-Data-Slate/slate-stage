@@ -159,3 +159,17 @@ JSON Schema:
 Exit code 0 on success, 1 with readable errors otherwise.
 
 For the lip-sync data referenced by `audio.cues_ref`, see [CUES_FORMAT.md](CUES_FORMAT.md).
+
+## Portrait (9:16) scenes
+
+A Shorts scene sets `meta.aspect: "9:16"` and `meta.resolution: [1080, 1920]` and uses
+`set_ref: reliquary_portrait_v1` on every setup. The portrait set reuses the `reliquary_v1` art
+(the registry's `ART_REF_BY_SET` maps it) and differs only in camera crop and glass rect, both
+derived in `slate_stage/sets/reliquary_math.py` (`portrait_camera`, `portrait_glass_rect_world`).
+
+- `cast` is required (both actors) and `fx` is `[]`.
+- Every setup carries `cast_marks` for every actor; marks sit below the glass.
+- `glass_ref` points at the per-beat glass PNG exported with `tools/glass_export.py`.
+- `python -m slate_stage.tools.short_scene --spec S.json --timeline T.json --out DIR` writes
+  `scene.yaml`, `performance.json` and `safe_boxes.json` (`glass` + `actor_boxes`, 1080x1920 px).
+  Each entry of a beat's `turns` becomes one scene beat whose `setup_id` is that beat's setup.

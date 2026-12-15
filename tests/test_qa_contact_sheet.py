@@ -34,3 +34,20 @@ def test_contact_sheet_size(tmp_path):
     im = Image.open(out)
     # 5 keyframes, 2 cols -> 3 rows; cell 360 x (202 + 72 strip)
     assert im.size == (720, 3 * (round(360 * 180 / 320) + 104))
+
+
+def test_jpeg_sheets_are_written_at_quality_92(tmp_path):
+    from slate_stage.qa import contact_sheet
+
+    assert contact_sheet.JPEG_QUALITY == 92
+    sheet = Image.new("RGB", (64, 64), (200, 30, 30))
+    jpg, png = tmp_path / "s.jpg", tmp_path / "s.png"
+    contact_sheet.save_sheet(sheet, jpg)
+    contact_sheet.save_sheet(sheet, png)
+    with Image.open(jpg) as j, Image.open(png) as p:
+        assert j.format == "JPEG" and p.format == "PNG"
+    # quality 92 is visibly larger than the Pillow default (75) on a noisy image
+    noisy = Image.effect_noise((128, 128), 64).convert("RGB")
+    contact_sheet.save_sheet(noisy, tmp_path / "n.jpg")
+    noisy.save(tmp_path / "d.jpg", format="JPEG")
+    assert (tmp_path / "n.jpg").stat().st_size > (tmp_path / "d.jpg").stat().st_size

@@ -65,7 +65,8 @@ def analyze(
     skip_flicker: bool = False,
 ) -> dict:
     scene = _load_scene(Path(scene_path))
-    camera = camera or scene.setups[0].id
+    portrait = scene.meta.aspect.value == "9:16"
+    camera = camera or (glass.PORTRAIT_CAMERA if portrait else scene.setups[0].id)
     files = flicker.frame_files(Path(out_dir))
     reasons: list[str] = []
     checks: dict[str, dict] = {}
@@ -80,7 +81,9 @@ def analyze(
         reasons.append(f"black_frame: {len(bad)} of {len(files)} frames fail ({bad[0]['frame']})")
 
     fps = float(scene.meta.fps)
-    if skip_flicker:
+    if portrait:
+        checks["flicker"] = {"skipped": True, "passed": True, "reason": "portrait frame"}
+    elif skip_flicker:
         checks["flicker"] = {"skipped": True, "passed": True, "reason": "cast visible"}
     elif not any(fx.kind == "candle_flicker" for fx in scene.fx):
         checks["flicker"] = {"skipped": True, "passed": True, "reason": "no candle_flicker fx"}
@@ -101,8 +104,9 @@ def analyze(
             f"glass: luma {res.get('mean_luma', 0):.1f} / green ratio below the gate on frame 1"
         )
 
-    if not Path(plate).is_file():
-        checks["plate_parity"] = {"skipped": True, "passed": True, "reason": "plate not staged"}
+    if portrait or not Path(plate).is_file():
+        why = "portrait frame" if portrait else "plate not staged"
+        checks["plate_parity"] = {"skipped": True, "passed": True, "reason": why}
     else:
         res = plate_parity.compare(first, _open(Path(plate)), camera, mask_glass=True)
         res["informational"] = True

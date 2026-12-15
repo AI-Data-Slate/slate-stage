@@ -210,14 +210,15 @@ def smoke_speed_mps(px_per_s: float) -> float:
     return px_per_s * SMOKE_M_PER_PX
 
 
-def glass_pyramid() -> dict:
+def glass_pyramid(rect: dict | None = None) -> dict:
     """Slope bounds of the pyramid from the station through the glass rect.
 
     ``{"x": (lo, hi), "z": (lo, hi)}`` with the slopes ``X / (Y + 8)`` and
-    ``(Z - 1.35) / (Y + 8)`` of the glass edges seen from the station: a world point is
-    in the pyramid when both of its slopes are inside the bounds.
+    ``(Z - 1.35) / (Y + 8)`` of the glass edges seen from the station (``rect``: a world rect,
+    default the wide glass): a world point is in the pyramid when both of its slopes are
+    inside the bounds.
     """
-    rect = glass_rect_world()
+    rect = rect or glass_rect_world()
     depth = GLASS_Y + 8.0
     return {
         "x": (rect["x"][0] / depth, rect["x"][1] / depth),

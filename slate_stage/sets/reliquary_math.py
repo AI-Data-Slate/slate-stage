@@ -119,3 +119,65 @@ def glass_rect_world() -> dict:
     left, _, top = frame_to_world(x0, y0, GLASS_Y)
     right, _, bottom = frame_to_world(x1, y1, GLASS_Y)
     return {"y": GLASS_Y, "x": (left, right), "z": (bottom, top)}
+
+
+# --- 9:16 Shorts portrait -----------------------------------------------------------------------
+# The portrait frame is a full-height 9:16 crop of the same plate (same station, same cards), so
+# ``reliquary_v1`` art is reused as is. It is centred on the glass; the glass itself is re-placed
+# in the upper part of the portrait frame, inside the Shorts safe margins, and is drawn by the
+# portrait glass plane (not by the painted glass of the housing).
+PORTRAIT_W = 1080
+PORTRAIT_H = 1920
+PORTRAIT_K = PORTRAIT_H / FRAME_H  # portrait px per wide-frame px
+PORTRAIT_CROP_W = PORTRAIT_W / PORTRAIT_K  # wide px spanned by the portrait frame width
+_GLASS_CX = (GLASS_BOX[0] + GLASS_BOX[2]) / 2
+PORTRAIT_CROP: tuple[float, float, float, float] = (
+    _GLASS_CX - PORTRAIT_CROP_W / 2, 0.0, _GLASS_CX + PORTRAIT_CROP_W / 2, float(FRAME_H),
+)  # fmt: skip
+# Glass rect in portrait px: 852x712 art aspect, inside left .05 / right .14 / top .08 safe margins.
+PORTRAIT_GLASS_BOX: tuple[float, float, float, float] = (
+    60.0,
+    170.0,
+    920.0,
+    170.0 + 860 * 712 / 852,
+)
+
+
+def portrait_camera() -> dict:
+    """Station camera for the portrait frame (render at 1080x1920, horizontal sensor fit)."""
+    out = optics_for_box(PORTRAIT_CROP)
+    out.update(
+        camera_id="portrait", position=STATION["position"], rotation=STATION["rotation"],
+        box=PORTRAIT_CROP,
+    )  # fmt: skip
+    return out
+
+
+def portrait_frame_to_world(px: float, py: float, y_m: float) -> tuple[float, float, float]:
+    """World point on the plane at depth ``y_m`` seen at portrait-frame px ``(px, py)``."""
+    return frame_to_world(PORTRAIT_CROP[0] + px / PORTRAIT_K, py / PORTRAIT_K, y_m)
+
+
+def wide_to_portrait_world(px: float, py: float, y_m: float) -> tuple[float, float, float]:
+    """World point of a wide-frame art/``art_ref`` px (flames, props): the plate is shared, so this
+    is ``frame_to_world``; it is the single entry point portrait builders use for such anchors."""
+    return frame_to_world(px, py, y_m)
+
+
+def portrait_layer_card(name: str) -> dict:
+    """Layer cards are the wide ones (they cover the crop); adds the crop for the QA."""
+    return {**layer_card(name), "portrait_crop": PORTRAIT_CROP}
+
+
+def portrait_glass_rect_in_frame() -> tuple[int, int, int, int]:
+    """Portrait glass rect in 1080x1920 frame px (rounded outward), for QA and safe boxes."""
+    x0, y0, x1, y1 = PORTRAIT_GLASS_BOX
+    return (int(x0), int(y0), -int(-x1 // 1), -int(-y1 // 1))
+
+
+def portrait_glass_rect_world() -> dict:
+    """Portrait glass plane extent in world metres at ``GLASS_Y``."""
+    x0, y0, x1, y1 = PORTRAIT_GLASS_BOX
+    left, _, top = portrait_frame_to_world(x0, y0, GLASS_Y)
+    right, _, bottom = portrait_frame_to_world(x1, y1, GLASS_Y)
+    return {"y": GLASS_Y, "x": (left, right), "z": (bottom, top)}

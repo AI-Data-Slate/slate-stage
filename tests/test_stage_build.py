@@ -223,3 +223,16 @@ def test_full_main_renders_resumes_and_reports(tmp_path):
     broken = Pool(tmp_path, fail={1})
     assert sb.main(base, runner=broken) == 1
     assert sb.main([*base, "--resume"], runner=Pool(tmp_path)) == 0
+
+
+def test_plan_shots_tile_the_timeline_across_beat_gaps():
+    beats = [
+        SimpleNamespace(id="a", setup_id="s", t_start=0.0, t_end=1.0),
+        SimpleNamespace(id="b", setup_id="s", t_start=2.0, t_end=3.0),  # 1 s gap before b
+        SimpleNamespace(id="c", setup_id="s", t_start=3.0, t_end=3.5),
+    ]
+    scene = SimpleNamespace(beats=beats, meta=SimpleNamespace(fps=30))
+    shots = sb.plan_shots(scene, "out/x")
+    assert [s["frames"] for s in shots] == [60, 30, 15]
+    assert sum(s["frames"] for s in shots) == round(3.5 * 30)
+    assert [s["t_start"] for s in shots] == [0.0, 2.0, 3.0]
