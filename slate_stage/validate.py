@@ -164,9 +164,10 @@ def validate_semantics(
     # Explicit pose references must exist for the actor's rig. Free-text
     # emotions are aliases (unknown -> rest), never validation failures.
     from slate_stage.rigs.poses import library_for_rig, validate_scene_poses
-    from slate_stage.transitions import check_screen_axis, inside_camera_move
+    from slate_stage.transitions import check_screen_axis, extract_boundaries, inside_camera_move
 
     errors.extend(validate_scene_poses(scene))
+    bounds = extract_boundaries(scene)
 
     # Shot-transition contract checks
     rigs_by_actor = {actor.id: actor.rig_ref for actor in scene.cast}
@@ -174,10 +175,27 @@ def validate_semantics(
         tr = beat.transition
         if tr is None:
             continue
-        if tr.cut_type == "hard_cut" and inside_camera_move(scene, beat.t_start):
+        if tr.cut_type in ("hard_cut", "match_cut") and inside_camera_move(scene, beat.t_start):
             errors.append(
-                f"Beat '{beat.id}' declares cut_type='hard_cut' at t={beat.t_start}s "
+                f"Beat '{beat.id}' declares cut_type='{tr.cut_type}' at t={beat.t_start}s "
                 f"inside an active camera_move; use cut_type='camera_move' or align move bounds"
+            )
+        actual = next((b for b in bounds if b.beat_id == beat.id), None)
+        if actual is not None and actual.prev_beat_id is not None:
+            if tr.cut_type in ("hold", "camera_move") and actual.is_hard_cut:
+                errors.append(
+                    f"Beat '{beat.id}' declares cut_type='{tr.cut_type}' at t={beat.t_start}s "
+                    f"but the camera jumps ({actual.prev_setup_id} -> {actual.setup_id}); "
+                    f"use cut_type='hard_cut' or 'match_cut'"
+                )
+            elif tr.cut_type in ("hard_cut", "match_cut") and not actual.is_hard_cut:
+                errors.append(
+                    f"Beat '{beat.id}' declares cut_type='{tr.cut_type}' at t={beat.t_start}s "
+                    f"but the camera does not cut there; use cut_type='hold' or 'camera_move'"
+                )
+        if tr.entry_pose is not None and not tr.entry_pose.strip():
+            errors.append(
+                f"Beat '{beat.id}' transition.entry_pose is blank; omit it or name a pose"
             )
         entry_pose = (tr.entry_pose or "").strip().lower()
         if entry_pose:

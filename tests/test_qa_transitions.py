@@ -153,7 +153,10 @@ def test_abnormal_freeze_during_camera_move_and_speech(tmp_path):
 
     # Speech freeze via cues.json
     cues_path = tmp_path / "cues.json"
-    cues_path.write_text(json.dumps({"turns": [{"t0": 0.1, "t1": 0.9}]}), encoding="utf-8")
+    cues_path.write_text(
+        json.dumps({"turns": [{"speech_start_s": 0.1, "speech_end_s": 0.9}]}),
+        encoding="utf-8",
+    )
     scene_no_move = _scene(
         beats=[
             _beat("b1", 0.0, 1.0, "nine", "s1"),
@@ -222,3 +225,28 @@ def test_cli_json_and_transition_contact_sheet(tmp_path, capsys):
         == 0
     )
     assert cli_sheet.is_file()
+
+def test_speech_intervals_read_the_real_cues_schema(tmp_path):
+    from slate_stage.qa.transitions import _load_speech_intervals
+
+    real = Path(__file__).resolve().parents[1] / "scenes" / "ep09_s02_excerpt" / "cues.json"
+    intervals = _load_speech_intervals(real)
+    assert len(intervals) == 5 and all(b > a for a, b in intervals)
+
+
+def test_speech_intervals_reject_unrecognized_formats(tmp_path):
+    import pytest
+
+    from slate_stage.qa.ssim import UsageError
+    from slate_stage.qa.transitions import _load_speech_intervals
+
+    for payload in (
+        {"turns": [{"t0": 0.1, "t1": 0.9}]},
+        {"cues": [{"start": 0.1, "end": 0.9}]},
+        {"turns": [{"speech_start_s": "x", "speech_end_s": 1}]},
+        [],
+    ):
+        path = tmp_path / "cues.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(UsageError):
+            _load_speech_intervals(path)

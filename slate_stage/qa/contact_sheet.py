@@ -150,7 +150,7 @@ def build_transition_contact_sheet(
     end_s: float | None = None,
 ) -> Path:
     """Build a 2-column outgoing/incoming cut-pair sheet for shot transitions."""
-    from slate_stage.transitions import extract_boundaries
+    from slate_stage.transitions import boundary_local_frame, extract_boundaries
 
     frames = find_frames(render_dir)
     if not frames:
@@ -198,7 +198,7 @@ def build_transition_contact_sheet(
     else:
         for row_idx, b in enumerate(boundaries):
             cy = row_idx * cell_h
-            in_want = round((b.t - start_s) * fps) + 1
+            in_want = boundary_local_frame(scene, b, fps, start_s)
             out_want = max(min_frame, in_want - 1)
             out_id = min(frames, key=lambda i: (abs(i - out_want), i))
             in_id = min(frames, key=lambda i: (abs(i - in_want), i))

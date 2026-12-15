@@ -64,12 +64,21 @@ def pose_name_at(scene, actor_id: str, t_s: float, assets: Path | None = None) -
 HISTORY_FRAMES = 8
 
 
-def with_history(plan: dict, history_plan: dict, actor_id: str) -> dict:
-    """Prepend an actor's pre-window frames; rigs key only from ``start_frame``."""
+def with_history(
+    plan: dict, history_plan: dict, actor_id: str, flush_frames=()
+) -> dict:
+    """Prepend an actor's pre-window frames; rigs key only from ``start_frame``.
+
+    ``flush_frames`` (video frames of in-window cuts / explicit flushes) ride
+    along under the reserved ``_flush`` entry so a rig resets its easing at
+    every enabled boundary, not just at the window start.
+    """
     out = {ch: list(v) for ch, v in plan.items()}
     for (a, channel), values in history_plan.items():
         if a == actor_id and values:
             out[channel] = sorted(values + out.get(channel, []))
+    if flush_frames:
+        out["_flush"] = [(int(f), 0.0) for f in sorted(flush_frames)]
     return out
 
 
@@ -252,6 +261,10 @@ def director_bake_and_export(
             history_flush_frames(scene, fps, lead_s),
             start_frame,
         )
+        flushes = history_flush_frames(scene, fps, lead_s)
+        window_flushes = sorted(
+            f for f in flushes if start_frame <= f < start_frame + frame_count
+        )
         proxies = proxy_plan(set(actor_objects))
         for actor_id, obj in actor_objects.items():
             actor_plan = {
@@ -265,7 +278,7 @@ def director_bake_and_export(
             rigged = bool(rig_ref) and dispatch_rig_bake(
                 obj,
                 str(rig_ref),
-                with_history(actor_plan, history_plan, actor_id),
+                with_history(actor_plan, history_plan, actor_id, window_flushes),
                 start_frame,
             )
             proxy_objs = (

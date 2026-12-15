@@ -22,7 +22,12 @@ from slate_stage.qa.contact_sheet import find_frames
 from slate_stage.qa.gates import GateResult
 from slate_stage.qa.ssim import UsageError, ssim_luma
 from slate_stage.schema import Scene
-from slate_stage.transitions import check_screen_axis, extract_boundaries
+from slate_stage.transitions import (
+    boundary_local_frame,
+    check_screen_axis,
+    extract_boundaries,
+    first_sample_index,
+)
 
 DEFAULT_MAX_WIDTH = 320
 
@@ -83,18 +88,23 @@ def _load_speech_intervals(cues_path: Path | None) -> list[tuple[float, float]]:
         raw = json.loads(cues_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise UsageError(f"cannot read cues {cues_path}: {exc}") from exc
-    entries = raw.get("turns") if isinstance(raw, dict) and "turns" in raw else None
-    if entries is None and isinstance(raw, dict):
-        entries = raw.get("cues")
+    # schema/cues.schema.json: turns[] with absolute scene-second speech_start_s
+    # / speech_end_s. Anything else is an input error, never a silent no-op.
+    entries = raw.get("turns") if isinstance(raw, dict) else None
     if not isinstance(entries, list):
-        return []
+        raise UsageError(f"cues {cues_path}: expected a 'turns' list (schema/cues.schema.json)")
     intervals: list[tuple[float, float]] = []
-    for item in entries:
-        if not isinstance(item, dict):
-            continue
-        start = item.get("t0", item.get("start"))
-        end = item.get("t1", item.get("end"))
-        if isinstance(start, (int, float)) and isinstance(end, (int, float)) and end > start:
+    for i, item in enumerate(entries):
+        start = item.get("speech_start_s") if isinstance(item, dict) else None
+        end = item.get("speech_end_s") if isinstance(item, dict) else None
+        numeric = all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in (start, end)
+        )
+        if not numeric:
+            raise UsageError(
+                f"cues {cues_path}: turns[{i}] needs numeric speech_start_s and speech_end_s"
+            )
+        if end > start:
             intervals.append((float(start), float(end)))
     return intervals
 
@@ -170,7 +180,7 @@ def evaluate_transitions(
     for b in boundaries:
         if not b.is_hard_cut:
             continue
-        local_f = round((b.t - start_s) * fps) + 1
+        local_f = boundary_local_frame(scene, b, fps, start_s)
         if local_f <= min_frame or local_f > max_frame:
             continue
         window = range(local_f - cut_tolerance_frames, local_f + cut_tolerance_frames + 1)
@@ -198,7 +208,7 @@ def evaluate_transitions(
     # Camera move endpoints are also valid scheduled transition frames
     for move in scene.camera_moves:
         for edge_t in (move.t_start, move.t_end):
-            edge_f = round((edge_t - start_s) * fps) + 1
+            edge_f = first_sample_index(edge_t, fps, start_s) + 1
             for k in range(edge_f - cut_tolerance_frames, edge_f + cut_tolerance_frames + 1):
                 scheduled_frames.add(k)
 
@@ -255,7 +265,7 @@ def evaluate_transitions(
     for b in boundaries:
         if b.is_hard_cut or b.prev_beat_id is None or b.expect_lighting_shift:
             continue
-        local_f = round((b.t - start_s) * fps) + 1
+        local_f = boundary_local_frame(scene, b, fps, start_s)
         if (local_f - 1) not in stats or local_f not in stats:
             continue
         prev_st, curr_st = stats[local_f - 1], stats[local_f]
