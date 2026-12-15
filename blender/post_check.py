@@ -26,19 +26,35 @@ def _load_director():
     return module
 
 
+def resolve_args(argv: list[str]) -> tuple[Path, Path] | None:
+    """``(scene, out)`` as absolute paths, or ``None`` on a usage error.
+
+    Blender resolves relative paths against its own cwd (``C:\\`` on gaming), so both are
+    made absolute here, like ``tools/render_scene.py`` does.
+    """
+    if len(argv) != 2:
+        return None
+    return Path(argv[0]).resolve(), Path(argv[1]).resolve()
+
+
+def director_argv(scene: Path, out: Path) -> list[str]:
+    return [
+        "blender", "--", str(scene), str(out), "--profile", "show", "--frames", "1",
+        "--hide-cast", "--resolution", "960x540",
+    ]
+
+
 def main() -> int:
     import bpy
 
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
-    if len(argv) != 2:
+    paths = resolve_args(argv)
+    if paths is None:
         print("usage: blender ... -P post_check.py -- <scene.yaml> <out_dir>", file=sys.stderr)
         return 2
-    scene_path, out = argv[0], Path(argv[1])
+    scene_path, out = paths
     director = _load_director()
-    sys.argv = [
-        "blender", "--", scene_path, str(out), "--profile", "show", "--frames", "1",
-        "--hide-cast", "--resolution", "960x540",
-    ]
+    sys.argv = director_argv(scene_path, out)
     try:
         director.main()
     except SystemExit as exc:

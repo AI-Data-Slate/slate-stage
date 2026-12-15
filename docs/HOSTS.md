@@ -32,7 +32,7 @@ Blender 5.3.1 Linux tarball, 1920×1080, 12 frames per profile (not 48; spike bu
 
 **Recommendation**: Colab T4 is **slower than every local host** for this scene (gaming EEVEE fast 1.24 s/frame, mbp 2.17 s/frame). Do not burst to Colab T4 for EEVEE or Cycles. Revisit when L4/G4 capacity allows a rerun; those GPUs may change the calculus for Cycles hero shots, but the measured T4 numbers justify keeping local hosts as the default. For now, use Colab only for exceptional long-running episodes that exceed local VRAM/RAM, and only after re-measuring on the actual accelerator.
 
-To reproduce: `colab run --gpu L4 --timeout 0 tools/colab_render.py` (falls back to T4 on 503). The script downloads a pinned Blender tarball, verifies SHA256, clones the repo at commit `6b0624a`, patches `bench_scene.py` for Linux GPU detection, and prints `SUMMARY_JSON` with per-profile results.
+The spike script patched `bench_scene.py` on the VM at commit `6b0624a`; that patching is gone. Linux/OptiX device selection now lives upstream in `blender/profiles.py` (see `## Linux/Colab`), and `tools/colab_render.py` is a plain director render (`--scene`, `--profile`, `--frames`, `--ref`) that packs `preview*.png` into a tar. Launch it with `media-run run --target colab` (dry-run until a live run is budgeted).
 
 ## EEVEE `show` profile (SS-SET1 kill line, re-checked)
 
@@ -59,3 +59,16 @@ Kill line **confirmed on the real set**: all four reliquary cameras render on `g
 Results: `bench/results/<host>-set_reliquary_<cam>-show.json`. These sit next to the Ticket 1 bench numbers above (`gaming` 0.3835 s/f for the 12-light bench scene; `mbp` 0.574 s/f): the real set is faster than the bench scene on both hosts, and `mbp` is now the faster host at 1080p. Launch with `tools/render_scene.py` through `media-run` (`--free-gpu` on `gaming`); pull `bench/results/<file>` and `out/<host>/<cam>` separately (a directory pull fails when the local directory already exists).
 
 Look notes, not gated here (`SS-SLICE`): hosts read dark inside the set under EEVEE (Principled cards, no key light), and `plate_parity` (informational) reports SSIM 0.74 on `cog_close` against the 0.85 target.
+
+## Linux/Colab
+
+`blender/profiles.py` selects the Cycles backend per OS (`cycles_backend()`): `OPTIX` on Windows **and Linux**, `METAL` elsewhere. `enable_cycles_device(scene)` is the single device-selection path used by the `hero` profile and `bench/bench_scene.py`.
+
+`profiles.device_check` is the proof that a render ran on the GPU you think it did:
+
+- **Cycles**: at least one `OPTIX` device must enumerate, else `RuntimeError`.
+- **EEVEE on Linux**: needs Xvfb + NVIDIA GLX (`xvfb-run -a -s '-screen 0 1920x1080x24'`, `__GLX_VENDOR_LIBRARY_NAME=nvidia`). A `llvmpipe`/software renderer raises `Software renderer`, and a non-NVIDIA vendor raises `Unexpected EEVEE vendor`.
+
+`bench/run_bench.py` and `bench/bench_scene.py` read `SLATE_BENCH_FRAMES` (default 48) and `run_bench.py` accepts `--lights N --frames N`. The recorded `bench/results/*.json` baselines are valid only at 48 frames; a shorter run exercises the pipeline but is not comparable. Compare a replay with `uv run python -m bench.check_results --host <host> --profile <profile> --new <json> --check`: exit 0 when `abs(new - recorded) / recorded <= 0.10` on `sec_per_frame`, 1 on breach, 2 on unusable input. The 10 % band is a chosen acceptance threshold, not a measured run-to-run spread.
+
+No new timing rows are recorded here; Linux/Colab timings belong to `SS-PIPE.5`.

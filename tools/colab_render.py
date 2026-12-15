@@ -1,171 +1,178 @@
-"""Self-contained remote Colab benchmark script.
+"""Self-contained remote Colab render script (no inline source patching).
 
-Runs on a fresh Google Colab VM via `colab run --gpu L4 --timeout 0 tools/colab_render.py`.
-Downloads Blender 5.3.1 Linux tarball, fetches repo at pinned commit, runs EEVEE (xvfb + NVIDIA GL)
-and Cycles (OptiX) benchmark profiles, outputs JSON timing results with device verification.
+Runs on a fresh Google Colab VM, normally through
+``media-run run --target colab -- python tools/colab_render.py ...``. It
+
+1. downloads and SHA256-verifies the Blender 5.3.1 Linux tarball,
+2. clones ``--ref`` of slate-stage (the Linux GPU device logic lives in ``blender/profiles.py``),
+3. builds ``.bsite/`` with Blender's own Python (``pip install --target``),
+4. renders ``--scene`` with ``blender/director.py`` under Xvfb + NVIDIA GLX,
+5. writes ``--tar-out``: ``preview*.png`` at the archive root, no directory entries.
+
+Nothing here runs on import; ``tests/test_colab_render.py`` pins the pure helpers.
 """
+
+from __future__ import annotations
+
+import argparse
 import hashlib
-import json
 import os
 import subprocess
+import sys
+import tarfile
 import time
 from pathlib import Path
 
 BLENDER_VERSION = "5.3.1"
 BLENDER_BASE = "https://download.blender.org/release/Blender5.3/"
 BLENDER_TAR = f"blender-{BLENDER_VERSION}-linux-x64.tar.xz"
-REPO_COMMIT = "6b0624a1bcd3b676742fbd3218605f544d995160"
 REPO_URL = "https://github.com/AI-Data-Slate/slate-stage.git"
 WORKDIR = Path("/content")
-FRAMES = 12
+SITE_PACKAGES = ["PyYAML", "pydantic", "Pillow"]
+XVFB = ["xvfb-run", "-a", "-s", "-screen 0 1920x1080x24"]
 
 
-def progress(msg):
+def progress(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-def run(cmd, env=None, timeout=600):
+def run(cmd: list[str], env: dict | None = None, timeout: int = 600) -> None:
     progress(f"RUN: {' '.join(cmd)}")
     full_env = dict(os.environ)
-    if env:
-        full_env.update(env)
-    result = subprocess.run(cmd, env=full_env, timeout=timeout)
-    if result.returncode:
-        raise RuntimeError(f"Command failed ({result.returncode}): {' '.join(cmd)}")
-    return result
+    full_env.update(env or {})
+    if subprocess.run(cmd, env=full_env, timeout=timeout).returncode:
+        raise RuntimeError(f"Command failed: {' '.join(cmd)}")
 
 
-def main():
-    t0 = time.time()
-    progress(f"START {REPO_COMMIT[:7]}")
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="colab_render", description=__doc__.splitlines()[0])
+    p.add_argument("--scene", required=True, help="scene.yaml, relative to the repo root")
+    p.add_argument("--profile", choices=("preview", "show", "hero"), default="show")
+    p.add_argument("--frames", type=int, default=48)
+    p.add_argument("--resolution", default=None, metavar="WxH")
+    p.add_argument("--start", type=float, default=None)
+    p.add_argument("--performance", default=None, help="performance.json, relative to repo root")
+    p.add_argument("--ref", default="main", help="slate-stage git ref to render with")
+    p.add_argument("--out", default=str(WORKDIR / "work" / "out"), help="render output directory")
+    p.add_argument("--tar-out", default=str(WORKDIR / "work" / "preview.tar"))
+    return p
 
-    tarball = WORKDIR / BLENDER_TAR
-    run(
-        ["curl", "-sSL", "--retry", "3", "-o", str(tarball), BLENDER_BASE + BLENDER_TAR],
-        timeout=600,
+
+def shot_argv(
+    blender: Path,
+    repo: Path,
+    scene: str,
+    out: Path,
+    profile: str,
+    frames: int,
+    resolution: str | None = None,
+    start: float | None = None,
+    performance: str | None = None,
+) -> list[str]:
+    """The Xvfb-wrapped Blender argv for one director render."""
+    argv = [
+        *XVFB,
+        str(blender),
+        "-b",
+        "--factory-startup",
+        "--python-exit-code",
+        "1",
+        "-P",
+        str(repo / "blender" / "director.py"),
+        "--",
+        str(repo / scene),
+        str(out),
+        "--profile",
+        profile,
+        "--frames",
+        str(frames),
+    ]
+    if start is not None:
+        argv += ["--start", str(start)]
+    if performance is not None:
+        argv += ["--performance", str(repo / performance)]
+    if resolution is not None:
+        argv += ["--resolution", resolution]
+    return argv
+
+
+def shot_env(repo: Path) -> dict:
+    return {"SLATE_SITE_PACKAGES": str(repo / ".bsite"), "__GLX_VENDOR_LIBRARY_NAME": "nvidia"}
+
+
+def bsite_install_cmd(python: Path, repo: Path) -> list[str]:
+    """Install the director's pure-Python deps into ``<repo>/.bsite`` with Blender's Python."""
+    return [str(python), "-m", "pip", "install", "--target", str(repo / ".bsite"), *SITE_PACKAGES]
+
+
+def blender_python(blender_dir: Path) -> Path:
+    bins = blender_dir / "5.3" / "python" / "bin"
+    found = sorted(
+        p for p in bins.glob("python*") if p.is_file() and not p.stem.endswith("-config")
     )
+    if not found:
+        raise RuntimeError(f"no Blender python under {bins}")
+    return found[0]
 
-    sha_file = WORKDIR / "checksums.txt"
-    run(
-        ["curl", "-sSL", "-o", str(sha_file), BLENDER_BASE + f"blender-{BLENDER_VERSION}.sha256"],
-        timeout=60,
+
+def write_tar_out(out_dir: Path, tar_path: Path) -> list[str]:
+    """Pack ``preview*.png`` from ``out_dir`` at the archive root (no directory entries)."""
+    frames = sorted(p for p in Path(out_dir).glob("preview*.png") if p.is_file())
+    if not frames:
+        raise RuntimeError(f"no preview*.png in {out_dir}")
+    Path(tar_path).parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(tar_path, "w") as tf:
+        for f in frames:
+            tf.add(f, arcname=f.name, recursive=False)
+    return [f.name for f in frames]
+
+
+def verify_sha256(tarball: Path, checksums: str) -> None:
+    expected = next(
+        (line.split()[0] for line in checksums.splitlines() if BLENDER_TAR in line), None
     )
-    expected = next((line.split()[0] for line in sha_file.read_text().splitlines()
-                     if BLENDER_TAR in line), None)
     if not expected:
         raise RuntimeError("No linux tarball checksum found")
     actual = hashlib.sha256(tarball.read_bytes()).hexdigest()
     if actual != expected:
         raise RuntimeError(f"SHA256 mismatch: expected {expected}, got {actual}")
-    progress("Checksum verified")
 
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    t0 = time.time()
+    tarball = WORKDIR / BLENDER_TAR
+    run(["curl", "-sSL", "--retry", "3", "-o", str(tarball), BLENDER_BASE + BLENDER_TAR])
+    sha_file = WORKDIR / "checksums.txt"
+    run(["curl", "-sSL", "-o", str(sha_file), BLENDER_BASE + f"blender-{BLENDER_VERSION}.sha256"])
+    verify_sha256(tarball, sha_file.read_text())
+    progress("Checksum verified")
     run(["tar", "-xf", str(tarball), "-C", str(WORKDIR)])
     blender_dir = next(d for d in WORKDIR.glob("blender-*") if d.is_dir())
-    blender = blender_dir / "blender"
 
     repo = WORKDIR / "slate-stage"
     run(["git", "clone", "-q", REPO_URL, str(repo)])
-    run(["git", "-C", str(repo), "checkout", "-q", REPO_COMMIT])
+    run(["git", "-C", str(repo), "checkout", "-q", args.ref])
+    run(bsite_install_cmd(blender_python(blender_dir), repo))
 
-    # Patch bench_scene for Linux headless GPU
-    scene_py = repo / "bench" / "bench_scene.py"
-    src = scene_py.read_text()
-    src = src.replace(
-        'backend = "OPTIX" if sys.platform == "win32" else "METAL"',
-        'backend = "OPTIX" if sys.platform in ("win32", "linux") else "METAL"',
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    cmd = shot_argv(
+        blender_dir / "blender",
+        repo,
+        args.scene,
+        out,
+        args.profile,
+        args.frames,
+        args.resolution,
+        args.start,
+        args.performance,
     )
-    # Linux: EEVEE uses OpenGL via NVIDIA GLX under Xvfb; accept NVIDIA vendor
-    linux_check = (
-        'if sys.platform == "linux":\n'
-        '            if "llvmpipe" in device.lower() or "software" in device.lower():\n'
-        '                raise RuntimeError(f"Software renderer: {vendor} / {device}")\n'
-        '            if "nvidia" not in vendor.lower() and "nvidia" not in device.lower():\n'
-        '                raise RuntimeError(f"Unexpected EEVEE vendor: {vendor} / {device}")\n'
-        '        elif sys.platform == "win32":\n'
-        '            if "rtx 3080" not in device.lower():'
-    )
-    src = src.replace(
-        'if sys.platform == "win32":\n            if "rtx 3080" not in device.lower():',
-        linux_check,
-    )
-    src = src.replace(
-        "s.frame_start, s.frame_end = 1, 48",
-        f"s.frame_start, s.frame_end = 1, {FRAMES}",
-    )
-    src = src.replace(
-        'elif backend != "METAL" or "apple" not in vendor.lower():',
-        'elif sys.platform == "darwin" and (backend != "METAL" or "apple" not in vendor.lower()):',
-    )
-    scene_py.write_text(src)
-
-    run_bench_py = repo / "bench" / "run_bench.py"
-    run_bench_py.write_text(run_bench_py.read_text().replace("FRAMES = 48", f"FRAMES = {FRAMES}"))
-
-    progress(f"Patched bench scripts for Linux + {FRAMES} frames")
-
-    results = {}
-    out = WORKDIR / "bench_out"
-    out.mkdir(exist_ok=True)
-
-    for profile in ("eevee_fast", "eevee_full", "cycles_64"):
-        progress(f"=== {profile} ===")
-        start = time.time()
-        log_file = WORKDIR / f"bench_{profile}.log"
-        try:
-            cmd = [
-                str(blender),
-                "-b",
-                "--factory-startup",
-                "--python-exit-code",
-                "1",
-                "-P",
-                str(run_bench_py),
-                "--",
-                "--host",
-                "colab",
-                "--profile",
-                profile,
-                "--out",
-                str(out),
-            ]
-            env = dict(os.environ)
-            if profile.startswith("eevee"):
-                # EEVEE on headless Linux needs Xvfb + NVIDIA GLX
-                cmd = ["xvfb-run", "-a", "-s", "-screen 0 1920x1080x24"] + cmd
-                env["__GLX_VENDOR_LIBRARY_NAME"] = "nvidia"
-            full_env = dict(os.environ)
-            full_env.update(env)
-            with log_file.open("w") as log:
-                result = subprocess.run(
-                    cmd, env=full_env, timeout=360, stdout=log, stderr=subprocess.STDOUT
-                )
-            elapsed = time.time() - start
-            if result.returncode:
-                tail = "\n".join(log_file.read_text().splitlines()[-30:])
-                progress(f"{profile} log tail:\n{tail}")
-                raise RuntimeError(f"Blender exit {result.returncode}")
-            results[profile] = {"status": "ok", "wall_s": round(elapsed, 3)}
-            progress(f"{profile}: {elapsed:.1f}s")
-        except Exception as e:
-            elapsed = time.time() - start
-            tail = "\n".join(log_file.read_text().splitlines()[-20:]) if log_file.exists() else ""
-            results[profile] = {
-                "status": "error",
-                "wall_s": round(elapsed, 3),
-                "error": str(e),
-                "log_tail": tail,
-            }
-            progress(f"{profile}: ERROR after {elapsed:.1f}s: {e}")
-
-    summary = {
-        "blender": BLENDER_VERSION,
-        "commit": REPO_COMMIT,
-        "frames": FRAMES,
-        "total_wall_s": round(time.time() - t0, 3),
-        "profiles": results,
-    }
-    progress("SUMMARY_JSON=" + json.dumps(summary))
+    run(cmd, env=shot_env(repo), timeout=3600)
+    names = write_tar_out(out, Path(args.tar_out))
+    progress(f"packed {len(names)} frames into {args.tar_out} in {time.time() - t0:.0f}s")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

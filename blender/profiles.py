@@ -77,20 +77,36 @@ def _eevee_engine_id(scene) -> str:
     return "BLENDER_EEVEE" if "BLENDER_EEVEE" in items else "BLENDER_EEVEE_NEXT"
 
 
+def cycles_backend() -> str:
+    """Cycles compute backend for this OS: OptiX on Windows and Linux, Metal otherwise."""
+    return "OPTIX" if sys.platform in ("win32", "linux") else "METAL"
+
+
+def enable_cycles_device(scene) -> str:
+    """Select the GPU backend for ``scene``; return the enabled device names.
+
+    The single Cycles device-selection path (profiles and ``bench/bench_scene.py``).
+    Raises ``RuntimeError`` when no device of the platform backend exists.
+    """
+    import bpy
+
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    backend = cycles_backend()
+    prefs.compute_device_type = backend
+    prefs.get_devices()
+    for d in prefs.devices:
+        d.use = d.type == backend
+    device = ", ".join(d.name for d in prefs.devices if d.use)
+    if not device:
+        raise RuntimeError(f"No {backend} render device available")
+    scene.cycles.device = "GPU"
+    return device
+
+
 def _apply_cycles(scene, cfg: dict, skip_device: bool) -> None:
     scene.render.engine = "CYCLES"
     if not skip_device:
-        import bpy
-
-        prefs = bpy.context.preferences.addons["cycles"].preferences
-        backend = "OPTIX" if sys.platform == "win32" else "METAL"
-        prefs.compute_device_type = backend
-        prefs.get_devices()
-        for d in prefs.devices:
-            d.use = d.type == backend
-        if not any(d.use for d in prefs.devices):
-            raise RuntimeError(f"No {backend} render device available")
-        scene.cycles.device = "GPU"
+        enable_cycles_device(scene)
     scene.cycles.samples = cfg["samples"]
     scene.cycles.use_denoising = bool(cfg["denoise"])
     scene.cycles.use_adaptive_sampling = False
@@ -122,18 +138,33 @@ def apply(bpy_scene, name: str, opts: dict | None = None) -> dict:
     return cfg
 
 
+def _check_eevee_gpu(backend: str, vendor: str, device: str) -> None:
+    """Raise ``RuntimeError`` unless the EEVEE GL/Vulkan/Metal device is the expected real GPU."""
+    if sys.platform == "win32":
+        if "rtx 3080" not in device.lower():
+            raise RuntimeError(f"Unexpected EEVEE device: {vendor} / {device}")
+    elif sys.platform == "linux":
+        # Headless Linux needs Xvfb + NVIDIA GLX; plain EGL falls back to Mesa llvmpipe.
+        if "llvmpipe" in device.lower() or "software" in device.lower():
+            raise RuntimeError(f"Software renderer: {vendor} / {device}")
+        if "nvidia" not in vendor.lower() and "nvidia" not in device.lower():
+            raise RuntimeError(f"Unexpected EEVEE vendor: {vendor} / {device}")
+    elif backend != "METAL" or "apple" not in vendor.lower():
+        raise RuntimeError(f"Unexpected EEVEE backend: {backend} / {vendor}")
+
+
 def device_check(engine: str) -> dict:
     """Return ``{"backend", "device", "blender"}`` for a profile ``engine`` value.
 
-    ``"CYCLES"``: OptiX (Windows) / Metal device enumeration. ``"EEVEE"``: the
-    ``gpu.platform`` vendor/renderer check. Raises ``RuntimeError`` on an
-    unexpected device. A copy of the checks in ``bench/bench_scene.py``.
+    ``"CYCLES"``: OptiX (Windows, Linux) / Metal device enumeration. ``"EEVEE"``: the
+    ``gpu.platform`` vendor/renderer check (NVIDIA GLX on Linux; ``llvmpipe`` or any
+    software renderer is an error). Raises ``RuntimeError`` on an unexpected device.
     """
     import bpy
 
     if engine == "CYCLES":
         prefs = bpy.context.preferences.addons["cycles"].preferences
-        backend = "OPTIX" if sys.platform == "win32" else "METAL"
+        backend = cycles_backend()
         prefs.compute_device_type = backend
         prefs.get_devices()
         device = ", ".join(d.name for d in prefs.devices if d.type == backend)
@@ -148,11 +179,7 @@ def device_check(engine: str) -> dict:
     backend = gpu.platform.backend_type_get()
     device = gpu.platform.renderer_get()
     vendor = gpu.platform.vendor_get()
-    if sys.platform == "win32":
-        if "rtx 3080" not in device.lower():
-            raise RuntimeError(f"Unexpected EEVEE device: {vendor} / {device}")
-    elif backend != "METAL" or "apple" not in vendor.lower():
-        raise RuntimeError(f"Unexpected EEVEE backend: {backend} / {vendor}")
+    _check_eevee_gpu(backend, vendor, device)
     return {
         "backend": backend,
         "device": f"{vendor} / {device}",

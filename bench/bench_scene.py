@@ -7,12 +7,14 @@ It never calls bpy.ops.render itself; run_bench.sh drives rendering and timing.
 from __future__ import annotations
 
 import math
+import os
 import sys
 from pathlib import Path
 
 import bpy  # noqa: E402  (only runs inside Blender)
 
 HERE = Path(__file__).resolve().parent
+DEFAULT_FRAMES = 48
 
 
 def clear_scene():
@@ -46,11 +48,21 @@ def add_light(loc, color):
     return light
 
 
+def bench_frames() -> int:
+    """Frame count: ``SLATE_BENCH_FRAMES`` when set, else the recorded-baseline 48."""
+    return int(os.environ.get("SLATE_BENCH_FRAMES", DEFAULT_FRAMES))
+
+
 def build(profile: str, lights: int = 6) -> dict:
+    # blender/ is not on sys.path inside a bare `blender -P bench/run_bench.py`.
+    sys.path.insert(0, str(HERE.parent / "blender"))
+    import profiles
+
+    frames = bench_frames()
     clear_scene()
     s = bpy.context.scene
     s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = 1920, 1080, 100
-    s.frame_start, s.frame_end = 1, 48
+    s.frame_start, s.frame_end = 1, frames
     s.render.fps, s.render.fps_base = 48, 5
     s.render.image_settings.file_format = "PNG"
 
@@ -113,48 +125,20 @@ def build(profile: str, lights: int = 6) -> dict:
     bpy.context.scene.camera = cam
     cam.keyframe_insert(data_path="location", frame=1)
     cam.location = (0.25, -9, 1.55)
-    cam.keyframe_insert(data_path="location", frame=48)
+    cam.keyframe_insert(data_path="location", frame=frames)
 
     # renderer config + device verification
-    backend, device = "", ""
     if profile == "cycles_64":
         s.render.engine = "CYCLES"
-        prefs = bpy.context.preferences.addons["cycles"].preferences
-        backend = "OPTIX" if sys.platform == "win32" else "METAL"
-        prefs.compute_device_type = backend
-        prefs.get_devices()
-        for d in prefs.devices:
-            d.use = d.type == backend
-        device = ", ".join(d.name for d in prefs.devices if d.use)
-        if not device:
-            raise RuntimeError(f"No {backend} render device available")
-        s.cycles.device = "GPU"
+        profiles.enable_cycles_device(s)
         s.cycles.samples = 64
         s.cycles.use_denoising = True
         s.cycles.use_adaptive_sampling = False
-    else:
-        s.render.engine = "BLENDER_EEVEE"
-        if profile in ("eevee_show", "eevee_show_ref"):
-            # blender/ is not on sys.path inside a bare `blender -P bench/run_bench.py`.
-            sys.path.insert(0, str(HERE.parent / "blender"))
-            import profiles
-
-            if profile == "eevee_show":
-                profiles.apply(s, "show")
-                return profiles.device_check("EEVEE")
-            profiles.apply_color(s)  # untuned render, same colour management
-            s.eevee.taa_render_samples = 64
-        import gpu
-
-        gpu.init()
-        backend = gpu.platform.backend_type_get()
-        device = gpu.platform.renderer_get()
-        vendor = gpu.platform.vendor_get()
-        if sys.platform == "win32":
-            if "rtx 3080" not in device.lower():
-                raise RuntimeError(f"Unexpected EEVEE device: {vendor} / {device}")
-        elif backend != "METAL" or "apple" not in vendor.lower():
-            raise RuntimeError(f"Unexpected EEVEE backend: {backend} / {vendor}")
-        device = f"{vendor} / {device}"
-
-    return {"backend": backend, "device": device, "blender": bpy.app.version_string}
+        return profiles.device_check("CYCLES")
+    s.render.engine = "BLENDER_EEVEE"
+    if profile == "eevee_show":
+        profiles.apply(s, "show")
+    elif profile == "eevee_show_ref":
+        profiles.apply_color(s)  # untuned render, same colour management
+        s.eevee.taa_render_samples = 64
+    return profiles.device_check("EEVEE")
