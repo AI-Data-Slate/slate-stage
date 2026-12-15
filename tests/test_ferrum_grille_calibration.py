@@ -79,9 +79,14 @@ def test_band_fill_calibrated_quiet_partial_peak_unkeyed():
 
     cal = ferrum.GRILLE_CALIBRATIONS["ep09_show"]
     assert ferrum._calibrated_fill(0.0, cal) == 0.0  # quiet: no leak
-    assert ferrum._calibrated_fill(0.1, cal) == pytest.approx(0.195)  # partial
+    assert ferrum._calibrated_fill(0.054, cal) == pytest.approx(0.054, rel=0.01)  # weak: default
+    partial = ferrum._calibrated_fill(0.1, cal)
+    assert 0.1 < partial < 0.195  # eased gain, not full
+    assert ferrum._calibrated_fill(0.2, cal) == pytest.approx(0.39)  # ramp end: full gain
     assert ferrum._calibrated_fill(0.46, cal) == pytest.approx(0.897)  # peak
     assert ferrum._calibrated_fill(0.9, cal) == 1.0  # clamped
+    series = [ferrum._calibrated_fill(v / 100.0, cal) for v in range(0, 60)]
+    assert series == sorted(series)  # monotone: no flicker from the ramp
 
 
 @pytest.mark.parametrize("variant", VARIANTS)

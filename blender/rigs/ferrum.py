@@ -65,6 +65,8 @@ GRILLE_CALIBRATIONS = {
         "emission_color": (0.335, 0.093, 0.009, 1.0),
         "emission_gain": GRILLE_EMISSION_GAIN,
         "fill_gain": 1.95,
+        # Weak drive (<= lo) keeps default fill so low values do not linger.
+        "fill_ramp": (0.05, 0.2),
     }
 }
 # Environment opt-in for headless show renders (kwarg and root property win).
@@ -480,7 +482,12 @@ def _calibrated_fill(value: float, calibration: dict | None) -> float:
     """Band-fill level for a grille value; identity unless calibrated."""
     if calibration is None:
         return value
-    return min(1.0, value * calibration["fill_gain"])
+    # Weak drive keeps the default fill (no afterglow lift); the gain eases in
+    # across ``fill_ramp`` and is full above it. Zero stays exactly zero.
+    lo, hi = calibration["fill_ramp"]
+    t = min(1.0, max(0.0, (value - lo) / (hi - lo)))
+    ease = t * t * (3.0 - 2.0 * t)
+    return min(1.0, value * (1.0 + (calibration["fill_gain"] - 1.0) * ease))
 
 
 def _band_scale(band: int, value: float) -> float:
