@@ -186,3 +186,26 @@ def test_contact_sheet_raises_on_missing_cut_frame(tmp_path):
     _frames(tmp_path, 10, 6, skip=(6,))
     with pytest.raises(UsageError):
         build_transition_contact_sheet(scene, tmp_path, tmp_path / "sheet.png")
+
+
+@pytest.mark.parametrize(
+    "interval",
+    [
+        (2.0, 1.0),  # reversed
+        (1.0, 1.0),  # empty
+        (-5.0, -1.0),  # negative
+        (0.0, float("inf")),  # non-finite
+    ],
+)
+def test_qa_rejects_malformed_speech_intervals(tmp_path, interval):
+    import json
+
+    scene = _scene([_beat("b1", 0.0, 0.5, "a"), _beat("b2", 0.5, 1.0, "c")])
+    _frames(tmp_path, 10, 6)
+    cues = tmp_path / "cues.json"
+    cues.write_text(
+        json.dumps({"turns": [{"speech_start_s": interval[0], "speech_end_s": interval[1]}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(UsageError):
+        evaluate_transitions(scene, tmp_path, cues_path=cues)

@@ -106,8 +106,18 @@ def _load_speech_intervals(cues_path: Path | None) -> list[tuple[float, float]]:
             raise UsageError(
                 f"cues {cues_path}: turns[{i}] needs numeric speech_start_s and speech_end_s"
             )
-        if end > start:
-            intervals.append((float(start), float(end)))
+        if (
+            not isinstance(start, (int, float))
+            or not isinstance(end, (int, float))
+            or not (_finite(start) and _finite(end))
+            or start < 0
+            or end <= start
+        ):
+            raise UsageError(
+                f"cues {cues_path}: turns[{i}] speech interval [{start}, {end}] must be "
+                "finite, non-negative and strictly increasing"
+            )
+        intervals.append((float(start), float(end)))
     return intervals
 
 
