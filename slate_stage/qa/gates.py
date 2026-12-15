@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import dataclass, field
 from itertools import combinations
@@ -49,6 +50,9 @@ def check_bounds(boxes, width: int, height: int, safe_fraction: float = 0.05) ->
     res = GateResult()
     mx, my = width * safe_fraction, height * safe_fraction
     for b in boxes:
+        if not _valid_box(b):
+            res.fail(f"bounds: '{b.label}' is not a finite positive-area box")
+            continue
         if b.x0 < mx or b.y0 < my or b.x1 > width - mx or b.y1 > height - my:
             res.fail(
                 f"bounds: '{b.label}' ({b.x0:.0f},{b.y0:.0f},{b.x1:.0f},{b.y1:.0f}) "
@@ -57,8 +61,17 @@ def check_bounds(boxes, width: int, height: int, safe_fraction: float = 0.05) ->
     return res
 
 
+def _valid_box(b: Box) -> bool:
+    """Finite coordinates and strictly positive area."""
+    return all(map(math.isfinite, (b.x0, b.y0, b.x1, b.y1))) and b.x1 > b.x0 and b.y1 > b.y0
+
+
 def _intersects(a: Box, b: Box) -> bool:
-    return a.x0 < b.x1 and b.x0 < a.x1 and a.y0 < b.y1 and b.y0 < a.y1
+    """True only for a positive-area overlap of two valid boxes (touching edges, zero-area or
+    non-finite boxes never intersect)."""
+    if not (_valid_box(a) and _valid_box(b)):
+        return False
+    return min(a.x1, b.x1) - max(a.x0, b.x0) > 0 and min(a.y1, b.y1) - max(a.y0, b.y0) > 0
 
 
 def check_overlap(boxes, allowed_pairs=()) -> GateResult:

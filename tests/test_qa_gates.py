@@ -91,3 +91,19 @@ def test_cli_t_and_framing_flags(tmp_path):
     scene = str(Path("scenes/ep09_s02_excerpt.yaml"))
     assert main(["--image", str(img), "--scene", scene, "--t", "25.0", "--framing", "punchin"]) == 0
     assert main(["--image", str(img), "--framing", "bogus"]) == 2
+
+
+def test_zero_area_and_nonfinite_boxes_never_intersect_or_pass_bounds():
+    from slate_stage.qa.gates import check_any_box_in_frame
+
+    nan, inf = float("nan"), float("inf")
+    zero = Box(10, 10, 10, 50, "line")  # zero width, inside the frame
+    assert not check_any_box_in_frame([zero], 320, 180).passed
+    assert not check_any_box_in_frame([Box(nan, 0, 50, 50, "n")], 320, 180).passed
+    assert not check_any_box_in_frame([Box(0, 0, inf, inf, "i")], 320, 180).passed
+    big = Box(0, 0, 100, 100, "big")
+    assert check_overlap([big, zero]).passed  # zero-area has no overlap area...
+    assert not check_bounds([zero], 320, 180).passed  # ...and is rejected as an invalid box
+    assert not check_bounds([Box(60, nan, 120, 140, "n")], 320, 180).passed
+    assert check_overlap([big, Box(100, 0, 200, 100, "edge")]).passed  # touching edges only
+    assert not check_overlap([big, Box(99, 0, 200, 100, "o")]).passed  # 1px of real overlap

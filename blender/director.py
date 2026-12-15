@@ -331,6 +331,7 @@ def main():
     setup0 = active_setup(scene, args.start)
     actor_objects = staging.build_stage_actors(scene, setup0, repo_root, create_placeholder_card)
     key_gain, rim_gain = staging.parse_host_light_gain(args.host_light_gain)
+    staging.check_host_light_volume(args.host_light_volume)
     staging.add_host_lights(scene, actor_objects, setup0, None, key_gain, rim_gain,
                             args.host_light_volume)  # fmt: skip
 

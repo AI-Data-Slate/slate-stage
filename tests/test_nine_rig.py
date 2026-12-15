@@ -141,3 +141,13 @@ def test_jaw_drive_from_env(monkeypatch):
     assert jaw_drive_from_env() == 1.0
     monkeypatch.setenv("SLATE_NINE_JAW_DRIVE", "-1")
     assert jaw_drive_from_env() == 1.0
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan"), 0.0, -1.0, 99.0])
+def test_jaw_drive_rejects_nonfinite_and_out_of_range(bad, monkeypatch):
+    from rigs.nine import jaw_drive_from_env, pose_for_frame
+
+    with pytest.raises(ValueError):
+        pose_for_frame({"jaw": [(1, 0.0)]}, 1, 1, jaw_drive=bad)  # closed jaw must stay closed
+    monkeypatch.setenv("SLATE_NINE_JAW_DRIVE", repr(bad))
+    assert jaw_drive_from_env() == 1.0

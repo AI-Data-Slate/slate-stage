@@ -31,6 +31,7 @@ from __future__ import annotations
 import bisect
 import contextlib
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -58,6 +59,7 @@ except ImportError:  # pytest / non-Blender import
 NINE_FLOAT_CLEARANCE_M = 0.6
 CHANNELS = ("jaw", "optic", "hover", "tilt", "push")
 GAIN_DEFAULT = 8.0
+JAW_DRIVE_MAX = 4.0  # render-time jaw multiplier ceiling (slice uses 1.5; rig default 1.0)
 EYE_GLOW_MAX = 2.0
 EMISSION_KEY_PATH = (
     'nodes["Principled BSDF"].inputs["Emission Strength"].default_value'
@@ -129,7 +131,7 @@ def jaw_drive_from_env() -> float:
         value = float(os.environ.get("SLATE_NINE_JAW_DRIVE", "1"))
     except ValueError:
         return 1.0
-    return value if value > 0 else 1.0
+    return value if math.isfinite(value) and 0 < value <= JAW_DRIVE_MAX else 1.0
 
 
 def pose_for_frame(
@@ -140,6 +142,10 @@ def pose_for_frame(
     jaw_drive: float = 1.0,
 ) -> Pose:
     """Sample the baked channel plan at a render frame (1 = start_frame)."""
+    if not math.isfinite(jaw_drive) or not 0 < jaw_drive <= JAW_DRIVE_MAX:
+        raise ValueError(
+            f"jaw_drive must be finite and in (0, {JAW_DRIVE_MAX:g}]; got {jaw_drive!r}"
+        )
     video_frame = start_frame + frame - 1
     jaw = clamp_channel("jaw", _held_value(plan.get("jaw", []), video_frame, 0.0))
     optic = clamp_channel("optic", _held_value(plan.get("optic", []), video_frame, 0.0))

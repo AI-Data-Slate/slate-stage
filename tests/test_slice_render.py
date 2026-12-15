@@ -45,9 +45,24 @@ def test_lpt_assigns_mbp_5_2_and_gaming_3_4_1(scene):
     assert sum(s.frames for s in queues["gaming"]) == 432
 
 
-def test_lpt_tie_breaks_on_host_order(scene):
-    queues = sr.assign_lpt(sr.plan_shots(scene)[:1], ["gaming", "mbp"])
-    assert [s.index for s in queues["gaming"]] == [1] or [s.index for s in queues["mbp"]] == [1]
+def test_lpt_tie_breaks_on_host_order(scene, monkeypatch):
+    # force a REAL tie: equal per-frame cost, so both hosts project the same finish time
+    monkeypatch.setitem(sr.HOST_SEC_PER_FRAME, "mbp", 0.25)
+    monkeypatch.setitem(sr.HOST_SEC_PER_FRAME, "gaming", 0.25)
+    one = sr.plan_shots(scene)[:1]
+    a = sr.assign_lpt(one, ["gaming", "mbp"])
+    b = sr.assign_lpt(one, ["mbp", "gaming"])
+    assert ([s.index for s in a["gaming"]], a["mbp"]) == ([1], [])  # first listed host wins
+    assert ([s.index for s in b["mbp"]], b["gaming"]) == ([1], [])  # ... and flips with order
+    # a tie that arises from UNEQUAL rates: after shot 1 lands on mbp (0.2s), shot 2 projects
+    # mbp 2*0.2 == gaming 1*0.4 -- an exact projected-finish tie
+    monkeypatch.setitem(sr.HOST_SEC_PER_FRAME, "mbp", 0.2)
+    monkeypatch.setitem(sr.HOST_SEC_PER_FRAME, "gaming", 0.4)
+    pair = [sr.Shot(1, "b1", "s", 0.0, 1, "c", "t"), sr.Shot(2, "b2", "s", 1.0, 1, "c", "t")]
+    q = sr.assign_lpt(pair, ["gaming", "mbp"])
+    assert [x.index for x in q["mbp"]] == [1] and [x.index for x in q["gaming"]] == [2]
+    q = sr.assign_lpt(pair, ["mbp", "gaming"])
+    assert [x.index for x in q["mbp"]] == [1, 2] and q["gaming"] == []
 
 
 def test_render_argv_exact(scene):
@@ -409,9 +424,8 @@ class OffboxFake(FakeRunner):
         if self.opts.get("transport_error") == m["cmd"][m["cmd"].index("--worker") + 1]:
             return SimpleNamespace(returncode=255, stdout="", stderr="ssh: connection refused")
         if "corrupt_frame" in self.opts and "mux" in m["cmd"]:
-            PIL.Image.new("RGB", (8, 8), (1, 2, 3)).save(
-                rdir / "out/slice/shots/shot_1/preview0001.png"
-            )  # valid image, different bytes than the local shot
+            (victim,) = (rdir / "out/slice/shots").glob("*/shot_1/preview0001.png")
+            PIL.Image.new("RGB", (8, 8), (1, 2, 3)).save(victim)  # valid, different bytes
         env_host = self.opts.get("env_host") if "mux" in m["cmd"] else None
         env = {"MEDIA_WORKER": "1", "MEDIA_WORKER_HOST": env_host or host}
         env.update(kv.split("=", 1) for kv in m["env"])
@@ -436,6 +450,9 @@ class OffboxFake(FakeRunner):
             argv = [str(a) for a in argv]
             fake.remote_exec.append((host, argv))
             exe = Path(argv[0]).name
+            if "pip" in argv and "--target" in argv:  # the locked-wheel install (hash-verified)
+                (Path(argv[argv.index("--target") + 1]) / "pydantic").mkdir(parents=True)
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
             if exe == "ffprobe":
                 return SimpleNamespace(returncode=0, stdout=json.dumps(PROBE), stderr="")
             if exe == "ffmpeg":
@@ -487,8 +504,6 @@ def offbox(tmp_path, monkeypatch):
     pil = tmp_path / "pil.json"
     pil.write_text(json.dumps({"pil_wall_s": 267.0}))
     monkeypatch.setattr(sr, "LAB_ROOT", lab, raising=False)
-    monkeypatch.setattr(sr, "REMOTE_LAB", str(tmp_path / "remote" / "skavenblight" / "lab"),
-                        raising=False)  # fmt: skip
     # the worker guard must be satisfied only by the env media-run exports, never by hostname here
     monkeypatch.setattr(sr, "_hostname", lambda: "far-end", raising=False)
     fake = OffboxFake(tmp_path, repo)
@@ -502,11 +517,12 @@ def offbox(tmp_path, monkeypatch):
     return fake
 
 
-def _main(fake, *extra, hosts="mbp,gaming"):
+def _main(fake, *extra, hosts="mbp,gaming", real_pil=False):
     repo = fake.repo
+    pil = [] if real_pil else ["--pil-metrics", str(fake.pil)]
     return sr.main(
-        [str(SCENE), "--hosts", hosts, "--profile", "show", "--out", "out/slice",
-         "--pil-metrics", str(fake.pil), "--repo", str(repo), "--pilot", str(fake.pilot), *extra],
+        [sr.SCENE_REL, "--hosts", hosts, "--profile", "show", "--out", "out/slice",
+         *pil, "--repo", str(repo), "--pilot", str(fake.pilot), *extra],
         runner=fake,
     )  # fmt: skip
 
@@ -539,8 +555,13 @@ def test_routing_hosts_dirs_and_staging(offbox):
             assert "--include-renders" in m["flags"]
         assert all(not Path(s).is_absolute() and ".." not in Path(s).parts for s in m["sync"])
     mux_sync = set(by_worker["mux"]["sync"])
-    assert {"out/slice/shots", sr.WAV_REL} <= mux_sync  # ignored render paths + wav, explicit
-    assert "out/slice/shots" in by_worker["qa"]["sync"]
+    run = by_worker["mux"]["cmd"][by_worker["mux"]["cmd"].index("--run-id") + 1]
+    shots_rel = f"out/slice/shots/{run}"  # only THIS run's isolated shot tree is staged
+    assert {shots_rel, sr.WAV_REL, sr.MANIFEST_REL} <= mux_sync
+    assert {shots_rel, sr.MANIFEST_REL} <= set(by_worker["qa"]["sync"])
+    assert "out/slice/shots" not in mux_sync | set(by_worker["qa"]["sync"])
+    for w in ("mux", "qa"):  # every stage is bound to the staged manifest by hash
+        assert by_worker[w]["cmd"][by_worker[w]["cmd"].index("--manifest-sha256") + 1]
     assert by_worker["mux"]["pull_ok"] and not by_worker["mux"]["pull"]  # pull only on success
     assert any(m["cmd"][0] == "test" and m["target"] == "skavenblight" for m in offbox.media)
     for m in offbox.media:
@@ -879,8 +900,8 @@ def _mux_argv(tmp_path, monkeypatch, scene):
         calls.append([str(a) for a in argv])
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    listing = tmp_path / "out/slice/offbox/mux/frames.txt"
-    listing.parent.mkdir(parents=True)
+    listing = tmp_path / sr.LISTING_DIR_REL / "frames.txt"  # above the shots (ffmpeg -safe 1)
+    listing.parent.mkdir(parents=True, exist_ok=True)
     sr.mux(runner, shots, lambda s: tmp_path / s.rel_dir, tmp_path / sr.WAV_REL,
            listing.parent / "o.mp4", listing)  # fmt: skip
     return calls[0], listing
@@ -895,7 +916,7 @@ def test_mux_pins_pts_to_frame_index_and_never_resamples(tmp_path, monkeypatch, 
     assert "-vsync" not in argv
     assert argv.index("-vf") < argv.index("-r")  # pts rewritten before the rate is applied
     assert argv[argv.index("-frames:v") + 1] == "1152"
-    assert argv[argv.index("-f") + 1] == "concat" and argv[argv.index("-safe") + 1] == "0"
+    assert argv[argv.index("-f") + 1] == "concat" and argv[argv.index("-safe") + 1] == "1"
     assert argv.index("-vf") > argv.index("-i")  # output option, after both inputs
 
 
@@ -985,27 +1006,30 @@ def test_qa_worker_installs_pinned_deps_when_pydantic_missing(tmp_path, monkeypa
 
     def runner(argv, **k):
         calls.append([str(a) for a in argv])
+        (Path(argv[argv.index("--target") + 1]) / "pydantic").mkdir(parents=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     deps = tmp_path / "deps"
     lock = _write_lock(tmp_path)
-    monkeypatch.setattr(sr.importlib.util, "find_spec", lambda name: None)
-    env = sr.ensure_qa_deps(runner, deps, lock=lock)
+    env = sr.ensure_qa_deps(runner, deps, lock=lock)  # ambient pydantic is never trusted
     assert len(calls) == 1
     argv = calls[0]
     assert argv[:4] == [sys.executable, "-m", "pip", "install"]
     for flag in ("--require-hashes", "--no-deps", "--only-binary=:all:"):
         assert flag in argv
-    assert argv[argv.index("--target") + 1] == str(deps)
+    staged = Path(argv[argv.index("--target") + 1])
+    assert staged != deps and staged.parent.parent == tmp_path  # staged beside, never in place
     req = Path(argv[argv.index("-r") + 1])
     assert req.parent != deps  # the pinned file never lands on the import path
     assert env["PYTHONPATH"] == f"{deps}{os.pathsep}/keep"
-    (deps / "pydantic").mkdir(parents=True)  # cached: no second install
-    assert sr.ensure_qa_deps(runner, deps, lock=lock) == env and len(calls) == 1
+    assert (deps / "pydantic").is_dir() and not staged.exists()  # published atomically
+    assert sr.ensure_qa_deps(runner, deps, lock=lock) == env and len(calls) == 1  # cached
     bad = lambda argv, **k: SimpleNamespace(returncode=1, stdout="", stderr="no net")  # noqa: E731
     with pytest.raises(sr.SliceError) as exc:
         sr.ensure_qa_deps(bad, tmp_path / "other", lock=lock)
     assert exc.value.code == 2
+    assert not (tmp_path / "other").exists()  # a failed install publishes nothing
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []  # stage cleaned
 
 
 def _write_lock(tmp_path, *, drop=None, wheels=True):
@@ -1056,11 +1080,11 @@ def test_stale_cache_with_different_lock_reinstalls(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIA_WORKER", "1")
     monkeypatch.setenv("MEDIA_WORKER_HOST", "skavenblight")
     monkeypatch.setattr(sr, "_hostname", lambda: "far-end")
-    monkeypatch.setattr(sr.importlib.util, "find_spec", lambda name: None)
     calls = []
 
     def runner(argv, **k):
         calls.append(argv)
+        (Path(argv[argv.index("--target") + 1]) / "pydantic").mkdir(parents=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     deps = tmp_path / "deps"
@@ -1088,3 +1112,289 @@ def test_qa_dependency_bootstrap_refuses_on_control_host(monkeypatch):
     monkeypatch.delenv("MEDIA_WORKER", raising=False)
     with pytest.raises(sr.SliceError):
         sr.ensure_qa_deps(lambda *a, **k: pytest.fail("ran on control"))
+
+
+# --------------------------------------------------------------------------------------------
+# Review 6349791826 repairs: regression controls.
+# --------------------------------------------------------------------------------------------
+def test_noncanonical_scene_is_rejected_before_any_work(offbox):
+    other = offbox.repo / "scenes" / "other.yaml"
+    other.write_text((offbox.repo / sr.SCENE_REL).read_text())
+    rc = sr.main(
+        ["scenes/other.yaml", "--hosts", "mbp,gaming", "--out", "out/slice", "--pil-metrics",
+         str(offbox.pil), "--repo", str(offbox.repo), "--pilot", str(offbox.pilot)],
+        runner=offbox,
+    )  # fmt: skip
+    assert rc == 2 and offbox.media == [] and offbox.control_exec == []
+
+
+def test_real_pil_dispatch_follows_pool_completion(offbox):
+    """No --pil-metrics override: the PIL baseline is actually dispatched via media-run, and only
+    after every render call (pool) has finished."""
+    assert _main(offbox, real_pil=True) == 0
+    kinds = []
+    for m in offbox.media:
+        c = " ".join(m["cmd"])
+        if "scripts/episode.py" in c:
+            kinds.append("pil_plan" if c.endswith(" plan") else "pil_render")
+        elif "render_scene.py" in c and "--site-only" not in c:
+            kinds.append("render")
+    assert kinds.count("pil_plan") == 1 and kinds.count("pil_render") == 1
+    last_render = max(i for i, k in enumerate(kinds) if k == "render")
+    assert last_render < kinds.index("pil_plan") < kinds.index("pil_render")
+    metrics = json.loads((offbox.repo / "out/slice/render_metrics.json").read_text())
+    assert metrics["pil_wall_s"] == 120.0  # FakeRunner's scripted "in 120s", not the override file
+
+
+def test_each_run_renders_into_its_own_isolated_shot_tree(offbox):
+    stale = offbox.repo / "out/slice/shots/shot_1"
+    stale.mkdir(parents=True)
+    (stale / "preview0001.png").write_bytes(b"stale-from-an-earlier-run")
+    assert _main(offbox) == 0
+    listing = (offbox.repo / "out/slice/frames.txt").read_text()
+    assert "stale" not in listing and "shots/shot_1/preview0001.png" not in listing
+    assert "out/slice/shots/shot_1" not in listing and "shots/" in listing
+
+
+def test_pool_clears_stale_frames_in_every_shot_dir_before_rendering(scene, tmp_path):
+    shots = sr.plan_shots(scene, "run1")
+    runner = FakeRunner(tmp_path)
+    stale = tmp_path / shots[0].rel_dir
+    stale.mkdir(parents=True)
+    (stale / "preview9999.png").write_bytes(b"old")
+    sr.run_pool(runner, sr.assign_lpt(shots, ["mbp", "gaming"]), tmp_path, "show")
+    assert not (stale / "preview9999.png").exists()
+
+
+def _frames(tmp_path, scene, run="r"):
+    shots = sr.plan_shots(scene, run)
+    for s in shots:
+        d = tmp_path / s.rel_dir
+        d.mkdir(parents=True)
+        for i in range(1, s.frames + 1):
+            (d / f"preview{i:04d}.png").write_bytes(b"x")
+    return shots, lambda s: tmp_path / s.rel_dir
+
+
+@pytest.mark.parametrize("bad", ["preview0001.png.bak", "preview1.png", "preview0001.PNG",
+                                 "preview_0001.png", "preview0001_alias.png"])  # fmt: skip
+def test_find_frames_rejects_noncanonical_names(tmp_path, bad):
+    (tmp_path / "preview0001.png").write_bytes(b"x")
+    (tmp_path / bad).write_bytes(b"x")
+    with pytest.raises(sr.SliceError):
+        sr.find_frames(tmp_path)
+
+
+def test_find_frames_rejects_symlinks_and_subdirs(tmp_path):
+    (tmp_path / "real.png").write_bytes(b"x")
+    (tmp_path / "preview0001.png").symlink_to(tmp_path / "real.png")
+    with pytest.raises(sr.SliceError):
+        sr.find_frames(tmp_path)
+    (tmp_path / "preview0001.png").unlink()
+    (tmp_path / "preview0002.png").mkdir()
+    with pytest.raises(sr.SliceError):
+        sr.find_frames(tmp_path)
+
+
+def test_find_frames_rejects_symlinked_shot_directory(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "preview0001.png").write_bytes(b"x")
+    (tmp_path / "link").symlink_to(real, target_is_directory=True)
+    with pytest.raises(sr.SliceError):
+        sr.find_frames(tmp_path / "link")
+
+
+def test_frame_total_requires_contiguous_1_to_n(scene, tmp_path):
+    shots, shot_dir = _frames(tmp_path, scene)
+    assert sr.check_frame_total(shots, shot_dir) == 1152
+    d = shot_dir(shots[0])  # same COUNT, wrong indices: 2..N+1
+    (d / "preview0001.png").unlink()
+    (d / f"preview{shots[0].frames + 1:04d}.png").write_bytes(b"x")
+    with pytest.raises(sr.SliceError):
+        sr.check_frame_total(shots, shot_dir)
+
+
+def test_frame_listing_contains_only_validated_frames(scene, tmp_path, monkeypatch):
+    shots, shot_dir = _frames(tmp_path, scene)
+    (shot_dir(shots[0]) / "preview0003.png.bak").write_bytes(b"x")
+    with pytest.raises(sr.SliceError):
+        sr.frame_listing(shots, shot_dir, tmp_path)
+
+
+def test_mux_rejects_listing_outside_the_concat_directory(scene, tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDIA_WORKER", "1")
+    monkeypatch.setenv("MEDIA_WORKER_HOST", "mbp")
+    monkeypatch.setattr(sr, "_hostname", lambda: "far-end")
+    shots, shot_dir = _frames(tmp_path, scene)
+    deep = tmp_path / "elsewhere" / "deeper"  # listing BELOW the shots => '..' escapes (-safe 1)
+    deep.mkdir(parents=True)
+    runner = lambda argv, **k: SimpleNamespace(returncode=0, stdout="", stderr="")  # noqa: E731
+    with pytest.raises(sr.SliceError):
+        sr.mux(runner, shots, shot_dir, tmp_path / sr.WAV_REL, deep / "o.mp4", deep / "frames.txt")
+
+
+def test_pool_thread_exception_fails_the_run(scene, tmp_path):
+    class Boom(FakeRunner):
+        def __call__(self, argv, **kw):
+            if "shot_2" in " ".join(map(str, argv)):
+                raise RuntimeError("transport exploded")
+            return super().__call__(argv, **kw)
+
+    queues = sr.assign_lpt(sr.plan_shots(scene), ["mbp", "gaming"])
+    with pytest.raises(sr.SliceError) as exc:
+        sr.run_pool(Boom(tmp_path), queues, tmp_path, "show")
+    assert exc.value.code == 1 and "transport exploded" in str(exc.value)
+
+
+@pytest.mark.parametrize("field,val", [("duration", "nan"), ("duration", "inf"),
+                                       ("duration", "-inf"), ("duration", None),
+                                       ("duration", "x"), ("nb_read_packets", "nan"),
+                                       ("nb_read_packets", "inf")])  # fmt: skip
+def test_verify_probe_rejects_nonfinite_numbers(field, val):
+    probe = json.loads(json.dumps(PROBE))
+    stream = probe["streams"][1 if field == "duration" else 0]
+    stream[field] = val
+    with pytest.raises(sr.SliceError):
+        sr.verify_probe(probe)
+
+
+def test_wav_manifest_carries_format_and_rejects_wrong_rate(tmp_path):
+    src = tmp_path / "src.wav"
+    _wav(src, 48000 * 60)
+    good = tmp_path / "good.wav"
+    with wave.open(str(src), "rb") as r:
+        r.setpos(round(sr.EXCERPT_T0 * 48000))
+        pcm = r.readframes(round(sr.EXCERPT_DUR * 48000))
+    for rate, ok in ((48000, True), (44100, False)):
+        out = tmp_path / f"o{rate}.wav"
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)
+            w.writeframes(pcm)
+        if ok:
+            m = sr.verify_wav_slice_manifest(src, out)
+            assert m["rate"] == 48000 and m["samples"] == round(sr.EXCERPT_DUR * 48000)
+            assert len(m["pcm_sha256"]) == 64
+        else:
+            with pytest.raises(sr.SliceError):
+                sr.verify_wav_slice_manifest(src, out)
+    del good
+
+
+@pytest.mark.parametrize("mut", [lambda w: w.pop("rate"), lambda w: w.update(rate=44100),
+                                 lambda w: w.update(samples=1), lambda w: w.update(channels=True),
+                                 lambda w: w.update(pcm_sha256="zz"),
+                                 lambda w: w.update(extra=1)])  # fmt: skip
+def test_check_wav_info_fails_closed(mut):
+    wav = {"rate": 48000, "channels": 1, "sampwidth": 2, "samples": round(sr.EXCERPT_DUR * 48000),
+           "pcm_sha256": "a" * 64}  # fmt: skip
+    assert sr._check_wav_info(dict(wav), "t") == wav
+    bad = dict(wav)
+    mut(bad)
+    with pytest.raises(sr.SliceError):
+        sr._check_wav_info(bad, "t")
+
+
+def test_mux_result_bound_to_a_different_manifest_is_rejected(offbox):
+    def tamper(rdir):
+        p = rdir / "out/slice/offbox/mux/result.json"
+        if p.exists():
+            d = json.loads(p.read_text())
+            d["manifest_sha256"] = "0" * 64
+            p.write_text(json.dumps(d))
+
+    offbox.opts["tamper"] = tamper
+    assert _main(offbox) != 0
+    assert not (offbox.repo / "out/slice/render_metrics.json").exists()
+
+
+def test_qa_result_with_different_wav_pcm_is_rejected(offbox):
+    _qa_mutate(offbox, _set(["wav_pcm_sha256"], "f" * 64))
+    assert _main(offbox) != 0
+
+
+def test_worker_refuses_wav_changed_after_audio_check(offbox):
+    """The trimmed WAV is part of the immutable manifest: swapping it between stages fails."""
+    real = sr.remote_audio_check
+
+    def check_then_swap(*a, **k):
+        wav = real(*a, **k)
+        p = offbox.repo / sr.WAV_REL
+        with wave.open(str(p), "rb") as r:
+            n, pcm = r.getnframes(), bytearray(r.readframes(r.getnframes()))
+        pcm[0:2] = b"\x7f\x7f"
+        with wave.open(str(p), "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(48000)
+            w.writeframes(bytes(pcm))
+        assert n
+        return wav
+
+    import unittest.mock as mock
+
+    with mock.patch.object(sr, "remote_audio_check", check_then_swap):
+        assert _main(offbox) != 0
+    assert not (offbox.repo / "out/slice/render_metrics.json").exists()
+
+
+def test_lab_root_is_configurable_and_remote_paths_are_relative(tmp_path, monkeypatch):
+    lab = tmp_path / "somewhere" / "lab"
+    (lab / "proj").mkdir(parents=True)
+    monkeypatch.setattr(sr, "LAB_ROOT", lab)
+    assert sr._lab_rel(lab / "proj") == "proj"
+    with pytest.raises(sr.SliceError):
+        sr._lab_rel(tmp_path / "outside")
+    # the worker derives its own lab root from cwd; no host-specific absolute path is baked in
+    root = tmp_path / "remote-home" / "lab"
+    repo = root / "proj"
+    repo.mkdir(parents=True)
+    assert sr._worker_lab_root("proj", repo) == root
+    with pytest.raises(sr.SliceError):
+        sr._worker_lab_root("other", repo)
+    for bad in ("", "/abs", "../x", "a/../../x"):
+        with pytest.raises(sr.SliceError):
+            sr._safe_rel(bad, "t")
+    assert not hasattr(sr, "REMOTE_LAB")
+    assert "/home/ilintner" not in Path(sr.__file__).read_text()
+
+
+def test_ambient_pydantic_is_never_trusted_and_missing_lock_fails_closed(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDIA_WORKER", "1")
+    monkeypatch.setenv("MEDIA_WORKER_HOST", "skavenblight")
+    monkeypatch.setattr(sr, "_hostname", lambda: "far-end")
+    calls = []
+
+    def runner(argv, **k):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    with pytest.raises(sr.SliceError):  # pydantic IS importable here, yet the lock is required
+        sr.ensure_qa_deps(runner, tmp_path / "d", lock=tmp_path / "missing")
+    assert calls == []
+
+
+def test_deps_cache_is_keyed_by_abi_and_failed_publish_leaves_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDIA_WORKER", "1")
+    monkeypatch.setenv("MEDIA_WORKER_HOST", "skavenblight")
+    monkeypatch.setattr(sr, "_hostname", lambda: "far-end")
+    monkeypatch.setattr(sr, "QA_DEPS_ROOT", tmp_path / "root")
+    seen = []
+
+    def runner(argv, **k):
+        seen.append(Path(argv[argv.index("--target") + 1]))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")  # no pydantic produced
+
+    lock = _write_lock(tmp_path)
+    with pytest.raises(sr.SliceError):
+        sr.ensure_qa_deps(runner, None, lock=lock)
+    assert list((tmp_path / "root").iterdir()) == []  # no partial dir on the import path
+    published = []
+    for plat in ("linux-x86_64", "linux-aarch64"):
+        monkeypatch.setattr(sr.sysconfig, "get_platform", lambda plat=plat: plat)
+
+        def ok(argv, **k):
+            (Path(argv[argv.index("--target") + 1]) / "pydantic").mkdir(parents=True)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        sr.ensure_qa_deps(ok, None, lock=lock)
+        published.append(sorted(p.name for p in (tmp_path / "root").iterdir()))
+    assert len(published[1]) == 2 and published[0][0] in published[1]  # new ABI => new dir

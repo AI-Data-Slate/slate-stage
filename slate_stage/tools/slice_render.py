@@ -25,14 +25,15 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
+import math
 import os
 import re
 import shutil
 import socket
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
@@ -46,7 +47,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # control-host only: the media-run worker venvs have no pydantic/jsonschema
     from slate_stage.schema import Scene
 
-MEDIA_RUN = Path.home() / "lab" / "bin" / "media-run"
+MEDIA_RUN = Path(os.environ.get("SLATE_LAB_ROOT") or Path.home() / "lab") / "bin" / "media-run"
 HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34, "felix": 15.2}
 TOTAL_FRAMES = 1152
 EXCERPT_T0 = 407 / 30
@@ -78,10 +79,10 @@ SYNC_FILES = [
     "blender", "slate_stage", "tools", "bench", "assets", SCENE_REL, "scenes/ep09_s02_excerpt",
     "cache/set_art", "cache/rig_art", "cache/slice_glass",
 ]  # fmt: skip
-# Off-box routing (#182). LAB_ROOT/REMOTE_LAB mirror media-run's remote_paths_for(): a directory
-# under the lab root lands at the same lab-relative path on skavenblight.
-LAB_ROOT = Path("/home/ilintner/lab")
-REMOTE_LAB = "/home/ilintner/lab"
+# Off-box routing (#182). media-run mirrors a directory under the local lab root at the same
+# lab-relative path on the worker. The local root is configuration (``SLATE_LAB_ROOT``, default
+# ``~/lab``); the remote root is never spelled out: the worker derives it from its own cwd.
+LAB_ROOT = Path(os.environ.get("SLATE_LAB_ROOT") or Path.home() / "lab")
 PILOT_WAV_REL = "renders/ep09/scene_02_mix.wav"
 OFFBOX_REL = "out/slice/offbox"
 SHOTS_REL = "out/slice/shots"
@@ -91,9 +92,14 @@ WORKER_HOSTS = frozenset({*MUX_HOSTS, QA_HOST})
 CONTROL_HOSTNAMES = frozenset({"ikitclaw", "omarchy"})
 FRESH_SLACK_S = 120  # remote/local clock skew allowance; the run-id nonce is the real authority
 PLAN_REL = f"{OFFBOX_REL}/plan.json"  # compact stdlib-JSON plan written by the control host
-WORKER_SYNC = ["slate_stage", PLAN_REL]
+MANIFEST_REL = f"{OFFBOX_REL}/manifest.json"  # immutable per-run input manifest (WAV + frames)
+LISTING_DIR_REL = "out/slice"  # concat listing sits above the shots so ffmpeg runs ``-safe 1``
+WORKER_SYNC = ["slate_stage", PLAN_REL, MANIFEST_REL]
 STRIP_H = 104  # contact-sheet caption strip (same value as slate_stage.qa.contact_sheet)
-_FRAME_RE = re.compile(r"preview.*?(\d+)\.png$")
+_FRAME_RE = re.compile(r"preview.*?(\d+)\.png$")  # loose twin of qa.contact_sheet (QA tooling)
+_FRAME_NAME_RE = re.compile(r"preview(\d{4})\.png")  # the only names the pipeline accepts
+WAV_RATE = 48000
+FRAME_MAX = 9999
 # media-run worker venvs (mbp, skavenblight) carry PIL/numpy/yaml but NOT pydantic; the QA CLIs load
 # the scene through pydantic, so the qa worker installs this pinned set (uv.lock) once per host.
 QA_LOCKED_PACKAGES = ("pydantic", "pydantic-core", "annotated-types", "typing-extensions",
@@ -136,6 +142,7 @@ class Shot:
     frames: int
     cam: str
     tone: str
+    base: str = SHOTS_REL  # per-run isolated shot root: ``out/slice/shots/<run_id>``
 
     @property
     def start_arg(self) -> str:
@@ -143,26 +150,39 @@ class Shot:
 
     @property
     def rel_dir(self) -> str:
-        return f"out/slice/shots/shot_{self.index}"
+        return f"{self.base}/shot_{self.index}"
 
 
 def find_frames(render_dir: Path) -> dict[int, Path]:
-    """Stdlib twin of ``slate_stage.qa.contact_sheet.find_frames`` (that module needs pydantic)."""
-    frames = {}
-    for p in sorted(Path(render_dir).glob("preview*.png")):
-        m = _FRAME_RE.search(p.name)
-        if m:
-            frames[int(m.group(1))] = p
+    """Canonical frames of one shot directory: ``previewNNNN.png`` regular, non-symlink files that
+    live directly in ``render_dir``. Any other ``preview*`` entry (alias, symlink, odd name,
+    sub-directory) is an error rather than being skipped, so nothing unvalidated reaches ffmpeg.
+    Stdlib twin of ``slate_stage.qa.contact_sheet.find_frames`` (that module needs pydantic)."""
+    root = Path(render_dir)
+    if root.is_symlink():
+        raise SliceError(f"{root}: shot directory is a symlink", 1)
+    if not root.is_dir():
+        return {}
+    real_root = root.resolve()
+    frames: dict[int, Path] = {}
+    for p in sorted(root.iterdir()):
+        if not p.name.startswith("preview"):
+            continue
+        m = _FRAME_NAME_RE.fullmatch(p.name)
+        if not m or p.is_symlink() or not p.is_file() or p.resolve().parent != real_root:
+            raise SliceError(f"{root}: non-canonical frame entry {p.name!r}", 1)
+        frames[int(m.group(1))] = p
     return frames
 
 
-def plan_shots(scene: Scene) -> list[Shot]:
+def plan_shots(scene: Scene, run_id: str | None = None) -> list[Shot]:
+    base = f"{SHOTS_REL}/{run_id}" if run_id else SHOTS_REL
     shots = []
     for i, beat in enumerate(scene.beats, 1):
         setup = beat.setup_id or ""
         cam, tone = SHOT_CAMS[setup]
         frames = round((beat.t_end - beat.t_start) * scene.meta.fps)
-        shots.append(Shot(i, beat.id, setup, beat.t_start, frames, cam, tone))
+        shots.append(Shot(i, beat.id, setup, beat.t_start, frames, cam, tone, base))
     return shots
 
 
@@ -214,23 +234,33 @@ def run_pool(runner, queues: dict[str, list[Shot]], repo: Path, profile: str) ->
     """Hosts concurrently, each host's shots strictly in order."""
     walls: dict[str, float] = {}
     errors: list[str] = []
+    for queue in queues.values():  # a run only ever sees frames pulled by this run
+        for shot in queue:
+            _fresh_dir(repo / shot.rel_dir)
 
     def work(host: str, queue: list[Shot]) -> None:
         t0 = time.monotonic()
-        for shot in queue:
-            res = _run(runner, render_argv(host, shot, repo, profile))
-            if res.returncode != 0:
-                errors.append(f"{host} shot_{shot.index}: exit {res.returncode}")
-                break
-        walls[host] = time.monotonic() - t0
+        try:
+            for shot in queue:
+                res = _run(runner, render_argv(host, shot, repo, profile))
+                if res.returncode != 0:
+                    errors.append(f"{host} shot_{shot.index}: exit {res.returncode}")
+                    break
+        except BaseException as exc:  # noqa: BLE001 - a dying thread must fail the run
+            errors.append(f"{host}: {type(exc).__name__}: {exc}")
+        else:
+            walls[host] = time.monotonic() - t0
 
     threads = [threading.Thread(target=work, args=(h, q)) for h, q in queues.items() if q]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    if errors:
-        raise SliceError("render failed: " + "; ".join(errors), 1)
+    expected = {h for h, q in queues.items() if q}
+    if errors or set(walls) != expected:
+        missing = sorted(expected - set(walls))
+        detail = errors or [f"no wall time for {missing}"]
+        raise SliceError("render failed: " + "; ".join(detail), 1)
     return walls
 
 
@@ -264,10 +294,12 @@ def _timing(pil_wall_s: float, blender_wall_s: float, host_wall_s: dict) -> dict
 def check_frame_total(shots: list[Shot], shot_dir) -> int:
     total = 0
     for s in shots:
-        n = len(find_frames(shot_dir(s)))
-        if n != s.frames:
-            raise SliceError(f"shot_{s.index}: {n} frames, expected {s.frames}", 1)
-        total += n
+        got = sorted(find_frames(shot_dir(s)))
+        if got != list(range(1, s.frames + 1)):
+            raise SliceError(
+                f"shot_{s.index}: frame indices {got[:3]}..{got[-3:]} ({len(got)}) are not the "
+                f"contiguous 1..{s.frames} sequence", 1)  # fmt: skip
+        total += len(got)
     if total != TOTAL_FRAMES:
         raise SliceError(f"total {total} frames, expected {TOTAL_FRAMES}", 1)
     return total
@@ -281,18 +313,45 @@ def _pcm(path: Path, t0: float = 0.0, dur: float | None = None) -> tuple[bytes, 
         return r.readframes(n), rate
 
 
+def wav_manifest(path: Path) -> dict:
+    """Format + PCM identity of a WAV: the immutable audio input every later stage must match."""
+    with wave.open(str(path), "rb") as r:
+        info = {"rate": r.getframerate(), "channels": r.getnchannels(),
+                "sampwidth": r.getsampwidth(), "samples": r.getnframes()}  # fmt: skip
+        pcm = r.readframes(info["samples"])
+    return {**info, "pcm_sha256": hashlib.sha256(pcm).hexdigest()}
+
+
 def verify_wav_slice(src: Path, dst: Path, t0: float = EXCERPT_T0, dur: float = EXCERPT_DUR) -> str:
+    return verify_wav_slice_manifest(src, dst, t0, dur)["pcm_sha256"]
+
+
+def verify_wav_slice_manifest(src: Path, dst: Path, t0: float = EXCERPT_T0,
+                              dur: float = EXCERPT_DUR) -> dict:  # fmt: skip
     want, _ = _pcm(src, t0, dur)
-    got, _ = _pcm(dst)
-    a, b = hashlib.sha256(want).hexdigest(), hashlib.sha256(got).hexdigest()
-    if a != b:
-        raise SliceError(f"trimmed wav PCM sha256 {b} != source slice {a}", 1)
-    return b
+    got = wav_manifest(dst)
+    a = hashlib.sha256(want).hexdigest()
+    if a != got["pcm_sha256"]:
+        raise SliceError(f"trimmed wav PCM sha256 {got['pcm_sha256']} != source slice {a}", 1)
+    if got["rate"] != WAV_RATE or got["samples"] != round(dur * WAV_RATE):
+        raise SliceError(f"trimmed wav is {got['rate']} Hz x {got['samples']} samples, expected "
+                         f"{WAV_RATE} Hz x {round(dur * WAV_RATE)}", 1)  # fmt: skip
+    return got
 
 
 def verify_audio_inputs(pilot: Path, repo: Path) -> str:
     _require_worker()  # PCM hashing of the WAVs belongs on a worker, never the control host
     return verify_wav_slice(pilot / PILOT_WAV_REL, repo / WAV_REL)
+
+
+def _finite(value, what: str) -> float:
+    try:
+        x = float(value)
+    except (TypeError, ValueError):
+        raise SliceError(f"{what} is not a number: {value!r}", 1) from None
+    if not math.isfinite(x):
+        raise SliceError(f"{what} is not finite: {value!r}", 1)
+    return x
 
 
 def verify_probe(probe: dict) -> None:
@@ -303,11 +362,11 @@ def verify_probe(probe: dict) -> None:
         raise SliceError("video is not 1920x1080", 1)
     if video.get("r_frame_rate") != "30/1":
         raise SliceError(f"fps {video.get('r_frame_rate')} != 30/1", 1)
-    if int(video.get("nb_read_packets", 0)) != TOTAL_FRAMES:
+    if _finite(video.get("nb_read_packets", 0), "video packets") != TOTAL_FRAMES:
         raise SliceError(f"video packets {video.get('nb_read_packets')} != {TOTAL_FRAMES}", 1)
     if audio.get("codec_name") != "aac":
         raise SliceError("no aac audio stream", 1)
-    if abs(float(audio.get("duration", 0)) - EXCERPT_DUR) > 0.05:
+    if not abs(_finite(audio.get("duration"), "audio duration") - EXCERPT_DUR) <= 0.05:
         raise SliceError(f"audio duration {audio.get('duration')} != {EXCERPT_DUR}", 1)
 
 
@@ -321,11 +380,12 @@ def probe_mp4(runner, mp4: Path, cwd: Path | None = None) -> dict:
 
 
 def frame_listing(shots: list[Shot], shot_dir, base: Path) -> list[str]:
-    """Ordered frame paths (shot order, then frame number), POSIX-relative to ``base``."""
+    """Ordered frame paths (shot order, then frame number), POSIX-relative to ``base``. Built only
+    from ``find_frames`` output, so every entry is a validated canonical regular file."""
     out = []
     for s in shots:
         for _, p in sorted(find_frames(shot_dir(s)).items()):
-            out.append(Path(os.path.relpath(p.resolve(), base.resolve())).as_posix())
+            out.append(Path(os.path.relpath(os.path.abspath(p), os.path.abspath(base))).as_posix())
     return out
 
 
@@ -345,13 +405,18 @@ def mux(runner, shots: list[Shot], shot_dir, wav: Path, out_mp4: Path, listing: 
     rels = frame_listing(shots, shot_dir, base)
     lines = []
     for rel in rels:
+        parts = Path(rel).parts
+        if (os.path.isabs(rel) or ".." in parts or not _FRAME_NAME_RE.fullmatch(parts[-1])
+                or "'" in rel or "\n" in rel):  # fmt: skip
+            # ffmpeg runs with ``-safe 1``: the listing must sit above every frame it names
+            raise SliceError(f"frame path {rel!r} is not a contained canonical path", 1)
         lines += [f"file '{rel}'", f"duration {1 / 30:.8f}"]
     listing.write_text("\n".join(lines) + "\n")
 
     def rel_to(p: Path) -> str:
-        return Path(os.path.relpath(Path(p).resolve(), base.resolve())).as_posix()
+        return Path(os.path.relpath(os.path.abspath(p), os.path.abspath(base))).as_posix()
 
-    res = _run(runner, ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i",
+    res = _run(runner, ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "1", "-i",
                         listing.name, "-i", rel_to(wav), "-vf", "setpts=N/(30*TB)",
                         "-fps_mode", "cfr", "-r", 30, "-frames:v", TOTAL_FRAMES,
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
@@ -394,26 +459,43 @@ def locked_requirements(lock: Path, names=QA_LOCKED_PACKAGES) -> str:
 
 def ensure_qa_deps(runner, deps_dir: Path | None = None, lock: Path | None = None) -> dict | None:
     """The QA CLIs load the scene through pydantic, which the media-run worker venvs lack.
-    Installs the uv.lock-pinned, hash-verified set (no deps resolution, wheels only) once per
-    lock digest. Returns the child env (PYTHONPATH -> the target dir) or None when importable."""
+    ALWAYS uses the uv.lock-pinned, hash-verified set (no deps resolution, wheels only): an
+    ambient pydantic is never trusted and a missing lock fails closed. The cache directory is
+    keyed by lock digest AND interpreter ABI; an install is staged in a sibling directory and
+    published with one atomic rename, so the live import directory never holds a partial install.
+    Returns the child env (PYTHONPATH -> the published dir)."""
     _require_worker()
-    if importlib.util.find_spec("pydantic") is not None:
-        return None
     reqs = locked_requirements(lock if lock is not None else Path.cwd() / QA_LOCK_REL)
     digest = hashlib.sha256(reqs.encode()).hexdigest()
-    deps_dir = deps_dir if deps_dir is not None else QA_DEPS_ROOT / digest[:16]
+    abi = f"{sys.implementation.cache_tag}-{sys.platform}-{sysconfig.get_platform()}"
+    key = hashlib.sha256(f"{digest}\0{abi}".encode()).hexdigest()
+    deps_dir = deps_dir if deps_dir is not None else QA_DEPS_ROOT / key[:16]
     marker = deps_dir / ".lock-digest"
     if not ((deps_dir / "pydantic").is_dir() and marker.is_file()
-            and marker.read_text() == digest):  # fmt: skip
-        reqfile = Path(tempfile.mkdtemp(prefix="qa-reqs-")) / "requirements.txt"
-        reqfile.write_text(reqs)
-        res = _run(runner, [sys.executable, "-m", "pip", "install", "--quiet", "--require-hashes",
-                            "--no-deps", "--only-binary=:all:", "--upgrade", "--target", deps_dir,
-                            "-r", reqfile])  # fmt: skip
-        if res.returncode != 0:
-            raise SliceError(f"QA dependency install failed: {res.stderr}", 2)
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(digest)
+            and marker.read_text() == key):  # fmt: skip
+        deps_dir.parent.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix=f".{deps_dir.name}.stage-", dir=deps_dir.parent))
+        try:
+            reqfile = stage / "requirements.txt"
+            reqfile.write_text(reqs)
+            target = stage / "site"
+            res = _run(runner, [sys.executable, "-m", "pip", "install", "--quiet",
+                                "--require-hashes", "--no-deps", "--only-binary=:all:",
+                                "--target", target, "-r", reqfile])  # fmt: skip
+            if res.returncode != 0:
+                raise SliceError(f"QA dependency install failed: {res.stderr}", 2)
+            if not (target / "pydantic").is_dir():
+                raise SliceError("QA dependency install produced no pydantic", 2)
+            (target / ".lock-digest").write_text(key)
+            if deps_dir.exists():  # stale/partial published dir: replace it
+                shutil.rmtree(deps_dir)
+            try:
+                target.rename(deps_dir)  # atomic publish (same filesystem)
+            except OSError:
+                if not (marker.is_file() and marker.read_text() == key):  # lost race => fine
+                    raise
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
     old = os.environ.get("PYTHONPATH")
     return {**os.environ, "PYTHONPATH": f"{deps_dir}{os.pathsep}{old}" if old else str(deps_dir)}
 
@@ -458,6 +540,7 @@ def write_plan(scene: Scene, shots: list[Shot], repo: Path) -> Path:
         "meta": {"fps": fps, "frames": TOTAL_FRAMES, "scene": SCENE_REL},
         "shots": [
             {
+                "base": s.base,
                 "index": s.index,
                 "beat_id": s.beat_id,
                 "setup_id": s.setup_id,
@@ -486,7 +569,11 @@ def load_plan(path: Path) -> tuple[list[Shot], dict, list[dict]]:
     try:
         plan = json.loads(Path(path).read_text())
         shots = [Shot(d["index"], d["beat_id"], d["setup_id"], d["t_start"], d["frames"],
-                      d["cam"], d["tone"]) for d in plan["shots"]]  # fmt: skip
+                      d["cam"], d["tone"], d["base"]) for d in plan["shots"]]  # fmt: skip
+        for s in shots:  # the plan is staged input: keep shot dirs inside the shots tree
+            rel = _safe_rel(s.base, "plan shot base")
+            if rel.parts[:3] != Path(SHOTS_REL).parts:
+                raise SliceError(f"plan shot base {s.base!r} is outside {SHOTS_REL}", 2)
         return shots, plan["meta"], plan["captions"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise SliceError(f"unreadable worker plan {path}: {exc!r}", 2) from exc
@@ -541,14 +628,33 @@ def _sha256_file(path: Path) -> str:
 
 
 # ---- control side: route every heavy step through media-run -------------------------------------
-def _remote_lab_path(local: Path) -> str:
+def _lab_rel(local: Path) -> str:
+    """Lab-relative POSIX path of ``local`` (the same relative path exists on every worker)."""
     try:
         rel = Path(local).resolve().relative_to(LAB_ROOT.resolve())
     except ValueError:
         raise SliceError(
-            f"{local} is not under {LAB_ROOT}; cannot map it to a remote path", 2
-        ) from None
-    return f"{REMOTE_LAB}/{rel.as_posix()}"
+            f"{local} is not under the lab root {LAB_ROOT} (set SLATE_LAB_ROOT); "
+            "cannot map it to a remote path", 2
+        ) from None  # fmt: skip
+    return rel.as_posix()
+
+
+def _safe_rel(rel: str, what: str) -> Path:
+    p = Path(rel)
+    if not rel or p.is_absolute() or ".." in p.parts:
+        raise SliceError(f"{what} must be a plain relative path, got {rel!r}", 2)
+    return p
+
+
+def _worker_lab_root(repo_rel: str, cwd: Path | None = None) -> Path:
+    """Worker side: the lab root is cwd with the repo's lab-relative suffix stripped."""
+    cwd = (cwd or Path.cwd()).resolve()
+    rel = _safe_rel(repo_rel, "--repo-rel")
+    n = len(rel.parts)
+    if n == 0 or tuple(cwd.parts[-n:]) != rel.parts:
+        raise SliceError(f"worker cwd {cwd} does not end with the repo path {repo_rel!r}", 2)
+    return Path(*cwd.parts[:-n])
 
 
 def _offbox(runner, host: str, repo: Path, what: str, *, sync: list[str], pull_ok: list[str],
@@ -598,39 +704,88 @@ def _load_result(local: Path, host: str, run_id: str, started: float, what: str)
     return data
 
 
-def remote_audio_check(runner, pilot: Path, repo: Path, run_id: str) -> str:
+def remote_audio_check(runner, pilot: Path, repo: Path, run_id: str) -> dict:
     """Stage the pilot WAV (an ignored ``renders/`` path) and the trimmed WAV on skavenblight and
     compare PCM there."""
     started = time.time()
-    src_remote = f"{_remote_lab_path(pilot)}/{PILOT_WAV_REL}"
+    pilot_rel = _lab_rel(pilot)
     _offbox(runner, QA_HOST, pilot, "pilot WAV staging", sync=[PILOT_WAV_REL], pull_ok=[],
             cmd=["test", "-s", PILOT_WAV_REL])  # fmt: skip
     local = repo / OFFBOX_REL / "audio"
     _fresh_dir(local)
     _offbox(runner, QA_HOST, repo, "audio check", sync=["slate_stage", WAV_REL],
             pull_ok=[f"{OFFBOX_REL}/audio"],
-            cmd=_worker_cmd("audio", QA_HOST, run_id, "--src-wav", src_remote))  # fmt: skip
+            cmd=_worker_cmd("audio", QA_HOST, run_id,
+                            "--src-wav-rel", f"{pilot_rel}/{PILOT_WAV_REL}",
+                            "--repo-rel", _lab_rel(repo)))  # fmt: skip
     data = _load_result(local, QA_HOST, run_id, started, "audio check")
-    if not re.fullmatch(r"[0-9a-f]{64}", str(data.get("wav_pcm_sha256", ""))):
-        raise SliceError("audio check: no wav_pcm_sha256 in result", 1)
-    return data["wav_pcm_sha256"]
+    return _check_wav_info(data.get("wav"), "audio check")
+
+
+def _check_wav_info(wav, what: str) -> dict:
+    keys = {"rate", "channels", "sampwidth", "samples", "pcm_sha256"}
+    if not isinstance(wav, dict) or set(wav) != keys:
+        raise SliceError(f"{what}: malformed WAV manifest", 1)
+    if not re.fullmatch(r"[0-9a-f]{64}", str(wav["pcm_sha256"])):
+        raise SliceError(f"{what}: no wav pcm_sha256 in result", 1)
+    if not all(isinstance(wav[k], int) and not isinstance(wav[k], bool) and wav[k] > 0
+               for k in keys - {"pcm_sha256"}):  # fmt: skip
+        raise SliceError(f"{what}: WAV format fields must be positive integers", 1)
+    if wav["rate"] != WAV_RATE or wav["samples"] != round(EXCERPT_DUR * WAV_RATE):
+        raise SliceError(f"{what}: WAV is {wav['rate']} Hz x {wav['samples']} samples", 1)
+    return wav
+
+
+def build_manifest(shots: list[Shot], shot_dir, repo: Path, run_id: str, wav: dict) -> dict:
+    """The one immutable input manifest every later stage must reproduce byte for byte."""
+    return {"run_id": run_id, "wav": wav, "frame_count": TOTAL_FRAMES,
+            "frames_digest": frames_digest(shots, shot_dir, repo)}  # fmt: skip
+
+
+def stage_manifest(repo: Path, manifest: dict) -> str:
+    path = repo / MANIFEST_REL
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    return _sha256_file(path)
+
+
+def load_manifest(repo: Path, expect_sha: str) -> dict:
+    """Worker side: the staged manifest must hash to the value given on the command line."""
+    path = repo / MANIFEST_REL
+    try:
+        got = _sha256_file(path)
+        if got != expect_sha:
+            raise SliceError(f"input manifest sha256 {got} != expected {expect_sha}", 1)
+        return json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise SliceError(f"unreadable input manifest {path}: {exc!r}", 2) from exc
+
+
+def _bound(data: dict, manifest: dict, msha: str, what: str) -> None:
+    """A stage result must echo the exact manifest it was run against."""
+    if data.get("manifest_sha256") != msha:
+        raise SliceError(f"{what}: result is not bound to this run's input manifest", 1)
+    if data.get("frames_digest") != manifest["frames_digest"]:
+        raise SliceError(f"{what}: staged frames differ from the manifest", 1)
+    if data.get("wav_pcm_sha256") != manifest["wav"]["pcm_sha256"]:
+        raise SliceError(f"{what}: staged WAV PCM differs from the manifest", 1)
 
 
 def remote_mux(runner, host: str, shots: list[Shot], repo: Path, out: Path, run_id: str,
-               scene: Scene) -> dict:  # fmt: skip
+               scene: Scene, manifest: dict) -> dict:  # fmt: skip
     """ffmpeg concat+mux, ffprobe and the contact sheet on ``host``; pulled only on success."""
     started = time.time()
     write_plan(scene, shots, repo)
+    msha = stage_manifest(repo, manifest)
     shot_dir = lambda s: repo / s.rel_dir  # noqa: E731
     local = repo / OFFBOX_REL / "mux"
     _fresh_dir(local)
-    want_frames = frame_listing(shots, shot_dir, local)
-    want_digest = frames_digest(shots, shot_dir, repo)
-    _offbox(runner, host, repo, "mux/sheet", sync=[*WORKER_SYNC, SHOTS_REL, WAV_REL],
-            pull_ok=[f"{OFFBOX_REL}/mux"], cmd=_worker_cmd("mux", host, run_id))  # fmt: skip
+    want_frames = frame_listing(shots, shot_dir, repo / LISTING_DIR_REL)
+    _offbox(runner, host, repo, "mux/sheet", sync=[*WORKER_SYNC, shots[0].base, WAV_REL],
+            pull_ok=[f"{OFFBOX_REL}/mux"],
+            cmd=_worker_cmd("mux", host, run_id, "--manifest-sha256", msha))  # fmt: skip
     data = _load_result(local, host, run_id, started, "mux/sheet")
-    if data.get("frames_digest") != want_digest:
-        raise SliceError("mux/sheet: staged frames differ from the pulled shots", 1)
+    _bound(data, manifest, msha, "mux/sheet")
     if data.get("frame_listing") != want_frames or len(want_frames) != TOTAL_FRAMES:
         raise SliceError("mux/sheet: remote frame order/count differs from the local shots", 1)
     mp4, sheet, listing = (local / n for n in ("ep09_s02_excerpt.mp4", "contact_sheet.png",
@@ -642,27 +797,42 @@ def remote_mux(runner, host: str, shots: list[Shot], repo: Path, out: Path, run_
         raise SliceError("mux/sheet: pulled mp4 does not match the remote hash", 1)
     if _sha256_file(sheet) != data.get("sheet_sha256"):
         raise SliceError("mux/sheet: pulled contact sheet does not match the remote hash", 1)
+    if _sha256_file(listing) != data.get("listing_sha256"):
+        raise SliceError("mux/sheet: pulled frames.txt does not match the remote hash", 1)
     verify_probe(data.get("probe") or {})
     out.mkdir(parents=True, exist_ok=True)
-    for f in (mp4, sheet, listing):
+    for f in (mp4, sheet):
         shutil.copy2(f, out / f.name)
+    publish_listing(shots, shot_dir, out, out / "frames.txt")
     return data
 
 
+def publish_listing(shots: list[Shot], shot_dir, out: Path, dest: Path) -> list[str]:
+    """Regenerate the published frame list relative to its OWN location (the pulled copy's paths
+    are relative to the worker's directory) and require every entry to exist."""
+    rels = frame_listing(shots, shot_dir, dest.parent)
+    missing = [r for r in rels if not (dest.parent / r).is_file()]
+    if missing or len(rels) != TOTAL_FRAMES:
+        raise SliceError(f"published frames.txt: {len(missing)} of {len(rels)} entries missing", 1)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text("\n".join(f"file '{r}'\nduration {1 / 30:.8f}" for r in rels) + "\n")
+    return rels
+
+
 def remote_qa(runner, shots: list[Shot], repo: Path, run_id: str,
-              scene: Scene) -> tuple[dict, dict]:  # fmt: skip
+              scene: Scene, manifest: dict) -> tuple[dict, dict]:  # fmt: skip
     """qa.sync and the per-shot gates on skavenblight over explicitly staged shots."""
     started = time.time()
     write_plan(scene, shots, repo)
-    shot_dir = lambda s: repo / s.rel_dir  # noqa: E731
+    msha = stage_manifest(repo, manifest)
     local = repo / OFFBOX_REL / "qa"
     _fresh_dir(local)
-    digest = frames_digest(shots, shot_dir, repo)
-    _offbox(runner, QA_HOST, repo, "qa gates", sync=[*QA_SYNC_FILES, PLAN_REL, SHOTS_REL],
-            pull_ok=[f"{OFFBOX_REL}/qa"], cmd=_worker_cmd("qa", QA_HOST, run_id))  # fmt: skip
+    _offbox(runner, QA_HOST, repo, "qa gates",
+            sync=[*QA_SYNC_FILES, PLAN_REL, MANIFEST_REL, shots[0].base, WAV_REL],
+            pull_ok=[f"{OFFBOX_REL}/qa"],
+            cmd=_worker_cmd("qa", QA_HOST, run_id, "--manifest-sha256", msha))  # fmt: skip
     data = _load_result(local, QA_HOST, run_id, started, "qa gates")
-    if data.get("frames_digest") != digest:
-        raise SliceError("qa gates: staged frames differ from the pulled shots", 1)
+    _bound(data, manifest, msha, "qa gates")
     sync, gates = data.get("sync"), data.get("gates")
     if not isinstance(sync, dict) or not isinstance(gates, dict):
         raise SliceError("qa gates: malformed result", 1)
@@ -698,7 +868,9 @@ def worker_main(argv=None, runner=_real_runner) -> int:
     p.add_argument("--worker", required=True, choices=["audio", "mux", "qa"])
     p.add_argument("--expect-host", required=True)
     p.add_argument("--run-id", required=True)
-    p.add_argument("--src-wav", default=None)
+    p.add_argument("--src-wav-rel", default=None, help="lab-relative pilot WAV (audio worker)")
+    p.add_argument("--repo-rel", default=None, help="lab-relative repo path (audio worker)")
+    p.add_argument("--manifest-sha256", default=None, help="input manifest hash (mux/qa)")
     args = p.parse_args(argv)
     try:
         host = _require_worker(args.expect_host)
@@ -708,35 +880,52 @@ def worker_main(argv=None, runner=_real_runner) -> int:
         outdir.mkdir(parents=True)
         base = {"run_id": args.run_id, "host": host, "worker": args.worker}
         if args.worker == "audio":
-            if not args.src_wav:
-                raise SliceError("--src-wav required", 2)
-            sha = verify_wav_slice(Path(args.src_wav), repo / WAV_REL)
-            _write_result(outdir, {**base, "wav_pcm_sha256": sha})
+            if not args.src_wav_rel or not args.repo_rel:
+                raise SliceError("--src-wav-rel and --repo-rel required", 2)
+            src = _worker_lab_root(args.repo_rel, repo) / _safe_rel(
+                args.src_wav_rel, "--src-wav-rel"
+            )
+            wav = verify_wav_slice_manifest(src, repo / WAV_REL)
+            _write_result(outdir, {**base, "wav": wav})
             return 0
+        if not args.manifest_sha256:
+            raise SliceError("--manifest-sha256 required", 2)
+        manifest = load_manifest(repo, args.manifest_sha256)
         shots, _meta, captions = load_plan(repo / PLAN_REL)
 
         def shot_dir(s: Shot) -> Path:
             return repo / s.rel_dir
 
+        # every stage re-derives its inputs and must match the one immutable manifest
+        wav = wav_manifest(repo / WAV_REL)
+        if wav != manifest.get("wav"):
+            raise SliceError(f"staged WAV {wav} differs from the input manifest", 1)
         check_frame_total(shots, shot_dir)
         digest = frames_digest(shots, shot_dir, repo)
+        if digest != manifest.get("frames_digest"):
+            raise SliceError("staged frames differ from the input manifest", 1)
+        bound = {"manifest_sha256": args.manifest_sha256, "frames_digest": digest,
+                 "wav_pcm_sha256": wav["pcm_sha256"]}  # fmt: skip
         if args.worker == "qa":
             if host != QA_HOST:
                 raise SliceError(f"qa runs on {QA_HOST}, not {host}", 2)
             qa_env = ensure_qa_deps(runner)
             sync = run_sync_gate(runner, repo, env=qa_env)
             gates = run_shot_gates(runner, shots, shot_dir, repo, env=qa_env)
-            _write_result(outdir, {**base, "frames_digest": digest, "sync": sync, "gates": gates})
+            _write_result(outdir, {**base, **bound, "sync": sync, "gates": gates})
             return 0
         if host not in MUX_HOSTS:
             raise SliceError(f"mux/sheet runs on {MUX_HOSTS}, not {host}", 2)
         mp4, listing = outdir / "ep09_s02_excerpt.mp4", outdir / "frames.txt"
-        rels = mux(runner, shots, shot_dir, repo / WAV_REL, mp4, listing)
+        concat = repo / LISTING_DIR_REL / "frames.txt"  # above the shots: ffmpeg runs -safe 1
+        concat.parent.mkdir(parents=True, exist_ok=True)
+        rels = mux(runner, shots, shot_dir, repo / WAV_REL, mp4, concat)
+        shutil.copyfile(concat, listing)
         probe = probe_mp4(runner, Path(mp4.name), cwd=outdir)
         verify_probe(probe)
         sheet = build_slice_contact_sheet(captions, {s.index: shot_dir(s) for s in shots},
                                           outdir / "contact_sheet.png")  # fmt: skip
-        _write_result(outdir, {**base, "frames_digest": digest, "frame_listing": rels,
+        _write_result(outdir, {**base, **bound, "frame_listing": rels,
                                "probe": probe, "mp4_sha256": _sha256_file(mp4),
                                "sheet_sha256": _sha256_file(sheet),
                                "listing_sha256": _sha256_file(listing)})  # fmt: skip
@@ -753,7 +942,7 @@ def main(argv=None, runner=_real_runner) -> int:
     p.add_argument("--profile", default="show")
     p.add_argument("--out", type=Path, default=Path("out/slice"))
     p.add_argument("--repo", type=Path, default=Path.cwd())
-    p.add_argument("--pilot", type=Path, default=Path.home() / "lab/youtube-pilot")
+    p.add_argument("--pilot", type=Path, default=LAB_ROOT / "youtube-pilot")
     p.add_argument("--pil-metrics", type=Path, default=None, help="skip the PIL run (dev/tests)")
     p.add_argument("--mux-host", default=None, help="mbp or gaming (default: first of --hosts)")
     args = p.parse_args(argv)
@@ -764,9 +953,11 @@ def main(argv=None, runner=_real_runner) -> int:
     try:
         from slate_stage.validate import load_scene  # control host only (needs pydantic)
 
-        scene, errors = load_scene(
-            repo / args.scene if not args.scene.is_absolute() else args.scene
-        )
+        scene_path = repo / args.scene if not args.scene.is_absolute() else args.scene
+        if scene_path.resolve() != (repo / SCENE_REL).resolve():
+            # rendering, QA, performance and cues are all pinned to the EP09 excerpt files
+            raise SliceError(f"unsupported scene {args.scene}: only {SCENE_REL} can be sliced", 2)
+        scene, errors = load_scene(scene_path)
         if errors or scene is None:
             raise SliceError("scene invalid: " + "; ".join(errors), 2)
         unknown = [h for h in hosts if h not in HOST_SEC_PER_FRAME]
@@ -775,9 +966,10 @@ def main(argv=None, runner=_real_runner) -> int:
         mux_host = args.mux_host or next((h for h in hosts if h in MUX_HOSTS), None)
         if mux_host not in MUX_HOSTS:
             raise SliceError(f"--mux-host must be one of {MUX_HOSTS}, got {mux_host!r}", 2)
-        shots = plan_shots(scene)
+        shots = plan_shots(scene, run_id)
         queues = assign_lpt(shots, hosts)
-        wav_sha = remote_audio_check(runner, args.pilot, repo, run_id)
+        _fresh_dir(repo / SHOTS_REL)  # no frames from any earlier run can survive
+        wav = remote_audio_check(runner, args.pilot, repo, run_id)
         preflight_sites(runner, hosts, repo)
         t0 = time.monotonic()
         host_wall = run_pool(runner, queues, repo, args.profile)
@@ -787,16 +979,19 @@ def main(argv=None, runner=_real_runner) -> int:
             return repo / s.rel_dir
 
         check_frame_total(shots, shot_dir)
+        manifest = build_manifest(shots, shot_dir, repo, run_id, wav)
         mp4 = out / "ep09_s02_excerpt.mp4"
-        mux_data = remote_mux(runner, mux_host, shots, repo, out, run_id, scene)
-        sync, gates = remote_qa(runner, shots, repo, run_id, scene)
+        mux_data = remote_mux(runner, mux_host, shots, repo, out, run_id, scene, manifest)
+        sync, gates = remote_qa(runner, shots, repo, run_id, scene, manifest)
+        if frames_digest(shots, shot_dir, repo) != manifest["frames_digest"]:
+            raise SliceError("local frames changed after the input manifest was bound", 1)
         if args.pil_metrics:
             pil = _timing(json.loads(args.pil_metrics.read_text())["pil_wall_s"], blender_wall,
                           host_wall)  # fmt: skip
         else:
             pil = pil_retime(runner, args.pilot, blender_wall, host_wall)
         metrics = build_metrics(blender_wall, host_wall, pil, shots, gates, sync,
-                                mux_data["mp4_sha256"], wav_sha)  # fmt: skip
+                                mux_data["mp4_sha256"], wav["pcm_sha256"])  # fmt: skip
         (out / "render_metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
         failed = [k for k, v in gates.items() if any(v.values())]
         if not sync["passed"] or failed:

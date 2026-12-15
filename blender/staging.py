@@ -9,6 +9,8 @@ bpy imports are isolated so pytest can import this module without Blender.
 
 from __future__ import annotations
 
+import math
+
 try:
     import bpy
 
@@ -17,6 +19,7 @@ except ImportError:  # pragma: no cover - exercised only outside Blender
     HAS_BPY = False
     bpy = None  # type: ignore
 
+HOST_LIGHT_GAIN_MAX = 100.0
 KEY_ENERGY, KEY_COLOR, KEY_RADIUS = 25.0, (1.0, 0.72, 0.42), 0.35
 RIM_ENERGY, RIM_COLOR, RIM_RADIUS = 12.0, (0.45, 0.62, 1.0), 0.45
 
@@ -71,9 +74,19 @@ def parse_host_light_gain(text: str | None) -> tuple[float, float]:
     if len(parts) != 2:
         raise ValueError(f"host light gain must be KEY,RIM; got {text!r}")
     key, rim = float(parts[0]), float(parts[1])
-    if key <= 0 or rim <= 0:
-        raise ValueError(f"host light gains must be > 0; got {text!r}")
+    for gain in (key, rim):
+        if not math.isfinite(gain) or not 0 < gain <= HOST_LIGHT_GAIN_MAX:
+            raise ValueError(
+                f"host light gains must be finite and in (0, {HOST_LIGHT_GAIN_MAX:g}]; got {text!r}"
+            )
     return key, rim
+
+
+def check_host_light_volume(value: float) -> float:
+    """Volume-scatter factor for the host lights: finite and >= 0."""
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"host light volume must be finite and >= 0; got {value!r}")
+    return value
 
 
 def host_light_specs(
