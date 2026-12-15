@@ -290,10 +290,13 @@ def test_main_end_to_end_with_mocks(scene, tmp_path, monkeypatch):
     assert all("--site-only" in " ".join(c) for c in runner.calls[:first_render])
 
 
-def test_render_argv_passes_jaw_drive_env():
-    shot = sr.Shot(5, "b", "s", 25.166667, 397, "cam", "receipt")
-    for host in ("mbp", "gaming"):
-        flags = sr.render_argv(host, shot, Path("/repo"), "show")
+def test_jaw_drive_env_only_for_shot_4():
+    def envs(index):
+        shot = sr.Shot(index, "b", "s", 23.1, 62, "cam", "receipt")
+        flags = sr.render_argv("mbp", shot, Path("/repo"), "show")
         flags = flags[: flags.index("--")]
-        envs = [flags[i + 1] for i, f in enumerate(flags) if f == "--env"]
-        assert "SLATE_NINE_JAW_DRIVE=2.0" in envs
+        return [flags[i + 1] for i, f in enumerate(flags) if f == "--env"]
+
+    assert "SLATE_NINE_JAW_DRIVE=1.5" in envs(4)
+    for other in (1, 2, 3, 5):
+        assert not any("JAW_DRIVE" in e for e in envs(other))
