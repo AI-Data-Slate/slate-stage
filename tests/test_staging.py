@@ -31,6 +31,41 @@ def test_host_light_specs_warm_key_and_cool_rim():
     assert rim["location"] == pytest.approx((0.1, 1.2, 3.65))
 
 
+def test_host_light_specs_default_gain_and_volume_unchanged():
+    key, rim = staging.host_light_specs(_meta("right"))
+    assert key["energy"] == 25.0 and rim["energy"] == 12.0
+    assert key["volume_factor"] == 1.0 and rim["volume_factor"] == 1.0
+
+
+def test_host_light_specs_gain_scales_energy_and_volume_factor_is_set():
+    key, rim = staging.host_light_specs(
+        _meta("right"), key_gain=6.0, rim_gain=4.0, volume_factor=0.0
+    )
+    assert key["energy"] == 150.0 and rim["energy"] == 48.0
+    assert key["volume_factor"] == 0.0 and rim["volume_factor"] == 0.0
+    # positions/colours/radii are untouched by the gain
+    base_key, base_rim = staging.host_light_specs(_meta("right"))
+    for new, old in ((key, base_key), (rim, base_rim)):
+        assert new["location"] == old["location"]
+        assert new["color"] == old["color"] and new["radius"] == old["radius"]
+
+
+def test_parse_host_light_gain():
+    assert staging.parse_host_light_gain(None) == (1.0, 1.0)
+    assert staging.parse_host_light_gain("6,4") == (6.0, 4.0)
+    for bad in ("6", "a,b", "0,4", "6,-1", "6,4,2", "nan,4", "6,nan", "inf,4", "6,inf",
+                "-inf,4", "1e9,4", "6,1e9"):  # fmt: skip
+        with pytest.raises(ValueError):
+            staging.parse_host_light_gain(bad)
+
+
+def test_check_host_light_volume_rejects_nonfinite_and_negative():
+    assert staging.check_host_light_volume(0.0) == 0.0
+    for bad in (float("nan"), float("inf"), -0.5):
+        with pytest.raises(ValueError):
+            staging.check_host_light_volume(bad)
+
+
 def test_host_light_specs_mirrors_for_left_facing():
     key, rim = staging.host_light_specs(_meta("left"))
     assert key["location"][0] == pytest.approx(0.2)

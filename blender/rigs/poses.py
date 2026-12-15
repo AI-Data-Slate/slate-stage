@@ -185,6 +185,18 @@ def layered_performance_plan(
     return out
 
 
+def gltf_export_kwargs(start_frame: int) -> dict:
+    """GLB export options; offset shots crop pre-frame-0 history keys.
+
+    Easing history keys sit before the render window; the exporter's default
+    SLIDE of negative frames fails in add_slide_data on offset shots.
+    """
+    kwargs = {"export_format": "GLB", "export_animations": True}
+    if start_frame > 0:
+        kwargs["export_negative_frame"] = "CROP"
+    return kwargs
+
+
 def director_bake_and_export(
     out_dir: Path,
     scene,
@@ -251,8 +263,6 @@ def director_bake_and_export(
     baked = bake_pose_actions(repo_root)
 
     glb_path = out_dir / "scene.glb"
-    bpy.ops.export_scene.gltf(
-        filepath=str(glb_path), export_format="GLB", export_animations=True
-    )
+    bpy.ops.export_scene.gltf(filepath=str(glb_path), **gltf_export_kwargs(start_frame))
     print(f"Exported {glb_path}")
     return baked

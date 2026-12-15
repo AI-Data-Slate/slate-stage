@@ -263,6 +263,8 @@ def main():
         metavar="WxH",
         help="Override render resolution (e.g., 320x180)",
     )
+    parser.add_argument("--host-light-gain", default=None, metavar="KEY,RIM")  # default 1,1
+    parser.add_argument("--host-light-volume", type=float, default=1.0, metavar="F")
 
     # Blender passes its own flags in sys.argv; only parse args after `--`.
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
@@ -328,7 +330,10 @@ def main():
 
     setup0 = active_setup(scene, args.start)
     actor_objects = staging.build_stage_actors(scene, setup0, repo_root, create_placeholder_card)
-    staging.add_host_lights(scene, actor_objects, setup0)
+    key_gain, rim_gain = staging.parse_host_light_gain(args.host_light_gain)
+    staging.check_host_light_volume(args.host_light_volume)
+    staging.add_host_lights(scene, actor_objects, setup0, None, key_gain, rim_gain,
+                            args.host_light_volume)  # fmt: skip
 
     # The set of that setup (None: unknown set_ref or no staged art).
     if args.fast and args.profile:

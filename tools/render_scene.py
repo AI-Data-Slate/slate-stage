@@ -1,7 +1,9 @@
 """Render a set scene with the director on a render host (stdlib only).
 
     python tools/render_scene.py <host> <scene> <out> [--profile P] [--frames N] [--qa]
-        [--hide-cast] [--bare-set] [--timing] [--ensure-site]
+        [--hide-cast] [--bare-set] [--timing] [--ensure-site] [--start S] [--performance P]
+        [--resolution WxH]
+    python tools/render_scene.py <host> --site-only
 
 Runs ON the host (``media-run run --target <host> ... -- python tools/render_scene.py ...``):
 resolves Blender as ``bench/batch.py`` does, sets ``SLATE_SITE_PACKAGES=<repo>/.bsite``, runs
@@ -12,6 +14,10 @@ post hook); it cannot be combined with ``--timing``.
 
 ``--ensure-site`` builds ``.bsite/`` with the Blender install's own Python (no ``sh``, no
 ``uv``) unless it already imports ``pydantic``, ``yaml`` and ``PIL``.
+
+``--site-only`` runs just ``--ensure-site`` (no scene or out needed). ``--start``,
+``--performance`` and ``--resolution`` reach the director only when given; a relative
+``--performance`` is resolved like ``scene`` and ``out``.
 
 ``--timing`` renders one frame (into ``<out>.t1``), then ``N`` frames into ``<out>``, and writes
 ``bench/results/<host>-<scene stem>-<profile>.json`` with
@@ -74,7 +80,19 @@ def site_env(root: Path, base: dict | None = None) -> dict:
 
 
 def director_argv(
-    blender: Path, root: Path, scene: Path, out: Path, profile, frames: int, qa: bool, hide_cast
+    blender: Path,
+    root: Path,
+    scene: Path,
+    out: Path,
+    profile,
+    frames: int,
+    qa: bool,
+    hide_cast,
+    start: float | str | None = None,
+    performance: Path | None = None,
+    resolution: str | None = None,
+    host_light_gain: str | None = None,
+    host_light_volume: float | None = None,
 ) -> list[str]:
     argv = [
         str(blender),
@@ -96,6 +114,16 @@ def director_argv(
         argv.append("--qa")
     if hide_cast:
         argv.append("--hide-cast")
+    if start is not None:
+        argv += ["--start", str(start)]
+    if performance is not None:
+        argv += ["--performance", str(performance)]
+    if resolution is not None:
+        argv += ["--resolution", resolution]
+    if host_light_gain is not None:
+        argv += ["--host-light-gain", host_light_gain]
+    if host_light_volume is not None:
+        argv += ["--host-light-volume", str(host_light_volume)]
     return argv
 
 
@@ -152,8 +180,8 @@ def blender_version(runner, blender: Path) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="render_scene.py", description=__doc__)
     parser.add_argument("host", choices=HOSTS)
-    parser.add_argument("scene", type=Path)
-    parser.add_argument("out", type=Path)
+    parser.add_argument("scene", type=Path, nargs="?", default=None)
+    parser.add_argument("out", type=Path, nargs="?", default=None)
     parser.add_argument("--profile", choices=("preview", "show", "hero"), default=None)
     parser.add_argument("--frames", type=int, default=3)
     parser.add_argument("--qa", action="store_true")
@@ -161,6 +189,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bare-set", action="store_true")
     parser.add_argument("--timing", action="store_true")
     parser.add_argument("--ensure-site", action="store_true")
+    parser.add_argument("--site-only", action="store_true")
+    parser.add_argument("--start", type=float, default=None)
+    parser.add_argument("--performance", type=Path, default=None)
+    parser.add_argument("--resolution", default=None, metavar="WxH")
+    parser.add_argument("--host-light-gain", default=None, metavar="KEY,RIM")
+    parser.add_argument("--host-light-volume", type=float, default=None, metavar="F")
     return parser
 
 
@@ -170,6 +204,9 @@ def main(argv=None, runner=None, clock=time.monotonic, root: Path = ROOT) -> int
     except SystemExit as exc:
         return 2 if exc.code else 0
     runner = runner or SubprocessRunner()
+    if not args.site_only and (args.scene is None or args.out is None):
+        print("render_scene: scene and out are required unless --site-only", file=sys.stderr)
+        return 2
     if args.frames < 1 or (args.timing and args.frames < 2):
         print("render_scene: --frames must be >= 1 (>= 2 with --timing)", file=sys.stderr)
         return 2
@@ -178,9 +215,13 @@ def main(argv=None, runner=None, clock=time.monotonic, root: Path = ROOT) -> int
         return 2
     # Blender resolves relative frame paths against its own cwd (C:\ on gaming), so pass
     # absolute paths: frames must land under the repo for media-run to pull them.
+    blender = blender_binary(args.host)
+    if args.site_only:
+        return ensure_site(runner, blender, root)
     args.scene = args.scene.resolve()
     args.out = args.out.resolve()
-    blender = blender_binary(args.host)
+    if args.performance is not None:
+        args.performance = args.performance.resolve()
     if args.ensure_site:
         code = ensure_site(runner, blender, root)
         if code != 0:
@@ -192,8 +233,10 @@ def main(argv=None, runner=None, clock=time.monotonic, root: Path = ROOT) -> int
 
     def render(out: Path, frames: int) -> int:
         argv = director_argv(
-            blender, root, args.scene, out, args.profile, frames, args.qa, args.hide_cast
-        )
+            blender, root, args.scene, out, args.profile, frames, args.qa, args.hide_cast,
+            args.start, args.performance, args.resolution,
+            args.host_light_gain, args.host_light_volume,
+        )  # fmt: skip
         return runner.run(argv, env)
 
     if not args.timing:

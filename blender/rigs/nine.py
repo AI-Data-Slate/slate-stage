@@ -31,6 +31,7 @@ from __future__ import annotations
 import bisect
 import contextlib
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -58,6 +59,7 @@ except ImportError:  # pytest / non-Blender import
 NINE_FLOAT_CLEARANCE_M = 0.6
 CHANNELS = ("jaw", "optic", "hover", "tilt", "push")
 GAIN_DEFAULT = 8.0
+JAW_DRIVE_MAX = 4.0  # render-time jaw multiplier ceiling (slice uses 1.5; rig default 1.0)
 EYE_GLOW_MAX = 2.0
 EMISSION_KEY_PATH = (
     'nodes["Principled BSDF"].inputs["Emission Strength"].default_value'
@@ -116,13 +118,34 @@ def _eased_value(
     return value
 
 
+def jaw_drive_from_env() -> float:
+    """Opt-in render-time jaw openness multiplier (SLATE_NINE_JAW_DRIVE); 1.0 = rig default.
+
+    The aired rig drives ``mouth`` from the voice envelope (``min(1, voice*1.15)``),
+    which sits near full on loud syllables; viseme levels (C=0.5, E=0.6) do not.
+    Applied to the rendered angle only; the cue channel (sync) is unchanged.
+    """
+    import os
+
+    try:
+        value = float(os.environ.get("SLATE_NINE_JAW_DRIVE", "1"))
+    except ValueError:
+        return 1.0
+    return value if math.isfinite(value) and 0 < value <= JAW_DRIVE_MAX else 1.0
+
+
 def pose_for_frame(
     plan: dict[str, list[tuple[int, float]]],
     start_frame: int,
     frame: int,
     gain: float = GAIN_DEFAULT,
+    jaw_drive: float = 1.0,
 ) -> Pose:
     """Sample the baked channel plan at a render frame (1 = start_frame)."""
+    if not math.isfinite(jaw_drive) or not 0 < jaw_drive <= JAW_DRIVE_MAX:
+        raise ValueError(
+            f"jaw_drive must be finite and in (0, {JAW_DRIVE_MAX:g}]; got {jaw_drive!r}"
+        )
     video_frame = start_frame + frame - 1
     jaw = clamp_channel("jaw", _held_value(plan.get("jaw", []), video_frame, 0.0))
     optic = clamp_channel("optic", _held_value(plan.get("optic", []), video_frame, 0.0))
@@ -139,7 +162,7 @@ def pose_for_frame(
         hover=hover,
         tilt_deg=tilt,
         push=push,
-        jaw_angle_deg=jaw_angle_deg(jaw, gain),
+        jaw_angle_deg=jaw_angle_deg(min(1.0, jaw * jaw_drive), gain),
         scroll_deg=scroll_sway_deg(tilt, hover),
     )
 
@@ -459,7 +482,29 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     jaw_png = jaw_masked_png(
         png, rig, art_dir / "R045_jaw.png", (width_px, height_px)
     )
+    teeth_png = None
+    from slate_stage.rigs.jaw_cut import jaw_cut_enabled, jaw_cut_pngs
+
+    if jaw_cut_enabled(rig):
+        # Opt-in (SLATE_NINE_JAW_CUT=1): fixed upper teeth + dark mouth fill,
+        # as in the warp rig's `cut`. Default build is unchanged.
+        from PIL import Image
+
+        with Image.open(png) as source:
+            jaw_png, teeth_png = jaw_cut_pngs(
+                source.convert("RGBA"), jaw_png, rig, art_dir
+            )
     jaw_hinge_xyz = hinge
+    if teeth_png is not None:
+        teeth = build_card(
+            f"{actor}_teeth",
+            teeth_png,
+            height_m,
+            origin_pct=feet,
+            location=(0, -0.003, 0),  # fixed, in front of the moving jaw card
+        )
+        teeth.parent = root
+        teeth.matrix_parent_inverse = root.matrix_world.inverted()
     jaw = build_card(
         f"{actor}_jaw",
         jaw_png,
@@ -608,7 +653,9 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
     hover_m_per_unit = 2.0 * placed_h / 28.0
     for video_frame in frames:
         render_frame = video_frame - start_frame + 1
-        pose = pose_for_frame(plan, start_frame, render_frame, gain=gain)
+        pose = pose_for_frame(
+            plan, start_frame, render_frame, gain=gain, jaw_drive=jaw_drive_from_env()
+        )
         # The cards lie in the XZ plane; world Y is the in-plane rotation
         # axis. Rotating about Z would yaw them edge-on (foreshortening).
         root_obj.location.z = base_z + pose.hover * hover_m_per_unit

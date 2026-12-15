@@ -139,3 +139,28 @@ def test_sheet_usage_errors(tmp_path):
     assert set_gates.main(["sheet", "--out", str(tmp_path / "s.png")]) == 2
     missing = str(tmp_path / "missing")
     assert set_gates.main(["sheet", missing, "--out", str(tmp_path / "s.png")]) == 2
+
+
+def test_camera_override_glass_tone_and_skip_flicker(tmp_path):
+    out = tmp_path / "out"
+    _write(out, flicker=False)
+    result = set_gates.analyze(
+        out, SCENE, plate=NO_PLATE, flames=_flames(tmp_path / "f.json"),
+        camera="cog_wide", glass_tone="receipt", skip_flicker=True,
+    )  # fmt: skip
+    assert result["camera"] == "cog_wide"
+    assert result["checks"]["flicker"] == {
+        "skipped": True, "passed": True, "reason": "cast visible",
+    }  # fmt: skip
+    assert result["passed"] is True
+
+
+def test_cli_camera_glass_tone_skip_flicker_flags(tmp_path, capsys):
+    out = tmp_path / "out"
+    _write(out, flicker=False)
+    base = [str(out), "--scene", str(SCENE), "--plate", str(NO_PLATE), "--json"]
+    flags = ["--camera", "cog_wide", "--glass-tone", "receipt", "--skip-flicker"]
+    assert set_gates.main([*base, *flags]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["camera"] == "cog_wide" and data["checks"]["flicker"]["reason"] == "cast visible"
+    assert set_gates.main([*base, "--glass-tone", "nope"]) == 2

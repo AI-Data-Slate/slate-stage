@@ -1,6 +1,7 @@
 """Set gates: the numeric checks of one ``--hide-cast`` set render, and a 2x2 sheet.
 
-    python -m slate_stage.qa.set_gates <out_dir> --scene <yaml> [--json]
+    python -m slate_stage.qa.set_gates <out_dir> --scene <yaml> [--camera C]
+        [--glass-tone green|receipt] [--skip-flicker] [--json]
     python -m slate_stage.qa.set_gates sheet <out_dir>... --out PNG
 
 ``<out_dir>`` holds the director's ``preview%04d.png`` frames. Checks:
@@ -59,9 +60,12 @@ def analyze(
     scene_path: Path,
     plate: Path = plate_parity.DEFAULT_PLATE,
     flames: Path = flicker.DEFAULT_FLAMES,
+    camera: str | None = None,
+    glass_tone: str = "green",
+    skip_flicker: bool = False,
 ) -> dict:
     scene = _load_scene(Path(scene_path))
-    camera = scene.setups[0].id
+    camera = camera or scene.setups[0].id
     files = flicker.frame_files(Path(out_dir))
     reasons: list[str] = []
     checks: dict[str, dict] = {}
@@ -76,7 +80,9 @@ def analyze(
         reasons.append(f"black_frame: {len(bad)} of {len(files)} frames fail ({bad[0]['frame']})")
 
     fps = float(scene.meta.fps)
-    if not any(fx.kind == "candle_flicker" for fx in scene.fx):
+    if skip_flicker:
+        checks["flicker"] = {"skipped": True, "passed": True, "reason": "cast visible"}
+    elif not any(fx.kind == "candle_flicker" for fx in scene.fx):
         checks["flicker"] = {"skipped": True, "passed": True, "reason": "no candle_flicker fx"}
     elif len(files) < flicker.MIN_FRAMES:
         checks["flicker"] = {"skipped": True, "passed": True, "reason": "too few frames"}
@@ -88,7 +94,7 @@ def analyze(
             reasons.extend(f"flicker: {r}" for r in res.get("reasons", ["failed"]))
 
     first = _open(files[0])
-    res = glass.check(first, camera)
+    res = glass.check(first, camera, glass_tone)
     checks["glass"] = res
     if not res["passed"]:
         reasons.append(
@@ -151,13 +157,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scene", required=True, type=Path)
     parser.add_argument("--plate", type=Path, default=plate_parity.DEFAULT_PLATE)
     parser.add_argument("--flames", type=Path, default=flicker.DEFAULT_FLAMES)
+    parser.add_argument("--camera", default=None)
+    parser.add_argument("--glass-tone", default="green")
+    parser.add_argument("--skip-flicker", action="store_true")
     parser.add_argument("--json", action="store_true")
     try:
         args = parser.parse_args(argv)
     except SystemExit:
         return 2
     try:
-        result = analyze(args.out_dir, args.scene, args.plate, args.flames)
+        result = analyze(
+            args.out_dir, args.scene, args.plate, args.flames,
+            args.camera, args.glass_tone, args.skip_flicker,
+        )  # fmt: skip
     except UsageError as exc:
         print(f"set_gates: {exc}", file=sys.stderr)
         return 2

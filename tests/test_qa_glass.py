@@ -111,3 +111,38 @@ def test_post_delta_cli(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["passed"] is True
     assert post_delta.main(["--on", str(off), "--off", str(off)]) == 1
     assert post_delta.main(["--on", str(on), "--off", str(tmp_path / "x.png")]) == 2
+
+
+def _receipt_glass() -> Image.Image:
+    img = _frame_with_glass((4, 16, 8))
+    draw = ImageDraw.Draw(img)
+    k = 960 / 1920
+    for i in range(5):  # bone quote lines
+        y = (260 + i * 90) * k
+        draw.rectangle((400 * k, y, 1000 * k, y + 40 * k), fill=(238, 228, 200))
+    draw.rectangle((400 * k, 230 * k, 800 * k, 250 * k), fill=(244, 182, 68))  # amber kicker
+    draw.rectangle((330 * k, 220 * k, 1070 * k, 780 * k), outline=(60, 220, 110), width=6)
+    return img
+
+
+def test_receipt_tone_accepts_emerald_glass_with_bone_and_amber_lines():
+    assert glass.check(_receipt_glass(), "cog_wide", tone="receipt")["passed"]
+
+
+def test_receipt_tone_still_rejects_dark_grey_and_magenta():
+    for colour in ((5, 20, 8), (150, 150, 150), (255, 0, 255)):
+        result = glass.check(_frame_with_glass(colour), "cog_wide", tone="receipt")
+        assert not result["passed"], colour
+
+
+def test_unknown_tone_is_usage_error():
+    with pytest.raises(UsageError):
+        glass.check(_frame_with_glass((40, 200, 70)), "cog_wide", tone="blue")
+
+
+def test_glass_cli_tone_flag(tmp_path):
+    path = tmp_path / "g.png"
+    _receipt_glass().save(path)
+    base = ["--frame", str(path), "--camera", "cog_wide"]
+    assert glass.main([*base, "--tone", "receipt"]) == 0
+    assert glass.main([*base, "--tone", "nope"]) == 2
