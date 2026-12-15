@@ -119,6 +119,8 @@ def keyframe_camera(cam, scene_model, frame_count: int, fps: int, start_s: float
     """
     if not HAS_BPY or cam is None:
         return
+    import camera_rig
+
     from slate_stage.camera_program import camera_state_at
 
     for frame in range(1, frame_count + 1):
@@ -127,32 +129,15 @@ def keyframe_camera(cam, scene_model, frame_count: int, fps: int, start_s: float
         cam.keyframe_insert(data_path="location", frame=frame)
         cam.keyframe_insert(data_path="rotation_euler", frame=frame)
         if getattr(cam, "data", None) is not None:
-            import camera_rig
-
             camera_rig.key_optics(cam, frame)
-    if getattr(cam, "data", None) is not None:
-        import camera_rig
+    cuts: set[int] = set()
+    if getattr(scene_model, "setups", None):
+        from slate_stage.transitions import hard_cut_frames
 
-        camera_rig.finish_optics(cam)
-    if not cam.animation_data or not cam.animation_data.action:
-        return
-    action = cam.animation_data.action
-    # Blender 4.4+ uses slotted actions; older versions expose .fcurves.
-    if hasattr(action, "fcurves"):
-        curves = list(action.fcurves)
-    else:
-        curves = [
-            fc
-            for layer in getattr(action, "layers", [])
-            for strip in getattr(layer, "strips", [])
-            for bag in getattr(strip, "channelbags", [])
-            for fc in getattr(bag, "fcurves", [])
-        ]
-    for fcurve in curves:
-        if fcurve.data_path not in ("location", "rotation_euler"):
-            continue  # optics curves are set by camera_rig.finish_optics
-        for key in fcurve.keyframe_points:
-            key.interpolation = "LINEAR"
+        cuts = hard_cut_frames(scene_model, start_s=start_s, frame_count=frame_count, fps=fps)
+    if getattr(cam, "data", None) is not None:
+        camera_rig.finish_optics(cam, cuts)
+    camera_rig.finish_camera_motion(cam, cuts)
 
 
 def render_frames(
@@ -357,7 +342,7 @@ def main():
     baked = director_bake_and_export(
         out_dir, scene, actor_objects, scene.meta.fps,
         start_frame, args.frames, lead_s, cues_path, perf_path, perf,
-        bool(perf_path), repo_root,
+        bool(perf_path), repo_root, start_s=args.start,
     )
     if baked:
         print(f"Baked pose Actions: {', '.join(baked)}")

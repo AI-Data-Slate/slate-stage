@@ -21,6 +21,11 @@ from pathlib import Path
 
 from slate_stage.perform.channels import CHANNEL_SPECS, clamp
 from slate_stage.rigs.poses import REST, RIG_TO_ACTOR, library_for_rig
+from slate_stage.transitions import (
+    history_flush_frames,
+    pose_mix_schedule,
+    trim_history_at_cuts,
+)
 
 try:
     import bpy
@@ -59,12 +64,21 @@ def pose_name_at(scene, actor_id: str, t_s: float, assets: Path | None = None) -
 HISTORY_FRAMES = 8
 
 
-def with_history(plan: dict, history_plan: dict, actor_id: str) -> dict:
-    """Prepend an actor's pre-window frames; rigs key only from ``start_frame``."""
+def with_history(
+    plan: dict, history_plan: dict, actor_id: str, flush_frames=()
+) -> dict:
+    """Prepend an actor's pre-window frames; rigs key only from ``start_frame``.
+
+    ``flush_frames`` (video frames of in-window cuts / explicit flushes) ride
+    along under the reserved ``_flush`` entry so a rig resets its easing at
+    every enabled boundary, not just at the window start.
+    """
     out = {ch: list(v) for ch, v in plan.items()}
     for (a, channel), values in history_plan.items():
         if a == actor_id and values:
             out[channel] = sorted(values + out.get(channel, []))
+    if flush_frames:
+        out["_flush"] = [(int(f), 0.0) for f in sorted(flush_frames)]
     return out
 
 
@@ -156,32 +170,54 @@ def layered_performance_plan(
     frame_count: int,
     fps: int,
     lead_s: float,
+    assets: Path | None = None,
+    origin_s: float | None = None,
 ) -> dict[tuple[str, str], list[tuple[int, float]]]:
-    """Group a bake plan by actor/beat and apply its pose layer."""
+    """Layer beat poses onto a bake plan with intra-shot easing and cut snaps.
+
+    The layered offset is the weighted sum over the *full* effective pose mix, so
+    an interrupted blend into a third pose keeps the offset it had reached.
+    ``origin_s`` is the scene time of performance frame 0 (see ``pose_mix_schedule``).
+    """
     rigs = {actor.id: actor.rig_ref for actor in scene.cast}
+    schedules: dict[str, dict[int, tuple[tuple[str, float], ...]]] = {}
     out: dict[tuple[str, str], list[tuple[int, float]]] = {}
     for (actor_id, channel), keys in plan.items():
         rig_ref = rigs.get(actor_id)
         if rig_ref is None or not keys:
             out[(actor_id, channel)] = list(keys)
             continue
-        # Poses are held per beat; layer in frame-sized windows so a pose can
-        # change mid-preview without re-baking the whole performance.
-        windows: dict[str, list[tuple[int, float]]] = {}
-        for frame, value in keys:
-            t_s = (start_frame + frame - start_frame) / fps - lead_s
-            pose = pose_name_at(scene, actor_id, t_s)
-            windows.setdefault(pose, []).append((frame, value))
-        channels_for_pose: dict[str, dict[str, list[tuple[int, float]]]] = {}
-        for pose, grouped in windows.items():
-            channels_for_pose[pose] = layer_plan(
-                {channel: grouped}, rig_ref, pose, start_frame, frame_count
+        library = library_for_rig(rig_ref, assets)
+        if library is None or channel in SPEECH_CHANNELS:
+            out[(actor_id, channel)] = list(keys)
+            continue
+        actor_slug = RIG_TO_ACTOR.get(rig_ref)
+        specs = CHANNEL_SPECS.get(actor_slug, {}) if actor_slug else {}
+        if channel not in specs:
+            out[(actor_id, channel)] = list(keys)
+            continue
+        rest = float(specs[channel]["rest"])
+        if actor_id not in schedules:
+            max_f = max(start_frame + frame_count - 1, max(f for f, _ in keys))
+            schedules[actor_id] = pose_mix_schedule(
+                scene, actor_id, max_f, fps, lead_s, assets, origin_s
             )
-        merged: dict[int, float] = {}
-        for grouped in channels_for_pose.values():
-            for frame, value in grouped.get(channel, []):
-                merged[frame] = value
-        out[(actor_id, channel)] = sorted(merged.items())
+        sched = schedules[actor_id]
+        layered: list[tuple[int, float]] = []
+        for frame, value in keys:
+            if not (start_frame <= frame < start_frame + frame_count):
+                layered.append((frame, float(value)))
+                continue
+            mix = sched.get(frame, ((REST, 1.0),))
+            offs = [
+                (library.offsets(p if p in library.poses else REST), w) for p, w in mix
+            ]
+            if not any(channel in off for off, _ in offs):
+                layered.append((frame, float(value)))
+                continue
+            delta = sum(w * (off.get(channel, rest) - rest) for off, w in offs)
+            layered.append((frame, clamp(channel, float(value) + delta, actor_slug)))
+        out[(actor_id, channel)] = layered
     return out
 
 
@@ -210,8 +246,15 @@ def director_bake_and_export(
     perf: object,
     baked_count: int,
     repo_root: Path,
+    start_s: float | None = None,
 ) -> list[str]:
-    """Bake layered performance, pose Actions and the GLB export in one call."""
+    """Bake layered performance, pose Actions and the GLB export in one call.
+
+    ``start_s`` is the render window's scene start. Performance frame ``f`` shows
+    scene time ``start_s + (f - start_frame) / fps`` (the camera's sampling grid),
+    so pose layering and history flushes use that origin instead of the
+    performance-frame grid. Omitted, the origin falls back to ``-lead_s``.
+    """
     import sys
 
     for entry in (str(repo_root), str(repo_root / "blender")):
@@ -228,17 +271,25 @@ def director_bake_and_export(
     if baked_count and perf is not None:
         # Sample easing history before the window so a focused preview matches
         # the same frame of a full-shot render.
+        origin_s = None if start_s is None else start_s - start_frame / fps
         h0 = max(0, start_frame - HISTORY_FRAMES)
         full = build_bake_plan(perf, h0, frame_count + start_frame - h0)
         full = layered_performance_plan(
-            full, scene, h0, frame_count + start_frame - h0, fps, lead_s
+            full, scene, h0, frame_count + start_frame - h0, fps, lead_s,
+            origin_s=origin_s,
         )
+        flushes = history_flush_frames(scene, fps, lead_s, origin_s)
         plan = {
             k: [(f, v) for f, v in keys if f >= start_frame] for k, keys in full.items()
         }
-        history_plan = {
-            k: [(f, v) for f, v in keys if f < start_frame] for k, keys in full.items()
-        }
+        history_plan = trim_history_at_cuts(
+            {k: [(f, v) for f, v in keys if f < start_frame] for k, keys in full.items()},
+            flushes,
+            start_frame,
+        )
+        window_flushes = sorted(
+            f for f in flushes if start_frame <= f < start_frame + frame_count
+        )
         proxies = proxy_plan(set(actor_objects))
         for actor_id, obj in actor_objects.items():
             actor_plan = {
@@ -252,7 +303,7 @@ def director_bake_and_export(
             rigged = bool(rig_ref) and dispatch_rig_bake(
                 obj,
                 str(rig_ref),
-                with_history(actor_plan, history_plan, actor_id),
+                with_history(actor_plan, history_plan, actor_id, window_flushes),
                 start_frame,
             )
             proxy_objs = (

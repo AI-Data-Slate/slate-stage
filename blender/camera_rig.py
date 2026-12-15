@@ -73,6 +73,7 @@ def apply_camera_state(cam, state):
 
 OPTICS_PATHS = ("lens", "shift_x", "shift_y")
 DOF_PATHS = ("dof.use_dof", "dof.aperture_fstop", "dof.focus_distance")
+TRANSFORM_PATHS = ("location", "rotation_euler")
 
 
 def _fcurves(data):
@@ -103,18 +104,42 @@ def key_optics(cam, frame: int):
         cam.data.keyframe_insert(data_path=path, frame=frame)
 
 
-def finish_optics(cam):
+def _key_frame(key) -> int:
+    co = getattr(key, "co", None)
+    if co is None:
+        return -1
+    return round(float(co[0]))
+
+
+def finish_optics(cam, hard_cut_frames=()):
     """Set interpolation once after the bake (not per frame).
 
-    Lens/shift go LINEAR, DOF channels CONSTANT. Only these data paths are
-    touched, so the object's location/rotation curves are left alone even
-    when Blender 5 puts both in one action.
+    Lens/shift go LINEAR except on outgoing hard-cut frames (CONSTANT so
+    sub-frame sampling in Blender never smears across a cut; the exported GLB
+    carries no camera, so this guarantee is Blender-only). DOF channels are
+    always CONSTANT. Only optics data paths are touched.
     """
     if not HAS_BPY or cam is None or getattr(cam, "data", None) is None:
         return
+    cuts = set(hard_cut_frames)
     for fcurve in _fcurves(cam.data):
-        mode = "CONSTANT" if fcurve.data_path in DOF_PATHS else "LINEAR"
         if fcurve.data_path not in OPTICS_PATHS + DOF_PATHS:
             continue
+        is_dof = fcurve.data_path in DOF_PATHS
         for key in fcurve.keyframe_points:
-            key.interpolation = mode
+            if is_dof or _key_frame(key) in cuts:
+                key.interpolation = "CONSTANT"
+            else:
+                key.interpolation = "LINEAR"
+
+
+def finish_camera_motion(cam, hard_cut_frames=()):
+    """Set location/rotation interpolation: CONSTANT on hard cuts, LINEAR elsewhere."""
+    if not HAS_BPY or cam is None:
+        return
+    cuts = set(hard_cut_frames)
+    for fcurve in _fcurves(cam):
+        if fcurve.data_path not in TRANSFORM_PATHS:
+            continue
+        for key in fcurve.keyframe_points:
+            key.interpolation = "CONSTANT" if _key_frame(key) in cuts else "LINEAR"

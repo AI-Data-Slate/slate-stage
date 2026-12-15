@@ -90,6 +90,9 @@ PUSH_EASE_FRAMES = 8
 EASED_JUMPS = {"hover": (6, 0.15), "tilt": (4, 1.0), "push": (PUSH_EASE_FRAMES, 0.01)}
 # Pre-window frames needed to reproduce eased poses at a window boundary.
 BAKE_HISTORY_FRAMES = max(e for e, _ in EASED_JUMPS.values())
+# Reserved plan entry: ``[(video_frame, 0.0), ...]`` frames where easing history
+# is flushed (hard cuts / flush_rig_history). Not a channel; never keyed.
+FLUSH_KEY = "_flush"
 
 
 def _eased_value(
@@ -98,6 +101,7 @@ def _eased_value(
     rest: float,
     ease: int,
     jump: float,
+    flush_at: int | None = None,
 ) -> float:
     """Held value with sudden steps (> `jump`) ramped over `ease` frames.
 
@@ -110,7 +114,12 @@ def _eased_value(
     if not keys:
         return value
     first = keys[0][0]
-    for j in range(max(video_frame - ease + 1, first + 1), video_frame + 1):
+    lo = max(video_frame - ease + 1, first + 1)
+    if flush_at is not None:
+        # A flush frame is the first frame of a new shot: steps at or before it
+        # belong to the previous shot and must not re-ease into this one.
+        lo = max(lo, flush_at + 1)
+    for j in range(lo, video_frame + 1):
         delta = _held_value(keys, j, rest) - _held_value(keys, j - 1, rest)
         if abs(delta) > jump:
             u = (video_frame - j + 1) / ease
@@ -149,9 +158,13 @@ def pose_for_frame(
     video_frame = start_frame + frame - 1
     jaw = clamp_channel("jaw", _held_value(plan.get("jaw", []), video_frame, 0.0))
     optic = clamp_channel("optic", _held_value(plan.get("optic", []), video_frame, 0.0))
+    flush_at = max(
+        (f for f, _ in plan.get(FLUSH_KEY, []) if f <= video_frame), default=None
+    )
+
     def eased(name: str, rest: float) -> float:
         ease, jump = EASED_JUMPS[name]
-        return _eased_value(plan.get(name, []), video_frame, rest, ease, jump)
+        return _eased_value(plan.get(name, []), video_frame, rest, ease, jump, flush_at)
 
     hover = clamp_channel("hover", eased("hover", 0.0))
     tilt = clamp_channel("tilt", eased("tilt", 0.0))
@@ -628,7 +641,15 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
     # ops_perform.build_bake_plan. Do NOT add start_frame again here: render
     # frame 1 samples video frame start_frame (SS-PERF frame mapping).
     # Frames before start_frame are easing history only: sampled, never keyed.
-    frames = sorted({f for keys in plan.values() for f, _ in keys if f >= start_frame})
+    frames = sorted(
+        {
+            f
+            for ch, keys in plan.items()
+            if ch != FLUSH_KEY
+            for f, _ in keys
+            if f >= start_frame
+        }
+    )
     # hover is an offset from the placed height, not an absolute world Z:
     # overwriting location.z dropped Nine to the floor in staged scenes.
     base_z = root_obj.get("nine_base_z")

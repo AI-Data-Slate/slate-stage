@@ -122,6 +122,46 @@ class ActorAction(BaseModel):
     gesture: str | None = Field(default=None, description="Gesture library reference")
 
 
+class BeatTransition(BaseModel):
+    """How a beat enters from the preceding beat (optional; inferred if omitted)."""
+
+    cut_type: Literal["hard_cut", "match_cut", "hold", "camera_move"] = Field(
+        default="hard_cut",
+        description="Boundary type on beat entry; 'hold' keeps the prior setup with pose easing",
+    )
+    pose_ease_frames: int = Field(
+        default=6,
+        ge=0,
+        le=30,
+        description=(
+            "Frames to ease non-speech pose offsets on intra-shot transitions; ignored on hard cuts"
+        ),
+    )
+    flush_rig_history: bool | None = Field(
+        default=None,
+        description=(
+            "Override cut-time history flush (default: True on hard/match cut, False on hold/move)"
+        ),
+    )
+    entry_pose: str | None = Field(
+        default=None,
+        description="Optional explicit starting pose override before easing into actions.pose",
+    )
+    allow_axis_cross: bool = Field(
+        default=False,
+        description=(
+            "Explicit opt-in when this cut intentionally reverses L/R screen order (180-deg cross)"
+        ),
+    )
+    expect_lighting_shift: bool = Field(
+        default=False,
+        description=(
+            "Allow intentional luma/white-balance step on this beat "
+            "(auto-allowed when setup glass_ref changes)"
+        ),
+    )
+
+
 class Beat(BaseModel):
     """A timed beat with actor actions."""
 
@@ -133,6 +173,10 @@ class Beat(BaseModel):
     cue_ref: str | None = Field(default=None, description="Optional audio cue reference")
     setup_id: str | None = Field(
         default=None, description="Setup this beat cuts to; null uses the actor's setup_id"
+    )
+    transition: BeatTransition | None = Field(
+        default=None,
+        description="Optional shot-entry transition contract; inferred from setup changes if null",
     )
 
     @model_validator(mode="after")

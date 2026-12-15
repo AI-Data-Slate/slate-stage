@@ -72,7 +72,19 @@ move until it ends and from the target setup afterwards (`camera_program.active_
 | `actor_id` | string | Actor performing this beat (must exist in `cast`) |
 | `actions` | object | See below |
 | `cue_ref` | string \| null (default null) | Audio cue reference |
-| `setup_id` | string \| null (default null) | Setup the camera cuts to for this beat; null uses the acting cast member's `setup_id`. Must exist in `setups` |
+| `setup_id` | string | null (default null) | Setup the camera cuts to for this beat; null uses the acting cast member's `setup_id`. Must exist in `setups` |
+| `transition` | object | null (default null) | Optional shot-entry transition contract (see below); inferred from setup changes when omitted |
+
+`transition` fields (all optional; when omitted, a setup change infers `hard_cut` with rig-history flush and `pose_ease_frames=0`, while staying on the same setup infers `hold` with `pose_ease_frames=6`):
+
+| Field | Type | Description |
+|---|---|---|
+| `cut_type` | `hard_cut` \| `match_cut` \| `hold` \| `camera_move` | Boundary type on beat entry (default `hard_cut`) |
+| `pose_ease_frames` | integer `0..30` (default `6`) | Frames to smoothstep non-speech pose offsets on intra-shot transitions; ignored on hard cuts unless `entry_pose` is set |
+| `flush_rig_history` | boolean \| null (default `null`) | Override cut-time rig-easing history flush (`null` flushes on `hard_cut`/`match_cut`, keeps history on `hold`/`camera_move`) |
+| `entry_pose` | string \| null (default `null`) | Explicit starting pose before easing into `actions.pose`; validated against the actor's pose library |
+| `allow_axis_cross` | boolean (default `false`) | Explicit opt-in when a hard cut intentionally flips left/right screen order (180° rule) |
+| `expect_lighting_shift` | boolean (default `false`) | Allow intentional luma/white-balance change across a hold boundary (auto-allowed when `glass_ref` changes) |
 
 `actions` fields (all optional):
 
@@ -138,6 +150,11 @@ JSON Schema:
 - `look_at` references an existing actor.
 - Every `Beat.setup_id` exists in `setups`; every `cast_marks` key is a cast actor and its
   `rig_variant` exists in that rig's manifest `variants`.
+- Unique `Beat.id` values and minimum 2-frame beat duration (prevents 1-frame flash slivers).
+- `transition.cut_type: hard_cut` does not fall strictly inside an active `camera_moves` range,
+  and `transition.entry_pose` exists in the actor's pose library.
+- 180° screen-space L/R continuity across cuts for beats declaring `transition:` (or all cuts
+  with `--strict-continuity`) unless `transition.allow_axis_cross: true`.
 
 Exit code 0 on success, 1 with readable errors otherwise.
 

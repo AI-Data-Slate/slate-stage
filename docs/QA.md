@@ -144,4 +144,37 @@ rendered with the hooks on (candles, lit glass) is checked with
 Known non-goal: rig cards are Principled without emission and the set adds no key light, so
 hosts read dark inside the set under EEVEE (fixed with the parity work in `SS-SLICE`).
 
+## Temporal Transition QA (`qa.transitions`) and Cut-Pair Sheet
+
+Deterministic temporal checks on rendered `preview*.png` sequences (no vision model required):
+
+```sh
+uv run python -m slate_stage.qa.transitions scenes/ep09_s02_excerpt.yaml out/   [--start 0.0] [--cut-tolerance-frames 1] [--freeze-frames 45] [--cues cues.json] [--check-axis] [--json]
+```
+
+Exit codes: `0` pass, `1` fail, `2` input/usage error. Checks:
+
+- `cut_timing`: every scheduled hard cut inside the rendered window has a real frame-to-frame
+  visual discontinuity (`1 - SSIM >= 0.15`) within `±1` frame of `Beat.t_start`.
+- `flash_frame`: catches isolated 1-frame glitches where `SSIM(f-1, f)` and `SSIM(f, f+1)` drop
+  below `0.75` while `SSIM(f-1, f+1) >= 0.92`.
+- `unexpected_cut`: flags unscheduled hard discontinuities (`1 - SSIM >= 0.35`) outside scheduled
+  beat boundaries and `camera_moves` endpoints.
+- `abnormal_freeze`: flags `>= N` consecutive frozen frame steps (`MAD < 0.2`) inside active
+  `camera_moves` or speech intervals (when `--cues` is supplied).
+- `lighting_drift`: across `hold` (same-setup) boundaries without `expect_lighting_shift` or a
+  `glass_ref` change, checks mean luma jump (`<= 12%`) and R/B white-balance shift (`<= 10%`).
+- `screen_axis`: enforces 180° screen-space L/R continuity on beats with explicit `transition:`
+  blocks (or all cuts with `--check-axis`).
+
+For human or vision-model spot checks of cuts, build a 2-column outgoing/incoming cut-pair sheet:
+
+```sh
+uv run python -m slate_stage.contact_sheet scenes/ep09_s02_excerpt.yaml out/   --transitions --out out/transitions_sheet.png
+```
+
+Pass `transitions_sheet.png` to `vision_analyze` with this prompt (pass = yes, yes, no, yes):
+
+> Each row is one cut pair: left cell is the outgoing frame (`OUT`), right cell is the incoming frame (`IN`). Answer yes or no with one sentence each: (1) Does every hard-cut row show a clean, crisp cut with no motion smear or half-interpolated camera between left and right? (2) Do recurring actors keep consistent left-to-right screen orientation unless labeled as an intentional cut reversal? (3) Are there any sudden unintended lighting pops, white-balance shifts, or broken rig poses across hold/same-setup pairs? (4) Is the composition in both cells legible, non-black, and free of clipped heads or props?
+
 Audio/loudness QA stays in youtube-pilot.

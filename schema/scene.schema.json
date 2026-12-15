@@ -220,6 +220,45 @@
           "setup_id": {
             "type": ["string", "null"],
             "description": "Setup this beat cuts to; null uses the actor's setup_id"
+          },
+          "transition": {
+            "type": ["object", "null"],
+            "description": "Optional shot-entry transition contract; inferred from setup changes if null",
+            "properties": {
+              "cut_type": {
+                "type": "string",
+                "enum": ["hard_cut", "match_cut", "hold", "camera_move"],
+                "default": "hard_cut",
+                "description": "Boundary type on beat entry"
+              },
+              "pose_ease_frames": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30,
+                "default": 6,
+                "description": "Frames to ease non-speech pose offsets on intra-shot transitions"
+              },
+              "flush_rig_history": {
+                "type": ["boolean", "null"],
+                "default": null,
+                "description": "Override cut-time history flush (null = True on hard/match cut, else False)"
+              },
+              "entry_pose": {
+                "type": ["string", "null"],
+                "default": null,
+                "description": "Optional explicit starting pose before easing into actions.pose"
+              },
+              "allow_axis_cross": {
+                "type": "boolean",
+                "default": false,
+                "description": "Explicit opt-in when this cut intentionally reverses L/R screen order"
+              },
+              "expect_lighting_shift": {
+                "type": "boolean",
+                "default": false,
+                "description": "Allow intentional luma/white-balance step on this beat"
+              }
+            }
           }
         }
       }
