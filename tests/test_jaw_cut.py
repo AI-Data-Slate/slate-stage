@@ -41,7 +41,8 @@ def test_cut_masks_keep_upper_teeth_and_fill_above_seam():
     assert keep.getpixel((60, 95)) == 0  # below the seam is the free jaw
     assert keep.getpixel((10, 85)) == 0  # outside the cut x range
     assert fill.getpixel((60, 88)) > 200  # dark mouth right above the seam
-    assert fill.getpixel((60, 82)) == 0  # fill dies out toward the teeth tops
+    assert fill.getpixel((60, 82)) > 200  # dark to the top of the ``up`` band
+    assert fill.getpixel((60, 70)) == 0  # but not above it
     assert fill.getpixel((60, 95)) == 0
 
 
@@ -62,7 +63,7 @@ def test_cut_pngs_split_teeth_from_jaw(tmp_path):
     src.save(jaw_in)
     jaw_out, teeth = jaw_cut_pngs(src, jaw_in, rig, tmp_path)
     with Image.open(jaw_out) as jaw, Image.open(teeth) as up:
-        assert jaw.getpixel((60, 80))[3] == 0  # paint above the teeth is fixed
+        assert jaw.getpixel((60, 70))[3] == 0  # paint above the teeth is fixed
         assert jaw.getpixel((60, 88))[3] == 255  # dark mouth fill rides the jaw
         assert jaw.getpixel((60, 95))[3] == 255  # jaw body untouched
         assert up.getpixel((60, 85))[3] > 200
@@ -129,10 +130,49 @@ def test_open_jaw_shows_dark_mouth_then_lower_teeth(tmp_path):
         assert out.getpixel((60, y))[:3] == src.getpixel((60, y - shift))[:3], y
 
 
+def test_wide_open_gap_is_fully_dark_to_the_top_of_the_band(tmp_path):
+    """A gap as tall as ``up`` (real: ~28px open vs a ~20px fill) stays dark.
+
+    The fill used to fade out at 0.5-0.7 of ``up``; the jaw rows exposed past
+    that were raw skull paint (a flat grey strip across the open mouth).
+    """
+    rig = {"cut": CUT}
+    src = _gradient_src()
+    shift = 9  # band is 10 px
+    out = _composite(src, rig, tmp_path, shift)
+    dark = tuple(round(255 * c) for c in CUT["fill"])
+    for x in (50, 60, 70):
+        for y in range(SEAM_Y + 2, SEAM_Y + shift):
+            r, g, b, _ = out.getpixel((x, y))
+            assert max(abs(r - dark[0]), abs(g - dark[1]), abs(b - dark[2])) < 12, (x, y)
+
+
+def test_fill_does_not_depend_on_the_jaw_cards_own_alpha(tmp_path):
+    """Where the jaw card is empty (clipped by the front line) the gap is dark.
+
+    The fill used to ride on the card's alpha, so columns the jaw mask had
+    cleared let the skull behind show through as a rectangular patch.
+    """
+    from slate_stage.rigs.jaw_cut import jaw_cut_pngs
+
+    rig = {"cut": CUT}
+    src = _gradient_src()
+    clipped = src.copy()
+    for x in range(65, SIZE[0]):  # jaw mask cleared in the front columns
+        for y in range(SIZE[1]):
+            clipped.putpixel((x, y), (0, 0, 0, 0))
+    jaw_in = tmp_path / "jaw.png"
+    clipped.save(jaw_in)
+    jaw_out, _ = jaw_cut_pngs(src, jaw_in, rig, tmp_path)
+    with Image.open(jaw_out) as jaw:
+        assert jaw.getpixel((72, SEAM_Y - 3))[3] > 200
+
+
 def test_closed_jaw_composite_matches_the_source(tmp_path):
     rig = {"cut": CUT}
     src = _gradient_src()
     out = _composite(src, rig, tmp_path, 0)
     for y in range(0, SIZE[1], 3):
         got, want = out.getpixel((60, y))[:3], src.getpixel((60, y))[:3]
-        assert max(abs(a - b) for a, b in zip(got, want, strict=True)) <= 3, y  # seam row is dark either way
+        # seam row is dark either way
+        assert max(abs(a - b) for a, b in zip(got, want, strict=True)) <= 3, y

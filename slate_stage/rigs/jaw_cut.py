@@ -84,7 +84,9 @@ def jaw_cut_masks(image: Image.Image, cut: dict) -> tuple[Image.Image, Image.Ima
             above = min(1.0, max(0.0, (line - y) / 1.5 + 0.5))
             v = (line - y) / up
             kp[x, y] = round(255 * inx * above)
-            fp[x, y] = round(255 * inx_fill * above * _smooth((0.7 - v) / 0.2))
+            # Dark all the way to the top of the band: an opening as tall as
+            # ``up`` must show only mouth, never raw skull paint.
+            fp[x, y] = round(255 * inx_fill * above * _smooth((1.02 - v) / 0.04))
     return keep, fill
 
 
@@ -106,7 +108,10 @@ def jaw_cut_pngs(
     # The moving card keeps only what is not fixed, plus the dark mouth fill
     # (hidden behind the fixed teeth until the jaw opens).
     fixed = ImageChops.multiply(keep, ImageChops.invert(fill))
-    jaw.putalpha(ImageChops.multiply(original_alpha, ImageChops.invert(fixed)))
+    body = ImageChops.multiply(original_alpha, ImageChops.invert(fixed))
+    # The fill is the mouth cavity, independent of the jaw card's own mask
+    # (which the front/under clip lines clear): union it in, not multiply.
+    jaw.putalpha(ImageChops.lighter(body, fill))
     teeth = source.convert("RGBA")
     teeth.putalpha(ImageChops.multiply(teeth.getchannel("A"), keep))
     dest_dir = Path(dest_dir)
