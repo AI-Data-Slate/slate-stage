@@ -138,11 +138,14 @@ def test_device_check_unknown_engine_raises(monkeypatch):
 # --- Linux / OPTIX / NVIDIA GLX (SS-PIPE.2) --------------------------------------------
 
 
-def _fake_bpy(monkeypatch, devices, renderer="NVIDIA GeForce RTX 3080", vendor="NVIDIA Corporation",
-              backend="OPENGL"):
-    prefs = SimpleNamespace(
-        compute_device_type="NONE", devices=devices, get_devices=lambda: None
-    )
+def _fake_bpy(
+    monkeypatch,
+    devices,
+    renderer="NVIDIA GeForce RTX 3080",
+    vendor="NVIDIA Corporation",
+    backend="OPENGL",
+):
+    prefs = SimpleNamespace(compute_device_type="NONE", devices=devices, get_devices=lambda: None)
     bpy = types.ModuleType("bpy")
     bpy.context = SimpleNamespace(
         preferences=SimpleNamespace(addons={"cycles": SimpleNamespace(preferences=prefs)})

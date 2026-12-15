@@ -82,9 +82,7 @@ def test_without_cast_marks_the_legacy_floor_cards_are_unchanged(sample_yaml):
     boxes = geometry.actor_boxes(scene, W, H)
     assert [b.label for b in boxes] == ["nine", "ferrum"]
     legacy = geometry.actor_boxes(scene, W, H, manifests={})
-    assert [(b.x0, b.y0, b.x1, b.y1) for b in boxes] == [
-        (b.x0, b.y0, b.x1, b.y1) for b in legacy
-    ]
+    assert [(b.x0, b.y0, b.x1, b.y1) for b in boxes] == [(b.x0, b.y0, b.x1, b.y1) for b in legacy]
 
 
 def test_nine_box_is_anchored_at_origin_pct_of_the_r045_card(sample_yaml):

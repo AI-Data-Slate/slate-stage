@@ -49,9 +49,7 @@ def ep09_perf(ep09_cues: dict, committed_perf: dict) -> dict:
 def _shift_jaw(perf: dict, frames: int) -> dict:
     """Return a copy with every Nine jaw key moved by `frames` frames."""
     out = copy.deepcopy(perf)
-    out["actors"]["nine"]["jaw"] = [
-        [f + frames, v] for f, v in perf["actors"]["nine"]["jaw"]
-    ]
+    out["actors"]["nine"]["jaw"] = [[f + frames, v] for f, v in perf["actors"]["nine"]["jaw"]]
     return out
 
 
@@ -143,9 +141,7 @@ def test_jaw_key_inside_ferrum_turn_fails(ep09_cues: dict, ep09_perf: dict):
     jaw.sort()
     result = check_speech_rest(ep09_cues, moved)
     assert not result.passed
-    assert any(
-        "nine.jaw" in reason and f"frame {frame}" in reason for reason in result.reasons
-    )
+    assert any("nine.jaw" in reason and f"frame {frame}" in reason for reason in result.reasons)
 
 
 def test_held_optic_outside_turn_fails(ep09_cues: dict, ep09_perf: dict):
@@ -156,9 +152,7 @@ def test_held_optic_outside_turn_fails(ep09_cues: dict, ep09_perf: dict):
     gap_frame = frame_at(nine[1]["start_s"], fps, lead) - 5
     held = copy.deepcopy(ep09_perf)
     held["actors"]["nine"]["optic"] = [
-        [f, v]
-        for f, v in held["actors"]["nine"]["optic"]
-        if not (end_frame < f < gap_frame)
+        [f, v] for f, v in held["actors"]["nine"]["optic"] if not (end_frame < f < gap_frame)
     ]
     held["actors"]["nine"]["optic"].extend([[end_frame, 0.9], [gap_frame, 0.9]])
     held["actors"]["nine"]["optic"].sort()
@@ -166,8 +160,7 @@ def test_held_optic_outside_turn_fails(ep09_cues: dict, ep09_perf: dict):
     result = check_sync(ep09_cues, held)
     assert not result.passed
     assert any(
-        "nine.optic" in reason and "departs from rest" in reason
-        for reason in result.reasons
+        "nine.optic" in reason and "departs from rest" in reason for reason in result.reasons
     )
 
 
@@ -182,9 +175,7 @@ def test_held_jaw_outside_turn_fails(ep09_cues: dict, ep09_perf: dict):
     # return-to-rest key at end, so the non-zero value is held through the gap.
     pre_end = end_frame - 1
     rest[:] = [
-        [f, v]
-        for f, v in rest
-        if not (pre_end <= f < frame_at(nine[1]["start_s"], fps, lead))
+        [f, v] for f, v in rest if not (pre_end <= f < frame_at(nine[1]["start_s"], fps, lead))
     ]
     rest.append([pre_end, 0.7])
     rest.sort()
@@ -207,9 +198,7 @@ def test_glow_held_high_without_release_key_fails(ep09_cues: dict, ep09_perf: di
     points.sort()
     result = check_glow(ep09_cues, held)
     assert not result.passed
-    assert any(
-        "grille" in reason and "does not decay" in reason for reason in result.reasons
-    )
+    assert any("grille" in reason and "does not decay" in reason for reason in result.reasons)
 
 
 def test_fps_mismatch_is_bad_input(ep09_cues: dict, ep09_perf: dict):
@@ -257,9 +246,7 @@ def test_malformed_performance_is_bad_input(ep09_cues: dict, bad: dict):
     ],
 )
 def test_malformed_cues_is_bad_input(bad):
-    problem = validate_inputs(
-        bad, {"version": 1, "fps": 24, "actors": {}}
-    )
+    problem = validate_inputs(bad, {"version": 1, "fps": 24, "actors": {}})
     assert problem is not None
 
 
@@ -285,14 +272,11 @@ def test_missing_turn_is_detected(ep09_cues: dict, ep09_perf: dict):
     grille = perf["actors"]["ferrum"]["grille"]
     s = frame_at(ferrum_turn["start_s"], dropped["fps"], dropped["lead_s"])
     e = frame_at(ferrum_turn["end_s"], dropped["fps"], dropped["lead_s"])
-    perf["actors"]["ferrum"]["grille"] = [
-        [f, 0.0 if s <= f <= e else v] for f, v in grille
-    ]
+    perf["actors"]["ferrum"]["grille"] = [[f, 0.0 if s <= f <= e else v] for f, v in grille]
     result = check_turn_content(dropped, perf)
     assert not result.passed
     assert any(
-        f"turn {ferrum_turn['i']}" in reason and "grille" in reason
-        for reason in result.reasons
+        f"turn {ferrum_turn['i']}" in reason and "grille" in reason for reason in result.reasons
     ), result.reasons
 
 
@@ -333,9 +317,7 @@ def test_dropped_nine_turn_in_performance_detected(ep09_cues: dict, ep09_perf: d
 
 def test_glow_missing_attack_is_detected(ep09_cues: dict, ep09_perf: dict):
     perf = copy.deepcopy(ep09_perf)
-    perf["actors"]["nine"]["optic"] = [
-        [f, 0.0] for f, _ in ep09_perf["actors"]["nine"]["optic"]
-    ]
+    perf["actors"]["nine"]["optic"] = [[f, 0.0] for f, _ in ep09_perf["actors"]["nine"]["optic"]]
     result = check_glow(ep09_cues, perf)
     assert not result.passed
     assert any("optic" in reason and "does not rise" in reason for reason in result.reasons)
@@ -437,9 +419,7 @@ def test_held_glow_without_rise_fails(ep09_cues: dict, ep09_perf: dict):
     points.sort()
     result = check_glow(ep09_cues, held)
     assert not result.passed
-    assert any(
-        "optic" in reason and "does not rise" in reason for reason in result.reasons
-    )
+    assert any("optic" in reason and "does not rise" in reason for reason in result.reasons)
 
 
 def test_a_only_turn_is_not_a_failure(ep09_cues: dict, ep09_perf: dict):

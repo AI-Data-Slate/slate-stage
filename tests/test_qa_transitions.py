@@ -226,6 +226,7 @@ def test_cli_json_and_transition_contact_sheet(tmp_path, capsys):
     )
     assert cli_sheet.is_file()
 
+
 def test_speech_intervals_read_the_real_cues_schema(tmp_path):
     from slate_stage.qa.transitions import _load_speech_intervals
 

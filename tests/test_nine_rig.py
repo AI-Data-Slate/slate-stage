@@ -78,9 +78,7 @@ def test_push_accent_eases_instead_of_stepping():
     from rigs.nine import PUSH_EASE_FRAMES, pose_for_frame
 
     # dense per-frame plan, as ops_perform.build_bake_plan produces
-    plan = {
-        "push": [(f, 1.05 if 10 <= f < 60 else 1.0) for f in range(1, 100)]
-    }
+    plan = {"push": [(f, 1.05 if 10 <= f < 60 else 1.0) for f in range(1, 100)]}
     pushes = [pose_for_frame(plan, 1, f).push for f in range(1, 100)]
     steps = [abs(b - a) for a, b in zip(pushes, pushes[1:], strict=False)]
     # eased: the largest per-frame change is a fraction of the 0.05 accent

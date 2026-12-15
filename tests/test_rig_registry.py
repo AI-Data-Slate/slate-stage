@@ -40,7 +40,10 @@ def test_build_actor_falls_back_without_raising_when_art_is_missing(
     messages: list[str] = []
     monkeypatch.setattr(registry, "_log_fallback", lambda message: messages.append(message))
     result = registry.build_actor(
-        "testcard", "_test_card", tmp_path, position=(-2.0, 0.0, 0.0),
+        "testcard",
+        "_test_card",
+        tmp_path,
+        position=(-2.0, 0.0, 0.0),
         art_root=tmp_path / "no-art",
     )
     assert result is None
@@ -54,10 +57,7 @@ def test_build_actor_falls_back_for_unknown_rig_ref(monkeypatch: pytest.MonkeyPa
     seen: list[str] = []
     monkeypatch.setattr(registry, "_log_fallback", seen.append)
     assert (
-        registry.build_actor(
-            "nobody", "not_a_rig", Path("/tmp"), position=(0.0, 0.0, 0.0)
-        )
-        is None
+        registry.build_actor("nobody", "not_a_rig", Path("/tmp"), position=(0.0, 0.0, 0.0)) is None
     )
     assert len(seen) == 1
 

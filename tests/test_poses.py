@@ -31,14 +31,16 @@ def test_load_library_accepts_committed_ferrum_yaml():
 def test_load_library_rejects_out_of_range_offset(tmp_path):
     path = tmp_path / "poses_bad.yaml"
     path.write_text(
-        yaml.safe_dump({
-            "rig_ref": "adept_v3",
-            "poses": {
-                "rest": {"offsets": {}},
-                "bad": {"offsets": {"head_tilt": 12.0}},
-            },
-            "emotion_aliases": {},
-        }),
+        yaml.safe_dump(
+            {
+                "rig_ref": "adept_v3",
+                "poses": {
+                    "rest": {"offsets": {}},
+                    "bad": {"offsets": {"head_tilt": 12.0}},
+                },
+                "emotion_aliases": {},
+            }
+        ),
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="clamp"):
@@ -69,7 +71,10 @@ def test_resolve_pose_uses_beat_and_rig():
     from slate_stage.schema import ActorAction, Beat
 
     beat = Beat(
-        id="b", t_start=0.0, t_end=1.0, actor_id="ferrum",
+        id="b",
+        t_start=0.0,
+        t_end=1.0,
+        actor_id="ferrum",
         actions=ActorAction(emotion="authoritative"),
     )
     assert resolve_pose(beat, "adept_v3") == "alarm"

@@ -178,9 +178,7 @@ def camera_cuts(scene: Scene) -> list[CameraCut]:
     return cuts
 
 
-def cut_sample_index(
-    scene: Scene, cut: CameraCut, rate: float, start_s: float = 0.0
-) -> int:
+def cut_sample_index(scene: Scene, cut: CameraCut, rate: float, start_s: float = 0.0) -> int:
     """0-based index of the first rendered sample that shows the post-cut camera.
 
     Samples sit at ``start_s + n / rate``. A sample landing exactly on ``cut.t``
@@ -203,9 +201,7 @@ def cut_sample_index(
     return n
 
 
-def cut_local_frame(
-    scene: Scene, cut: CameraCut, rate: float, start_s: float = 0.0
-) -> int:
+def cut_local_frame(scene: Scene, cut: CameraCut, rate: float, start_s: float = 0.0) -> int:
     """1-based render frame (``t = start_s + (f - 1) / rate``) that first shows the cut."""
     return cut_sample_index(scene, cut, rate, start_s) + 1
 
@@ -452,9 +448,7 @@ def pose_mix_schedule(
         beat = next((b for lo, hi, b in spans if lo <= frame < hi), None)
         key = beat.id if beat is not None else None
         target = (
-            library.resolve(beat.actions.pose, beat.actions.emotion)
-            if beat is not None
-            else REST
+            library.resolve(beat.actions.pose, beat.actions.emotion) if beat is not None else REST
         )
         if key != prev_key:
             if beat is not None:
@@ -598,11 +592,7 @@ def check_screen_axis(scene: Scene, *, only_explicit: bool = False) -> list[str]
 
         before = visible_centers(max(0.0, _outgoing_t(scene, cut.t)))
         after = visible_centers(cut.t + _CUT_EPS_S)
-        label = (
-            f"Beat '{entering[0].beat_id}'"
-            if entering
-            else f"Camera cut at t={cut.t:.3f}s"
-        )
+        label = f"Beat '{entering[0].beat_id}'" if entering else f"Camera cut at t={cut.t:.3f}s"
         shared = sorted(set(before) & set(after))
         for a, b in combinations(shared, 2):
             dx_before = before[a] - before[b]

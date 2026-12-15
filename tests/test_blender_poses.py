@@ -22,12 +22,12 @@ def _scene():
 
 def test_pose_name_at_uses_emotion_alias_for_each_beat():
     scene = _scene()
-    assert pose_name_at(scene, "nine", 1.0) == "alarm"       # thrilled
-    assert pose_name_at(scene, "ferrum", 14.0) == "rest"     # dry
-    assert pose_name_at(scene, "ferrum", 30.0) == "rest"     # calm
-    assert pose_name_at(scene, "nine", 37.0) == "droop"      # sulking
-    assert pose_name_at(scene, "nine", 53.0) == "rest"       # smug (not a skull mood)
-    assert pose_name_at(scene, "nine", 70.0) == "rest"       # no beat at/after last
+    assert pose_name_at(scene, "nine", 1.0) == "alarm"  # thrilled
+    assert pose_name_at(scene, "ferrum", 14.0) == "rest"  # dry
+    assert pose_name_at(scene, "ferrum", 30.0) == "rest"  # calm
+    assert pose_name_at(scene, "nine", 37.0) == "droop"  # sulking
+    assert pose_name_at(scene, "nine", 53.0) == "rest"  # smug (not a skull mood)
+    assert pose_name_at(scene, "nine", 70.0) == "rest"  # no beat at/after last
 
 
 def test_layer_plan_adds_pose_offsets_and_clamps():

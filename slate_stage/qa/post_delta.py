@@ -33,7 +33,10 @@ def corner_centre_ratio(image: Image.Image) -> float:
     w, h = luma.size
     cw, ch = max(1, int(w * CORNER)), max(1, int(h * CORNER))
     corners = [
-        (0, 0, cw, ch), (w - cw, 0, w, ch), (0, h - ch, cw, h), (w - cw, h - ch, w, h),
+        (0, 0, cw, ch),
+        (w - cw, 0, w, ch),
+        (0, h - ch, cw, h),
+        (w - cw, h - ch, w, h),
     ]
     corner = sum(_mean(luma, box) for box in corners) / 4
     mw, mh = max(1, int(w * CENTRE)), max(1, int(h * CENTRE))

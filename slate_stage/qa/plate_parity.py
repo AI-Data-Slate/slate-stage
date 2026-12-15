@@ -54,7 +54,10 @@ def glass_rect_in_camera(camera: str, size: tuple[int, int] = CELL) -> tuple[int
 
 def _blank(image: Image.Image, rect) -> None:
     left, top, right, bottom = (
-        max(rect[0], 0), max(rect[1], 0), min(rect[2], image.width), min(rect[3], image.height)
+        max(rect[0], 0),
+        max(rect[1], 0),
+        min(rect[2], image.width),
+        min(rect[3], image.height),
     )
     if right > left and bottom > top:
         image.paste((0, 0, 0), (left, top, right, bottom))
@@ -75,8 +78,12 @@ def mean_luma(plane: list[list[float]]) -> float:
 
 
 def compare(
-    frame: Image.Image, plate: Image.Image, camera: str, min_ssim: float = 0.85,
-    ratio: tuple[float, float] = (0.90, 1.10), mask_glass: bool = False,
+    frame: Image.Image,
+    plate: Image.Image,
+    camera: str,
+    min_ssim: float = 0.85,
+    ratio: tuple[float, float] = (0.90, 1.10),
+    mask_glass: bool = False,
 ) -> dict:
     if camera not in BOXES:
         raise UsageError(f"unknown camera {camera!r}; expected one of {sorted(BOXES)}")

@@ -51,15 +51,19 @@ def build_pose_sheet(
         draw.rectangle([x, y, x + cell_width - 1, y + cell_h + CAPTION_H - 1], fill=BACKGROUND)
         draw.text(
             (x + cell_width // 2, y + cell_h // 2),
-            "PADDING CELL", fill=(110, 110, 118, 255), font=font, anchor="mm",
+            "PADDING CELL",
+            fill=(110, 110, 118, 255),
+            font=font,
+            anchor="mm",
         )
     for index, (label, path) in enumerate(entries):
         x, y = (index % cols) * cell_width, (index // cols) * (cell_h + CAPTION_H)
         with Image.open(path) as image:
             thumb = image.convert("RGBA").resize((cell_width, cell_h))
         sheet.alpha_composite(thumb, (x, y))
-        draw.rectangle([x, y + cell_h, x + cell_width - 1, y + cell_h + CAPTION_H - 1],
-                       fill=(0, 0, 0, 255))
+        draw.rectangle(
+            [x, y + cell_h, x + cell_width - 1, y + cell_h + CAPTION_H - 1], fill=(0, 0, 0, 255)
+        )
         draw.text((x + 8, y + cell_h + 4), label[:34], fill=(255, 255, 255, 255), font=font)
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)

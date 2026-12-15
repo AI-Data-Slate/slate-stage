@@ -37,10 +37,7 @@ def load_luma(path: Path) -> list[list[float]]:
     data = img.tobytes()
     r, g, b = data[0::3], data[1::3], data[2::3]
     return [
-        [
-            0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i]
-            for i in range(row * w, (row + 1) * w)
-        ]
+        [0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i] for i in range(row * w, (row + 1) * w)]
         for row in range(h)
     ]
 

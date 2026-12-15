@@ -59,10 +59,7 @@ def _load_frame_stats(path: Path, max_width: int = DEFAULT_MAX_WIDTH) -> _FrameS
     data = img.tobytes()
     r, g, b = data[0::3], data[1::3], data[2::3]
     luma = [
-        [
-            0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i]
-            for i in range(row * w, (row + 1) * w)
-        ]
+        [0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i] for i in range(row * w, (row + 1) * w)]
         for row in range(h)
     ]
     n = w * h
@@ -99,9 +96,7 @@ def _load_speech_intervals(cues_path: Path | None) -> list[tuple[float, float]]:
     for i, item in enumerate(entries):
         start = item.get("speech_start_s") if isinstance(item, dict) else None
         end = item.get("speech_end_s") if isinstance(item, dict) else None
-        numeric = all(
-            isinstance(v, (int, float)) and not isinstance(v, bool) for v in (start, end)
-        )
+        numeric = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (start, end))
         if not numeric:
             raise UsageError(
                 f"cues {cues_path}: turns[{i}] needs numeric speech_start_s and speech_end_s"
@@ -322,9 +317,7 @@ def evaluate_transitions(
         )
 
     # 4. Abnormal freezes during camera moves or speech turns
-    active_intervals = [
-        (m.t_start, m.t_end) for m in scene.camera_moves if m.target_setup_id
-    ]
+    active_intervals = [(m.t_start, m.t_end) for m in scene.camera_moves if m.target_setup_id]
     active_intervals.extend(_load_speech_intervals(cues_path))
 
     if active_intervals and freeze_frames > 0:

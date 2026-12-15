@@ -14,9 +14,7 @@ from slate_stage.qa.ssim import UsageError
 def _frame_with_glass(color, size=(960, 540)) -> Image.Image:
     img = Image.new("RGB", size, (10, 10, 10))
     k = size[0] / 1920
-    ImageDraw.Draw(img).rectangle(
-        (314 * k, 206 * k, 1084 * k, 790 * k), fill=color
-    )
+    ImageDraw.Draw(img).rectangle((314 * k, 206 * k, 1084 * k, 790 * k), fill=color)
     return img
 
 
@@ -44,9 +42,7 @@ def test_glass_not_in_frame_is_skipped():
 def test_cog_feed_green_glass_passes():
     img = Image.new("RGB", (960, 540), (10, 10, 10))
     k = 960 / 1200
-    ImageDraw.Draw(img).rectangle(
-        (102.4 * k, 89.6 * k, 1334.4 * k, 1024 * k), fill=(40, 200, 70)
-    )
+    ImageDraw.Draw(img).rectangle((102.4 * k, 89.6 * k, 1334.4 * k, 1024 * k), fill=(40, 200, 70))
     assert glass.check(img, "cog_feed")["passed"]
 
 

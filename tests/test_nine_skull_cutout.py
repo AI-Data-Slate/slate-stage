@@ -1,4 +1,5 @@
 """Regression: live skull/jaw/scroll masks partition the frame exactly."""
+
 from __future__ import annotations
 
 import json

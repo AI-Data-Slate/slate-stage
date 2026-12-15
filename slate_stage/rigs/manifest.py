@@ -50,9 +50,7 @@ class Emitter(BaseModel):
 
     name: str = Field(min_length=1)
     polygon: list[tuple[float, float]] = Field(min_length=3)
-    channel: str | None = Field(
-        default=None, description="SS-PERF channel driving this emission"
-    )
+    channel: str | None = Field(default=None, description="SS-PERF channel driving this emission")
 
     @field_validator("polygon", mode="before")
     @classmethod
@@ -102,9 +100,7 @@ class RigManifest(BaseModel):
         for name, variant in self.variants.items():
             for label, path in (("png", variant.png), ("rig_json", variant.rig_json)):
                 if path not in paths:
-                    raise ValueError(
-                        f"variant {name!r} {label} {path!r} is not listed in files"
-                    )
+                    raise ValueError(f"variant {name!r} {label} {path!r} is not listed in files")
         return self
 
 

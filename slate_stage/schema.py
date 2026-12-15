@@ -86,9 +86,7 @@ class Setup(BaseModel):
         default=(0.0, 0.0),
         description="Lens shift (x, y) in units of the frame width; +x right, +y up",
     )
-    camera_fstop: float = Field(
-        default=0.0, ge=0, description="f-stop; 0 turns depth of field off"
-    )
+    camera_fstop: float = Field(default=0.0, ge=0, description="f-stop; 0 turns depth of field off")
     camera_focus_m: float = Field(
         default=0.0, ge=0, description="Focus distance in metres (used when fstop > 0)"
     )

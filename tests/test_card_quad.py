@@ -48,8 +48,11 @@ def test_uv_crop_keeps_pivot_frame_and_flips_v_axis():
     # A 2 m-tall, 2 m-wide card cropped to its lower-right quarter with the
     # pivot still at the full cut-out's centre (50%, 50%).
     left, right, bottom, top, uvs = _quad(
-        2.0, (50.0, 50.0), uv_crop=(50.0, 50.0, 100.0, 100.0),
-        width_px=200, height_px=100,
+        2.0,
+        (50.0, 50.0),
+        uv_crop=(50.0, 50.0, 100.0, 100.0),
+        width_px=200,
+        height_px=100,
     )
     assert (left, right) == (0.0, 2.0)
     assert (bottom, top) == (-1.0, 0.0)
@@ -60,7 +63,5 @@ def test_uv_crop_keeps_pivot_frame_and_flips_v_axis():
 
 
 def test_aspect_comes_from_pixel_size():
-    left, right, _bottom, _top, _uvs = _quad(
-        2.0, (50.0, 50.0), width_px=400, height_px=100
-    )
+    left, right, _bottom, _top, _uvs = _quad(2.0, (50.0, 50.0), width_px=400, height_px=100)
     assert right - left == 8.0

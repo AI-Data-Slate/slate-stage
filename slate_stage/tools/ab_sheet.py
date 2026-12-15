@@ -59,12 +59,19 @@ SHOT_FRAMES = [40, 323, 330, 62, 397]
 EXCERPT_CAST = {"DRONE": "nine", "ADEPT": "ferrum"}
 EXCERPT_TURNS = ["ferrum", "nine", "ferrum", "nine", "ferrum"]
 TIMING_KEYS = (
-    "blender_wall_s", "blender_sec_per_frame", "pil_sec_per_frame",
-    "pil_equiv_1152_s", "wall_ratio",
+    "blender_wall_s",
+    "blender_sec_per_frame",
+    "pil_sec_per_frame",
+    "pil_equiv_1152_s",
+    "wall_ratio",
 )
 PACKET = (
-    "ab_sheet.png", "ab_phone.png", "ab_stage.mp4", "ab_side_by_side.mp4",
-    "ab_metrics.json", "GQ.md",
+    "ab_sheet.png",
+    "ab_phone.png",
+    "ab_stage.mp4",
+    "ab_side_by_side.mp4",
+    "ab_metrics.json",
+    "GQ.md",
 )
 
 
@@ -118,8 +125,21 @@ def _run(runner, argv):
 def extract_frame(runner, video: Path, idx: int, dest: Path) -> Path:
     _run(
         runner,
-        ["ffmpeg", "-y", "-v", "error", "-i", video, "-vf", f"select='eq(n\\,{idx})'",
-         "-fps_mode", "passthrough", "-frames:v", "1", dest],
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            video,
+            "-vf",
+            f"select='eq(n\\,{idx})'",
+            "-fps_mode",
+            "passthrough",
+            "-frames:v",
+            "1",
+            dest,
+        ],
     )
     if not dest.exists():
         raise AbError(f"ffmpeg wrote no frame {idx} from {video.name}", 1)
@@ -170,8 +190,15 @@ def probe(runner, video: Path) -> dict:
     }
 
 
-def check_media(info: dict, name: str, *, size: tuple[int, int], frames: int | None = None,
-                min_frames: int | None = None, audio: bool = False) -> None:
+def check_media(
+    info: dict,
+    name: str,
+    *,
+    size: tuple[int, int],
+    frames: int | None = None,
+    min_frames: int | None = None,
+    audio: bool = False,
+) -> None:
     """Gate a probed file: dimensions, rate, decoded frame count and audio length."""
     if tuple(info["size"]) != size:
         raise AbError(f"{name} size {info['size']} != {size}", 1)
@@ -208,8 +235,12 @@ def _row(ref: Image.Image, stage: Image.Image, cell: tuple[int, int], caption: s
     return row
 
 
-def build_sheets(pairs: list[tuple[Image.Image, Image.Image]], captions: list[str],
-                 out_sheet: Path, out_phone: Path) -> None:
+def build_sheets(
+    pairs: list[tuple[Image.Image, Image.Image]],
+    captions: list[str],
+    out_sheet: Path,
+    out_phone: Path,
+) -> None:
     for cell, path in ((SHEET_CELL, out_sheet), (PHONE_CELL, out_phone)):
         sheet = Image.new("RGB", (cell[0] * 2, cell[1] * ROWS), (0, 0, 0))
         for i, ((ref, stage), cap) in enumerate(zip(pairs, captions, strict=True)):
@@ -249,9 +280,34 @@ def side_by_side(runner, ref: Path, stage: Path, win: tuple[int, int], out: Path
     )
     _run(
         runner,
-        ["ffmpeg", "-y", "-v", "error", "-i", ref, "-i", stage, "-filter_complex", graph,
-         "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-         "-r", str(FPS), "-c:a", "aac", "-b:a", "192k", "-shortest", out],
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            ref,
+            "-i",
+            stage,
+            "-filter_complex",
+            graph,
+            "-map",
+            "[v]",
+            "-map",
+            "1:a",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            str(FPS),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            out,
+        ],
     )
 
 
@@ -328,8 +384,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cues", type=Path, required=True)
     p.add_argument("--perf", type=Path, required=True)
     p.add_argument("--wide-frame", type=Path, required=True)
-    p.add_argument("--ref-wide", type=Path, default=None,
-                   help="reference scene_01 mp4 (default: scene_01.mp4 next to --ref)")
+    p.add_argument(
+        "--ref-wide",
+        type=Path,
+        default=None,
+        help="reference scene_01 mp4 (default: scene_01.mp4 next to --ref)",
+    )
     p.add_argument("--metrics", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     return p
@@ -355,13 +415,20 @@ def load_render_metrics(path: Path, stage: Path) -> tuple[list[dict], dict, str]
             raise TypeError(f"'shots' must list {len(SHOT_FRAMES)} shots")
         first = 0
         for n, (shot, want) in enumerate(zip(shots, SHOT_FRAMES, strict=True), start=1):
-            if not isinstance(shot, dict) or not isinstance(shot.get("cam"), str) \
-                    or not shot["cam"]:
+            if (
+                not isinstance(shot, dict)
+                or not isinstance(shot.get("cam"), str)
+                or not shot["cam"]
+            ):
                 raise TypeError(f"bad shot entry {shot!r}")
-            if shot.get("index") != n or isinstance(shot.get("index"), bool) \
-                    or shot.get("beat") != f"shot_{n:02d}":
-                raise TypeError(f"shot {n} has wrong identity {shot.get('index')!r}/"
-                                f"{shot.get('beat')!r}")
+            if (
+                shot.get("index") != n
+                or isinstance(shot.get("index"), bool)
+                or shot.get("beat") != f"shot_{n:02d}"
+            ):
+                raise TypeError(
+                    f"shot {n} has wrong identity {shot.get('index')!r}/{shot.get('beat')!r}"
+                )
             if shot.get("frames") != want or isinstance(shot.get("frames"), bool):
                 raise TypeError(f"shot frames {shot.get('frames')!r} != {want}")
             if abs(_finite(shot.get("start"), "shot start") - first / FPS) > 1e-4:
@@ -378,14 +445,20 @@ def load_render_metrics(path: Path, stage: Path) -> tuple[list[dict], dict, str]
         if not isinstance(gates, dict) or set(gates) != want_gates:
             raise TypeError(f"receipt gates must be exactly {sorted(want_gates)}")
         for name, g in gates.items():
-            if not isinstance(g, dict) or set(g) != {"gates", "set_gates"} \
-                    or not all(_is_exit(v) for v in g.values()):
+            if (
+                not isinstance(g, dict)
+                or set(g) != {"gates", "set_gates"}
+                or not all(_is_exit(v) for v in g.values())
+            ):
                 raise TypeError(f"upstream gate {name} is malformed: {g!r}")
             if any(v != 0 for v in g.values()):
                 raise TypeError(f"upstream gate {name} did not pass: {g!r}")
         sync = render.get("sync")
-        if not isinstance(sync, dict) or not _is_exit(sync.get("exit")) \
-                or sync.get("passed") is not (sync["exit"] == 0):
+        if (
+            not isinstance(sync, dict)
+            or not _is_exit(sync.get("exit"))
+            or sync.get("passed") is not (sync["exit"] == 0)
+        ):
             raise TypeError("receipt sync result is malformed or inconsistent")
         if sync["exit"] != 0:
             raise TypeError("receipt sync gate did not pass")
@@ -427,7 +500,8 @@ def check_excerpt_docs(cues_path: Path, perf_path: Path) -> dict:
         raise AbError(f"sync input error: {exc}", 2) from exc
     try:
         ok = (
-            cues["fps"] == FPS and cues["lead_s"] == 0
+            cues["fps"] == FPS
+            and cues["lead_s"] == 0
             and abs(_finite(cues["duration"], "cues duration") - EXCERPT_DUR) <= 1e-6
         )
         turns, visemes = cues["turns"], cues["visemes"]
@@ -449,11 +523,15 @@ def check_excerpt_docs(cues_path: Path, perf_path: Path) -> dict:
     if not ok:
         raise AbError(
             "cues are not the scene_02 excerpt (need fps 30, lead_s 0, duration 38.4, "
-            f"turns {EXCERPT_TURNS}, Nine and Ferrum visemes and channels)", 2)
+            f"turns {EXCERPT_TURNS}, Nine and Ferrum visemes and channels)",
+            2,
+        )
     if not sync_res["passed"] or sync_res["max_offset_frames"] > MAX_SYNC_FRAMES:
         raise AbError(
             f"sync gate failed: passed={sync_res['passed']} "
-            f"max_offset_frames={sync_res['max_offset_frames']} {sync_res['reasons'][:3]}", 1)
+            f"max_offset_frames={sync_res['max_offset_frames']} {sync_res['reasons'][:3]}",
+            1,
+        )
     return sync_res
 
 
@@ -462,8 +540,9 @@ def _open_rgb(path: Path, what: str) -> Image.Image:
         with Image.open(path) as img:
             return img.convert("RGB")
     except (OSError, ValueError) as exc:
-        raise AbError(f"{what} is not a readable image: {exc}", 2 if what == "--wide-frame" else 1
-                      ) from exc
+        raise AbError(
+            f"{what} is not a readable image: {exc}", 2 if what == "--wide-frame" else 1
+        ) from exc
 
 
 def build_packet(args, runner, stage_dir: Path, win, shots, timing, stage_sha, sync_res) -> None:
@@ -472,17 +551,23 @@ def build_packet(args, runner, stage_dir: Path, win, shots, timing, stage_sha, s
     try:
         pairs, rows, captions = [], [], []
         for n, t in enumerate(TIMES, start=1):
-            r_img = _open_rgb(extract_frame(runner, args.ref, ref_index(t, win[0]),
-                                            work / f"r{n}_ref.png"), "reference frame")
-            s_img = _open_rgb(extract_frame(runner, args.stage, stage_index(t),
-                                            work / f"r{n}_stage.png"), "stage frame")
+            r_img = _open_rgb(
+                extract_frame(runner, args.ref, ref_index(t, win[0]), work / f"r{n}_ref.png"),
+                "reference frame",
+            )
+            s_img = _open_rgb(
+                extract_frame(runner, args.stage, stage_index(t), work / f"r{n}_stage.png"),
+                "stage frame",
+            )
             ssim, ratio = score_pair(r_img, s_img)
             cam = cam_for_time(t, shots)
             rows.append({"row": n, "t_s": t, "cam": cam, "ssim": ssim, "luma_ratio": ratio})
             captions.append(f"row {n} | t={t:.2f}s | cam={cam} | SSIM={ssim:.4f}")
             pairs.append((r_img, s_img))
-        wide_ref = _open_rgb(extract_frame(runner, args.ref_wide, WIDE_REF_INDEX,
-                                           work / "r10_ref.png"), "reference wide frame")
+        wide_ref = _open_rgb(
+            extract_frame(runner, args.ref_wide, WIDE_REF_INDEX, work / "r10_ref.png"),
+            "reference wide frame",
+        )
         pairs.append((wide_ref, _open_rgb(args.wide_frame, "--wide-frame")))
         captions.append(f"row 10 | t={WIDE_T:.2f}s | cam=cog_wide | [UNSCORED cog_wide]")
         build_sheets(pairs, captions, stage_dir / "ab_sheet.png", stage_dir / "ab_phone.png")
@@ -513,7 +598,8 @@ def build_packet(args, runner, stage_dir: Path, win, shots, timing, stage_sha, s
     (stage_dir / "ab_metrics.json").write_text(text, encoding="utf-8")
     shas = {n: _sha256(stage_dir / n) for n in PACKET if n != "GQ.md"}
     (stage_dir / "GQ.md").write_text(
-        render_gq_md(metrics, rows, "cog_wide", shas), encoding="utf-8")
+        render_gq_md(metrics, rows, "cog_wide", shas), encoding="utf-8"
+    )
     missing = [n for n in PACKET if not (stage_dir / n).is_file()]
     if missing:
         raise AbError(f"packet incomplete: {missing}", 1)
@@ -549,7 +635,9 @@ def publish(stage_dir: Path, out: Path) -> None:
             # Restoration failed: the backup holds the only copy, so it is kept.
             raise AbError(
                 f"could not publish packet ({exc}) and could not restore {failed}; "
-                f"previous files are preserved in {backup}", 1) from exc
+                f"previous files are preserved in {backup}",
+                1,
+            ) from exc
         shutil.rmtree(backup, ignore_errors=True)
         raise AbError(f"could not publish packet: {exc}", 1) from exc
     shutil.rmtree(backup, ignore_errors=True)
@@ -559,8 +647,15 @@ def run(args, runner) -> None:
     win = parse_window(args.ref_window)
     if args.ref_wide is None:
         args.ref_wide = args.ref.parent / "scene_01.mp4"
-    for path in (args.ref, args.stage, args.cues, args.perf, args.wide_frame, args.metrics,
-                 args.ref_wide):
+    for path in (
+        args.ref,
+        args.stage,
+        args.cues,
+        args.perf,
+        args.wide_frame,
+        args.metrics,
+        args.ref_wide,
+    ):
         if not path.is_file():
             raise AbError(f"missing input: {path}", 2)
     shots, timing, want_sha = load_render_metrics(args.metrics, args.stage)
@@ -573,11 +668,16 @@ def run(args, runner) -> None:
     try:
         stage_sha = snapshot_stage(args.stage, stage_dir / "ab_stage.mp4", want_sha)
         args.stage = stage_dir / "ab_stage.mp4"  # verified snapshot: the only stage read
-        check_media(probe(runner, args.stage), "--stage", size=FRAME_SIZE,
-                    frames=EXCERPT_FRAMES, audio=True)
+        check_media(
+            probe(runner, args.stage), "--stage", size=FRAME_SIZE, frames=EXCERPT_FRAMES, audio=True
+        )
         check_media(probe(runner, args.ref), "--ref", size=FRAME_SIZE, min_frames=win[1])
-        check_media(probe(runner, args.ref_wide), "--ref-wide", size=FRAME_SIZE,
-                    min_frames=WIDE_REF_INDEX + 1)
+        check_media(
+            probe(runner, args.ref_wide),
+            "--ref-wide",
+            size=FRAME_SIZE,
+            min_frames=WIDE_REF_INDEX + 1,
+        )
         build_packet(args, runner, stage_dir, win, shots, timing, stage_sha, sync_res)
         if _sha256(stage_dir / "ab_stage.mp4") != stage_sha:
             raise AbError("ab_stage.mp4 changed while the packet was built", 1)

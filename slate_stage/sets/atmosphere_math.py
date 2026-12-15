@@ -84,9 +84,7 @@ def find_flames(image, mask=None) -> list[tuple[int, int]]:
     r, g, b = rgb.split()
     # Thresholds on 0..1 floats: v / 255 > t  <=>  v > 255 * t.
     mask_img = r.point(lambda v: 255 if v > 255 * FLAME_R_MIN else 0)
-    mask_img = ImageChops.multiply(
-        mask_img, g.point(lambda v: 255 if v > 255 * FLAME_G_MIN else 0)
-    )
+    mask_img = ImageChops.multiply(mask_img, g.point(lambda v: 255 if v > 255 * FLAME_G_MIN else 0))
     diff = ImageChops.subtract(r, b)  # clipped at 0, which never exceeds the threshold
     mask_img = ImageChops.multiply(
         mask_img, diff.point(lambda v: 255 if v > 255 * FLAME_RB_MIN else 0)

@@ -48,7 +48,6 @@ def test_interpolation_is_linear_over_move(sample):
     assert late.position[0] == pytest.approx(1.0)
 
 
-
 def test_beat_setup_id_overrides_the_actor_setup(sample):
     raw = sample.model_copy(deep=True)
     raw.beats[0].setup_id = "right_station"  # nine_intro: nine is normally left_station

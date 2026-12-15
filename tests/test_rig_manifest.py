@@ -159,12 +159,14 @@ def test_manifest_rejects_duplicate_staged_basenames():
     from slate_stage.rigs.manifest import RigManifest
 
     raw = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
-    raw["files"].append({
-        "path": "nested/tiny.png",
-        "sha256": raw["files"][0]["sha256"],
-        "width": 2,
-        "height": 4,
-    })
+    raw["files"].append(
+        {
+            "path": "nested/tiny.png",
+            "sha256": raw["files"][0]["sha256"],
+            "width": 2,
+            "height": 4,
+        }
+    )
     with pytest.raises(ValidationError, match="basename"):
         RigManifest.model_validate(raw)
 

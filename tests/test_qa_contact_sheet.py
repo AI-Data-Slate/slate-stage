@@ -14,7 +14,11 @@ def test_keyframes_sample():
     kfs = select_keyframes(scene)
     assert [k.t for k in kfs] == [0.0, 4.0, 5.0, 8.0, 10.0]
     assert [k.setup_id for k in kfs] == [
-        "left_station", "moving 33%", "moving 50%", "right_station", "left_station",
+        "left_station",
+        "moving 33%",
+        "moving 50%",
+        "right_station",
+        "left_station",
     ]
     assert camera_state_at(scene, 8.0).position[0] == pytest.approx(2.0)
     assert kfs[0].beat_id == "nine_intro"

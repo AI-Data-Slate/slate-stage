@@ -74,9 +74,7 @@ def envelope_curve(
     env = cues["envelope"].get(actor, [])
     rate = cues["envelope"]["rate"]
     windows = [
-        (t["speech_start_s"], t["speech_end_s"])
-        for t in cues["turns"]
-        if t["actor"] == actor
+        (t["speech_start_s"], t["speech_end_s"]) for t in cues["turns"] if t["actor"] == actor
     ]
     keys: dict[int, float] = {}
     if not windows:
@@ -160,9 +158,7 @@ class NineActor(ActorRules):
             keys.setdefault(end, 0.0)
             previous = 0.0  # each turn starts from rest
             for vis in self.visemes:
-                if not (
-                    turn["start_s"] - 1e-6 <= vis["t0"] <= turn["end_s"] + 1e-6
-                ):
+                if not (turn["start_s"] - 1e-6 <= vis["t0"] <= turn["end_s"] + 1e-6):
                     continue
                 onset = frame_at(vis["t0"], self.fps, self.lead)
                 target = NINE_JAW_SHAPES[vis["shape"]]
@@ -185,9 +181,7 @@ class NineActor(ActorRules):
         return held(keys, self.first_frame, self.last_frame)
 
     def optic(self) -> list[list]:
-        keys = envelope_curve(
-            self.cues, self.actor, "optic", OPTIC_ATTACK_S, OPTIC_RELEASE_S
-        )
+        keys = envelope_curve(self.cues, self.actor, "optic", OPTIC_ATTACK_S, OPTIC_RELEASE_S)
         add_rest(keys, self.first_frame, self.last_frame, self.actor, "optic")
         return compress(keys, self.first_frame, self.last_frame)
 
@@ -197,16 +191,13 @@ class NineActor(ActorRules):
             t = f / self.fps
             keys[f] = clamp(
                 "hover",
-                NINE_HOVER_AMPLITUDE
-                * math.sin(2 * math.pi * t / NINE_HOVER_PERIOD_S + self._ph),
+                NINE_HOVER_AMPLITUDE * math.sin(2 * math.pi * t / NINE_HOVER_PERIOD_S + self._ph),
                 self.actor,
             )
         return compress(keys, self.first_frame, self.last_frame)
 
     def tilt(self) -> list[list]:
-        frames = [
-            frame_at(word["t0"], self.fps, self.lead) for word in self.words
-        ]
+        frames = [frame_at(word["t0"], self.fps, self.lead) for word in self.words]
         return accent_curve(
             frames, self.actor, "tilt", NINE_TILT_DEG, self.first_frame, self.last_frame
         )
@@ -246,9 +237,7 @@ class FerrumActor(ActorRules):
         self.emotions = scene_emotions or {}
 
     def grille(self) -> list[list]:
-        keys = envelope_curve(
-            self.cues, self.actor, "grille", GRILLE_ATTACK_S, GRILLE_RELEASE_S
-        )
+        keys = envelope_curve(self.cues, self.actor, "grille", GRILLE_ATTACK_S, GRILLE_RELEASE_S)
         add_rest(keys, self.first_frame, self.last_frame, self.actor, "grille")
         return compress(keys, self.first_frame, self.last_frame)
 
@@ -262,9 +251,7 @@ class FerrumActor(ActorRules):
             ):
                 continue  # a cue before the actor's turn is not their speech
             frames.append(frame_at(word["t0"], self.fps, self.lead))
-        return accent_curve(
-            frames, self.actor, "head_lift", 0.3, self.first_frame, self.last_frame
-        )
+        return accent_curve(frames, self.actor, "head_lift", 0.3, self.first_frame, self.last_frame)
 
     def staff_tip(self) -> list[list]:
         keys: dict[int, float] = {}
@@ -288,9 +275,7 @@ class FerrumActor(ActorRules):
             keys[frame_at(turn["end_s"], self.fps, self.lead)] = 0.0
         return held(keys, self.first_frame, self.last_frame)
 
-    def _mood_value(
-        self, channel: str, turn: dict | None, frame: int, blink: float
-    ) -> float:
+    def _mood_value(self, channel: str, turn: dict | None, frame: int, blink: float) -> float:
         """Channel value at `frame` from the mood active for `turn`."""
         rest = CHANNEL_SPECS[self.actor][channel]["rest"]
         value = rest
@@ -365,9 +350,7 @@ def scene_emotions_from_scene(scene: dict) -> dict[str, str]:
     return result
 
 
-def build_performance(
-    cues: dict, emotions: dict | None = None
-) -> dict:
+def build_performance(cues: dict, emotions: dict | None = None) -> dict:
     """Build performance.json v1 from cues + optional emotion windows.
 
     `emotions` maps a turn index (int) or a scene start time (float/str) to a

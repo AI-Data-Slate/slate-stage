@@ -125,9 +125,7 @@ def build_contact_sheet(
         )
     for i, kf in enumerate(kfs):
         cx, cy = (i % cols) * cell_width, (i // cols) * cell_h
-        src = Image.open(
-            pick_frame(frames, kf.t, scene.meta.fps, start_s)
-        ).convert("RGB")
+        src = Image.open(pick_frame(frames, kf.t, scene.meta.fps, start_s)).convert("RGB")
         sheet.paste(src.resize((cell_width, thumb_h)), (cx, cy))
         draw.rectangle([cx, cy + thumb_h, cx + cell_width - 1, cy + cell_h - 1], fill=(0, 0, 0))
         ty = cy + thumb_h
@@ -159,11 +157,7 @@ def build_transition_contact_sheet(
     fps = scene.meta.fps
     ordered_ids = sorted(frames)
     min_frame, max_frame = ordered_ids[0], ordered_ids[-1]
-    window_end = (
-        end_s
-        if end_s is not None
-        else start_s + (max_frame - 1) / fps
-    )
+    window_end = end_s if end_s is not None else start_s + (max_frame - 1) / fps
     # One row per resolved camera cut (camera-only cuts included, simultaneous
     # beats collapsed) whose incoming frame lies inside the rendered window.
     boundaries = [

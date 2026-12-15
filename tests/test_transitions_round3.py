@@ -66,9 +66,7 @@ def _lens_move_scene():
             _beat("b1", 0.0, 1.0, "a"),
             _beat("b2", 1.0, 2.0, "b", transition={"cut_type": "camera_move"}),
         ],
-        moves=[
-            {"id": "m", "setup_id": "a", "target_setup_id": "b", "t_start": 0.0, "t_end": 1.0}
-        ],
+        moves=[{"id": "m", "setup_id": "a", "target_setup_id": "b", "t_start": 0.0, "t_end": 1.0}],
     )
 
 

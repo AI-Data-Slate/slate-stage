@@ -378,7 +378,8 @@ def test_sample_scene_cut_is_out_193_in_194():
     scene, errors = load_scene(REPO / "scenes" / "sample.yaml")
     assert errors == [] and scene is not None
     cut_frames = {
-        boundary_local_frame(scene, b, scene.meta.fps) for b in extract_boundaries(scene)
+        boundary_local_frame(scene, b, scene.meta.fps)
+        for b in extract_boundaries(scene)
         if b.is_hard_cut
     }
     assert 194 in cut_frames and 193 not in cut_frames
@@ -389,13 +390,32 @@ def test_smooth_move_arrival_is_not_a_cut_and_off_grid_move_edges_are():
 
     scene = _make_scene(
         beats=[
-            {"id": "b1", "t_start": 0.0, "t_end": 1.0, "actor_id": "ferrum",
-             "setup_id": "wide", "actions": {}},
-            {"id": "b2", "t_start": 1.0, "t_end": 3.0, "actor_id": "ferrum",
-             "setup_id": "close", "actions": {}},
+            {
+                "id": "b1",
+                "t_start": 0.0,
+                "t_end": 1.0,
+                "actor_id": "ferrum",
+                "setup_id": "wide",
+                "actions": {},
+            },
+            {
+                "id": "b2",
+                "t_start": 1.0,
+                "t_end": 3.0,
+                "actor_id": "ferrum",
+                "setup_id": "close",
+                "actions": {},
+            },
         ],
-        moves=[{"id": "m", "setup_id": "wide", "target_setup_id": "close",
-                "t_start": 0.0, "t_end": 1.0}],
+        moves=[
+            {
+                "id": "m",
+                "setup_id": "wide",
+                "target_setup_id": "close",
+                "t_start": 0.0,
+                "t_end": 1.0,
+            }
+        ],
     )
     # b2's cut-to-close at t=1.0 coincides with the move arriving at close: no cut.
     assert camera_cuts(scene) == []
@@ -429,12 +449,30 @@ def test_with_history_carries_flush_frames():
 def test_interrupted_blend_continues_from_effective_offset():
     scene = _make_scene(
         beats=[
-            {"id": "b1", "t_start": 0.0, "t_end": 1.0, "actor_id": "ferrum",
-             "setup_id": "wide", "actions": {"pose": "rest"}},
-            {"id": "b2", "t_start": 1.0, "t_end": 1.0 + 2 / 24, "actor_id": "ferrum",
-             "setup_id": "wide", "actions": {"pose": "alarm"}},
-            {"id": "b3", "t_start": 1.0 + 2 / 24, "t_end": 3.0, "actor_id": "ferrum",
-             "setup_id": "wide", "actions": {"pose": "rest"}},
+            {
+                "id": "b1",
+                "t_start": 0.0,
+                "t_end": 1.0,
+                "actor_id": "ferrum",
+                "setup_id": "wide",
+                "actions": {"pose": "rest"},
+            },
+            {
+                "id": "b2",
+                "t_start": 1.0,
+                "t_end": 1.0 + 2 / 24,
+                "actor_id": "ferrum",
+                "setup_id": "wide",
+                "actions": {"pose": "alarm"},
+            },
+            {
+                "id": "b3",
+                "t_start": 1.0 + 2 / 24,
+                "t_end": 3.0,
+                "actor_id": "ferrum",
+                "setup_id": "wide",
+                "actions": {"pose": "rest"},
+            },
         ]
     )
     from slate_stage.transitions import pose_mix_schedule

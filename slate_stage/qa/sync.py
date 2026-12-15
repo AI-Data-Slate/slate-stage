@@ -54,9 +54,7 @@ RELEASE_S = 0.25
 PLAIN_TOLERANCE = 1e-6
 
 CUE_REQUIRED = {"fps", "lead_s", "turns", "visemes"}
-TURN_REQUIRED = {
-    "i", "actor", "start_s", "end_s", "speech_start_s", "speech_end_s"
-}
+TURN_REQUIRED = {"i", "actor", "start_s", "end_s", "speech_start_s", "speech_end_s"}
 VISEME_REQUIRED = {"actor", "shape", "t0"}
 
 
@@ -162,9 +160,12 @@ def validate_inputs(cues: object, perf: object) -> str | None:
             return f"performance.json actor {actor!r} must be an object"
         for channel, points in channels.items():
             if not isinstance(points, list) or not all(
-                isinstance(p, list) and len(p) == 2
-                and isinstance(p[0], int) and not isinstance(p[0], bool)
-                and isinstance(p[1], (int, float)) and not isinstance(p[1], bool)
+                isinstance(p, list)
+                and len(p) == 2
+                and isinstance(p[0], int)
+                and not isinstance(p[0], bool)
+                and isinstance(p[1], (int, float))
+                and not isinstance(p[1], bool)
                 for p in points
             ):
                 return (
@@ -178,9 +179,7 @@ def validate_inputs(cues: object, perf: object) -> str | None:
                     f"ascending (step curves are read by frame order)"
                 )
             if len(set(frames)) != len(frames):
-                return (
-                    f"performance.json {actor}.{channel} has duplicate key frames"
-                )
+                return f"performance.json {actor}.{channel} has duplicate key frames"
     supported = set(SPEECH_CHANNELS)
     for turn in cues["turns"]:
         if turn["actor"] not in supported:
@@ -212,9 +211,7 @@ def check_onsets(cues: dict, perf: dict, tolerance: int) -> GateResult:
     onset_shapes: dict[int, set[str]] = {}
     for other in cues["visemes"]:
         if other["actor"] == MOUTH_ACTOR and other["shape"] in JAW_SHAPES:
-            onset_shapes.setdefault(frame_at(other["t0"], fps, lead), set()).add(
-                other["shape"]
-            )
+            onset_shapes.setdefault(frame_at(other["t0"], fps, lead), set()).add(other["shape"])
     for vis in cues["visemes"]:
         if vis["actor"] != MOUTH_ACTOR:
             continue  # only cast members with a jaw channel are lip-synced
@@ -230,8 +227,9 @@ def check_onsets(cues: dict, perf: dict, tolerance: int) -> GateResult:
             if f < 0:
                 continue
             # An explicit key with the target within the window is a direct hit.
-            if any(kf == f and any(abs(kv - t) <= PLAIN_TOLERANCE for t in targets)
-                   for kf, kv in jaw):
+            if any(
+                kf == f and any(abs(kv - t) <= PLAIN_TOLERANCE for t in targets) for kf, kv in jaw
+            ):
                 ok = True
                 break
             # Or the baked step curve already carries the target at that frame.
@@ -305,9 +303,7 @@ def check_speech_rest(cues: dict, perf: dict) -> GateResult:
                     (
                         tr
                         for tr in own
-                        if tr["start_s"] - EASE_FRAMES / fps
-                        <= t
-                        <= tr["end_s"] + EASE_FRAMES / fps
+                        if tr["start_s"] - EASE_FRAMES / fps <= t <= tr["end_s"] + EASE_FRAMES / fps
                     ),
                     None,
                 )
@@ -386,24 +382,17 @@ def check_turn_content(cues: dict, perf: dict) -> GateResult:
                 and v["shape"] != "X"
             ]
             if not content:
-                res.fail(
-                    f"turn: {_turn_label(turn)} has no non-X viseme "
-                    f"(possible dropped turn)"
-                )
+                res.fail(f"turn: {_turn_label(turn)} has no non-X viseme (possible dropped turn)")
                 continue
             # A is non-X but its jaw target is 0: a turn whose only viseme is A
             # is a legitimate closed-jaw beat. Require the performance jaw to
             # move only when the cues actually call for a non-zero target.
-            wants_open = any(
-                JAW_SHAPES.get(v["shape"], 0.0) > PLAIN_TOLERANCE for v in content
-            )
+            wants_open = any(JAW_SHAPES.get(v["shape"], 0.0) > PLAIN_TOLERANCE for v in content)
             if wants_open:
                 # Confirm the performance actually drives the jaw in this window.
                 s_frame, e_frame = frame_at(start, fps, lead), frame_at(end, fps, lead)
                 jaw = perf["actors"].get(MOUTH_ACTOR, {}).get("jaw", [])
-                moved = [
-                    v for v in sample_channel(jaw, s_frame, e_frame) if v > PLAIN_TOLERANCE
-                ]
+                moved = [v for v in sample_channel(jaw, s_frame, e_frame) if v > PLAIN_TOLERANCE]
                 if not moved:
                     res.fail(
                         f"turn: {_turn_label(turn)} has non-X visemes in cues but the "
@@ -412,9 +401,7 @@ def check_turn_content(cues: dict, perf: dict) -> GateResult:
         elif actor == "ferrum":
             points = perf["actors"].get("ferrum", {}).get("grille", [])
             s_frame, e_frame = frame_at(start, fps, lead), frame_at(end, fps, lead)
-            active = [
-                v for v in sample_channel(points, s_frame, e_frame) if v > PLAIN_TOLERANCE
-            ]
+            active = [v for v in sample_channel(points, s_frame, e_frame) if v > PLAIN_TOLERANCE]
             if not active:
                 res.fail(
                     f"turn: {_turn_label(turn)} has no non-zero grille value "
@@ -447,17 +434,14 @@ def max_offset_frames(cues: dict, perf: dict, max_search: int = 10) -> int:
     onset_shapes: dict[int, set[str]] = {}
     for other in cues["visemes"]:
         if other["actor"] == MOUTH_ACTOR and other["shape"] in JAW_SHAPES:
-            onset_shapes.setdefault(frame_at(other["t0"], fps, lead), set()).add(
-                other["shape"]
-            )
+            onset_shapes.setdefault(frame_at(other["t0"], fps, lead), set()).add(other["shape"])
 
     def hits(frame: int, targets: set[float]) -> bool:
         held = value_at(jaw, frame)
         if held is not None and any(abs(held - t) <= PLAIN_TOLERANCE for t in targets):
             return True
         return any(
-            kf == frame and any(abs(kv - t) <= PLAIN_TOLERANCE for t in targets)
-            for kf, kv in jaw
+            kf == frame and any(abs(kv - t) <= PLAIN_TOLERANCE for t in targets) for kf, kv in jaw
         )
 
     worst = 0
@@ -465,9 +449,7 @@ def max_offset_frames(cues: dict, perf: dict, max_search: int = 10) -> int:
         if vis["actor"] != MOUTH_ACTOR or vis["shape"] not in JAW_SHAPES:
             continue
         onset = frame_at(vis["t0"], fps, lead)
-        targets = {
-            JAW_SHAPES[s] for s in onset_shapes.get(onset, {vis["shape"]})
-        }
+        targets = {JAW_SHAPES[s] for s in onset_shapes.get(onset, {vis["shape"]})}
         found = max_search + 1
         for d in range(0, max_search + 1):
             if hits(onset + d, targets) or hits(max(0, onset - d), targets):
