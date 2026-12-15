@@ -54,6 +54,20 @@ def pose_name_at(scene, actor_id: str, t_s: float, assets: Path | None = None) -
     return library.resolve(beat.actions.pose, beat.actions.emotion)
 
 
+# Frames of pre-window history handed to rig bakes that ease steps (nine.py
+# BAKE_HISTORY_FRAMES must not exceed this).
+HISTORY_FRAMES = 8
+
+
+def with_history(plan: dict, history_plan: dict, actor_id: str) -> dict:
+    """Prepend an actor's pre-window frames; rigs key only from ``start_frame``."""
+    out = {ch: list(v) for ch, v in plan.items()}
+    for (a, channel), values in history_plan.items():
+        if a == actor_id and values:
+            out[channel] = sorted(values + out.get(channel, []))
+    return out
+
+
 def layer_plan(
     plan: dict[str, list[tuple[int, float]]],
     rig_ref: str,
@@ -200,8 +214,19 @@ def director_bake_and_export(
     )
 
     if baked_count and perf is not None:
-        plan = build_bake_plan(perf, start_frame, frame_count)
-        plan = layered_performance_plan(plan, scene, start_frame, frame_count, fps, lead_s)
+        # Sample easing history before the window so a focused preview matches
+        # the same frame of a full-shot render.
+        h0 = max(0, start_frame - HISTORY_FRAMES)
+        full = build_bake_plan(perf, h0, frame_count + start_frame - h0)
+        full = layered_performance_plan(
+            full, scene, h0, frame_count + start_frame - h0, fps, lead_s
+        )
+        plan = {
+            k: [(f, v) for f, v in keys if f >= start_frame] for k, keys in full.items()
+        }
+        history_plan = {
+            k: [(f, v) for f, v in keys if f < start_frame] for k, keys in full.items()
+        }
         proxies = proxy_plan(set(actor_objects))
         for actor_id, obj in actor_objects.items():
             actor_plan = {
@@ -213,7 +238,10 @@ def director_bake_and_export(
                 continue
             rig_ref = getattr(obj, "get", lambda _k: None)("slate_rig")
             rigged = bool(rig_ref) and dispatch_rig_bake(
-                obj, str(rig_ref), actor_plan, start_frame
+                obj,
+                str(rig_ref),
+                with_history(actor_plan, history_plan, actor_id),
+                start_frame,
             )
             proxy_objs = (
                 {} if rigged else create_proxies(obj, actor_id, proxies.get(actor_id, []))

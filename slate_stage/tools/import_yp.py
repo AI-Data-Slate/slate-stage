@@ -15,11 +15,13 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
 import wave
+from fractions import Fraction
 from pathlib import Path
 
 import yaml
@@ -137,7 +139,18 @@ def trim_wav(src: Path, dst: Path, t0: float = T0, dur: float = DUR) -> int:
 
 
 def frame_edges(frames: tuple[int, ...] = BEAT_FRAMES, fps: int = FPS) -> list[float]:
-    return [round(f / fps, 6) for f in frames]
+    """Beat edges in seconds, floored to 6 decimals.
+
+    Rounding could land above ``f / fps`` (755/30 -> 25.166667), which would
+    leave frame f's own timestamp inside the previous beat. Flooring keeps
+    ``edge <= f / fps`` so every cut frame belongs to the beat it opens.
+    """
+    return [float(math.floor(Fraction(f, fps) * 10**6)) / 10**6 for f in frames]
+
+
+def cues_ref_for(scene_out: Path, cues_out: Path) -> str:
+    """``audio.cues_ref`` (relative to the scene file's folder) for ``cues_out``."""
+    return Path(os.path.relpath(cues_out, scene_out.parent)).as_posix()
 
 
 # --- cast mark projection -------------------------------------------------------
@@ -215,7 +228,16 @@ def depth_for(setup_id: str, setup: dict) -> tuple[float, float]:
     return ferrum_y, nine_y
 
 
-def build_setups(setups_json: dict, rigs: dict, manifests: dict) -> list[dict]:
+def build_setups(
+    setups_json: dict,
+    rigs: dict,
+    manifests: dict,
+    glass_dir: Path = Path("cache/slice_glass"),
+) -> list[dict]:
+    glass_refs = {
+        "cog_intercept_amber": (glass_dir / "shot2_amber.png").as_posix(),
+        "cog_intercept_green": (glass_dir / "shot5_green.png").as_posix(),
+    }
     setups = []
     for sid, cam in CAMERA_FOR_SETUP.items():
         src = setups_json[SETUP_SOURCE[sid]]
@@ -241,10 +263,7 @@ def build_setups(setups_json: dict, rigs: dict, manifests: dict) -> list[dict]:
                 "camera_fstop": 0.0,
                 "camera_focus_m": 0.0,
                 "cast_marks": marks,
-                "glass_ref": {
-                    "cog_intercept_amber": "cache/slice_glass/shot2_amber.png",
-                    "cog_intercept_green": "cache/slice_glass/shot5_green.png",
-                }.get(sid),
+                "glass_ref": glass_refs.get(sid),
             }
         )
     return setups
@@ -370,7 +389,7 @@ def close_jaw_on_rests(
     return points
 
 
-def build_scene(setups: list[dict]) -> dict:
+def build_scene(setups: list[dict], cues_ref: str = "ep09_s02_excerpt/cues.json") -> dict:
     edges = frame_edges()
     beats = []
     for n, (actor, setup_id) in enumerate(BEATS, start=1):
@@ -415,7 +434,7 @@ def build_scene(setups: list[dict]) -> dict:
             },
             {"id": "incense", "kind": "smoke", "t_start": 0.0, "t_end": DUR, "intensity": 1.0},
         ],
-        "audio": {"stems": [], "cues_ref": "ep09_s02_excerpt/cues.json"},
+        "audio": {"stems": [], "cues_ref": cues_ref},
     }
 
 
@@ -484,6 +503,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.perf_out.parent != args.cues_out.parent or args.perf_out.name != "performance.json":
+        print(
+            "error: --perf-out must be <cues-out dir>/performance.json "
+            "(the director resolves performance.json beside cues_ref)",
+            file=sys.stderr,
+        )
+        return 2
     pilot = args.pilot.expanduser()
     root = Path.cwd()
     if args.skip_rhubarb:
@@ -525,7 +551,10 @@ def main(argv: list[str] | None = None) -> int:
         "nine_bone": json.loads((pilot / "assets/skull_mk3/rig_R045.json").read_text())["bone"],
     }
     manifests = {r: load_manifest(manifest_path(r)) for r in ("skull_mk3", "adept_v3")}
-    scene = build_scene(build_setups(setups_json, rigs, manifests))
+    scene = build_scene(
+        build_setups(setups_json, rigs, manifests, args.glass_dir),
+        cues_ref_for(args.out, args.cues_out),
+    )
 
     from slate_stage.cues import validate_cues
     from slate_stage.schema import Scene

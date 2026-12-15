@@ -159,3 +159,20 @@ def test_main_legacy_defaults_keep_filenames(monkeypatch, tmp_path):
     assert (out / "pict-display.png").is_file()
     assert (out / "spec.json").is_file()
     assert seen["glass"]["box"] == [0, 0, 770, 584]
+
+
+@pytest.mark.parametrize("bad", ["/abs/evil", "../escape", "sub/dir", "a\\b", "..", "."])
+def test_name_must_be_a_filename_stem(bad):
+    parser = ge.build_parser()
+    args = parser.parse_args(["--source", "/tmp/src", "--out-dir", "/tmp/out", "--name", bad])
+    with pytest.raises(SystemExit) as exc:
+        ge.resolve_export_config(args, parser)
+    assert exc.value.code == 2
+
+
+def test_plain_name_is_accepted():
+    parser = ge.build_parser()
+    args = parser.parse_args(
+        ["--source", "/tmp/src", "--out-dir", "/tmp/out", "--name", "shot2_amber"]
+    )
+    assert ge.resolve_export_config(args, parser)[3] == "shot2_amber"

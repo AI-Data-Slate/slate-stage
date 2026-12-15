@@ -86,6 +86,8 @@ def _held_value(
 PUSH_EASE_FRAMES = 8
 # channel -> (ease frames, jump size that counts as a sudden step)
 EASED_JUMPS = {"hover": (6, 0.15), "tilt": (4, 1.0), "push": (PUSH_EASE_FRAMES, 0.01)}
+# Pre-window frames needed to reproduce eased poses at a window boundary.
+BAKE_HISTORY_FRAMES = max(e for e, _ in EASED_JUMPS.values())
 
 
 def _eased_value(
@@ -580,7 +582,8 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
     # plan keys are absolute video frames; bake() receives them directly from
     # ops_perform.build_bake_plan. Do NOT add start_frame again here: render
     # frame 1 samples video frame start_frame (SS-PERF frame mapping).
-    frames = sorted({f for keys in plan.values() for f, _ in keys})
+    # Frames before start_frame are easing history only: sampled, never keyed.
+    frames = sorted({f for keys in plan.values() for f, _ in keys if f >= start_frame})
     # hover is an offset from the placed height, not an absolute world Z:
     # overwriting location.z dropped Nine to the floor in staged scenes.
     base_z = root_obj.get("nine_base_z")

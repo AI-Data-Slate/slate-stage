@@ -119,3 +119,33 @@ def test_nine_bake_preserves_mark_scale_and_position(monkeypatch):
     nine.bake(root, plan, start_frame=0)
     assert root.keys[-1][2] == pytest.approx(sx)
     assert props["nine_base_scale"] == (0.4, 0.4, 0.4)
+
+
+def test_with_history_prepends_only_that_actors_pre_window_frames():
+    from rigs import nine, poses
+
+    plan = {"push": [(10, 1.05), (11, 1.05)]}
+    hist = {
+        ("nine", "push"): [(8, 1.0), (9, 1.0)],
+        ("nine", "hover"): [(8, 0.0)],
+        ("ferrum", "grille"): [(8, 0.3)],
+    }
+    merged = poses.with_history(plan, hist, "nine")
+    assert merged["push"] == [(8, 1.0), (9, 1.0), (10, 1.05), (11, 1.05)]
+    assert merged["hover"] == [(8, 0.0)] and "grille" not in merged
+    assert plan == {"push": [(10, 1.05), (11, 1.05)]}  # input untouched
+    assert poses.HISTORY_FRAMES >= nine.BAKE_HISTORY_FRAMES
+
+
+def test_eased_pose_is_identical_with_and_without_window_boundary():
+    """Pose at video frame 44 is the same whether the render starts at 40 or 44."""
+    from rigs.nine import BAKE_HISTORY_FRAMES, pose_for_frame
+
+    full = {
+        "hover": [(f, -0.2 if f < 42 else -0.47) for f in range(30, 80)],
+        "push": [(f, 1.0 if f < 42 else 1.05) for f in range(30, 80)],
+    }
+    ref = pose_for_frame(full, 40, 5)  # video frame 44, window starts at 40
+    lo = 44 - BAKE_HISTORY_FRAMES
+    hist = {k: [kv for kv in v if kv[0] >= lo] for k, v in full.items()}
+    assert pose_for_frame(hist, 44, 1) == ref

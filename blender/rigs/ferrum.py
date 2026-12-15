@@ -334,6 +334,10 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
             ]
             obj["ferrum_emission_channel"] = card.channel
             overlay_names.append(obj.name)
+            if card.channel == "monocle_lid":
+                rest_open = _shutter_opacity(CHANNEL_SPECS["ferrum"]["monocle_lid"]["rest"])
+                for material in obj.data.materials:
+                    _shutter_factor(material, rest_open)
             if card.channel == "grille":
                 for material in obj.data.materials:
                     if material and material.use_nodes:
@@ -345,6 +349,37 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     # Scope overlay collection to this actor's root, not all of bpy.data.
     root["ferrum_overlay_names"] = overlay_names
     return root
+
+
+def _shutter_opacity(value: float) -> float:
+    """Partial blinks stay translucent; full occlusion only at closure."""
+    return value**2.5 if value < 0.95 else 1.0
+
+
+def _shutter_factor(material, opacity: float):
+    """Get/create the lid's ``Shutter opacity`` multiplier on its alpha and set it.
+
+    Called at build time with the rest value so an unbaked lid is open (the
+    dark shutter texture is near-opaque on its own), and again from bake().
+    """
+    if material is None or not material.use_nodes:
+        return None
+    tree = material.node_tree
+    principled = tree.nodes.get("Principled BSDF")
+    if principled is None or "Alpha" not in principled.inputs:
+        return None
+    alpha_in = principled.inputs["Alpha"]
+    factor = tree.nodes.get("Shutter opacity")
+    if factor is None:
+        if not alpha_in.links:
+            return None
+        factor = tree.nodes.new("ShaderNodeMath")
+        factor.name = "Shutter opacity"
+        factor.operation = "MULTIPLY"
+        tree.links.new(alpha_in.links[0].from_socket, factor.inputs[0])
+        tree.links.new(factor.outputs[0], alpha_in)
+    factor.inputs[1].default_value = opacity
+    return factor
 
 
 def _overlay_names(root) -> list[str]:
@@ -494,18 +529,9 @@ def _key_emission(root, channel: str, keyed_frames: list[tuple[int, float]]) -> 
                 socket.default_value = 0.3 if channel == "monocle_lid" else value
                 socket.keyframe_insert(data_path="default_value", frame=frame)
                 if channel == "monocle_lid":
-                    alpha_in = principled.inputs["Alpha"]
-                    factor = material.node_tree.nodes.get("Shutter opacity")
-                    if factor is None:
-                        factor = material.node_tree.nodes.new("ShaderNodeMath")
-                        factor.name = "Shutter opacity"
-                        factor.operation = "MULTIPLY"
-                        tree = material.node_tree
-                        tree.links.new(alpha_in.links[0].from_socket, factor.inputs[0])
-                        tree.links.new(factor.outputs[0], alpha_in)
-                    # Partial blinks stay translucent; full occlusion only at closure.
-                    factor.inputs[1].default_value = value**2.5 if value < 0.95 else 1.0
-                    factor.inputs[1].keyframe_insert(data_path="default_value", frame=frame)
+                    factor = _shutter_factor(material, _shutter_opacity(value))
+                    if factor is not None:
+                        factor.inputs[1].keyframe_insert(data_path="default_value", frame=frame)
         if channel == "monocle_lid":
             # The lid covers the iris when fully closed; hide the iris, not
             # the lid itself.

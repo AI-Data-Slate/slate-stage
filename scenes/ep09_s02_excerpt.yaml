@@ -175,14 +175,14 @@ beats:
     look_at: null
 - id: shot_04
   t_start: 23.1
-  t_end: 25.166667
+  t_end: 25.166666
   actor_id: nine
   setup_id: cog_skull_cam
   actions:
     emotion: neutral
     look_at: null
 - id: shot_05
-  t_start: 25.166667
+  t_start: 25.166666
   t_end: 38.4
   actor_id: ferrum
   setup_id: cog_intercept_green

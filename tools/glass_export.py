@@ -54,6 +54,11 @@ def resolve_export_config(
     out_dir = args.out_dir or args.out
     if out_dir is None:
         parser.error("one of --out or --out-dir is required")
+    name = args.name
+    if name is not None and (
+        name in {"", ".", ".."} or any(c in name for c in "/\\") or Path(name).name != name
+    ):
+        parser.error(f"--name must be a plain filename stem, got {name!r}")
     if args.spec_file is not None:
         spec = json.loads(args.spec_file.read_text(encoding="utf-8"))
     else:

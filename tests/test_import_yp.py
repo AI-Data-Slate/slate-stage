@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import struct
 import wave
+from pathlib import Path
 
 import pytest
 
@@ -63,8 +64,43 @@ def _full_cues() -> dict:
 
 def test_frame_edges_match_1152_frame_boundaries():
     edges = iy.frame_edges()
-    assert edges == [0.0, 1.333333, 12.1, 23.1, 25.166667, 38.4]
+    assert edges == [0.0, 1.333333, 12.1, 23.1, 25.166666, 38.4]
     assert iy.DUR == 38.4
+
+
+def test_frame_edges_never_exceed_their_frame_time():
+    """Rounding up would leave frame f's t=f/fps inside the previous beat."""
+    edges = iy.frame_edges()
+    for f, e in zip(iy.BEAT_FRAMES, edges, strict=True):
+        assert e <= f / iy.FPS
+        assert e > (f - 1) / iy.FPS or f == 0
+
+
+def test_active_setup_flips_exactly_at_each_cut_frame():
+    from slate_stage.camera_program import active_setup
+
+    model = Scene.model_validate(iy.build_scene(_setups()))
+    cuts = iy.BEAT_FRAMES
+    for n, beat in enumerate(model.beats):
+        sid = beat.setup_id
+        assert active_setup(model, cuts[n] / iy.FPS).id == sid
+        assert active_setup(model, (cuts[n + 1] - 1) / iy.FPS).id == sid
+
+
+def test_custom_output_dirs_derive_cues_and_glass_refs():
+    setups = iy.build_setups(SETUPS, RIGS, _manifests(), glass_dir=Path("cache/alt_glass"))
+    refs = [s["glass_ref"] for s in setups if s["glass_ref"]]
+    assert refs == ["cache/alt_glass/shot2_amber.png", "cache/alt_glass/shot5_green.png"]
+    scene = iy.build_scene(setups, cues_ref="alt/cues.json")
+    assert scene["audio"]["cues_ref"] == "alt/cues.json"
+    assert iy.cues_ref_for(Path("scenes/alt.yaml"), Path("scenes/alt/cues.json")) == "alt/cues.json"
+
+
+def test_perf_out_must_sit_beside_cues_out(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    rc = iy.main(["--cues-out", "a/cues.json", "--perf-out", "b/performance.json"])
+    assert rc == 2
+    assert "performance.json" in capsys.readouterr().err
 
 
 def test_slice_cues_renumbers_rebases_and_validates():
