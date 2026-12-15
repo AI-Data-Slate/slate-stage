@@ -83,6 +83,39 @@ def _held_value(
     return float(keys[idx][1]) if idx >= 0 else rest
 
 
+PUSH_EASE_FRAMES = 8
+# channel -> (ease frames, jump size that counts as a sudden step)
+EASED_JUMPS = {"hover": (6, 0.15), "tilt": (4, 1.0), "push": (PUSH_EASE_FRAMES, 0.01)}
+# Pre-window frames needed to reproduce eased poses at a window boundary.
+BAKE_HISTORY_FRAMES = max(e for e, _ in EASED_JUMPS.values())
+
+
+def _eased_value(
+    keys: list[tuple[int, float]],
+    video_frame: int,
+    rest: float,
+    ease: int,
+    jump: float,
+) -> float:
+    """Held value with sudden steps (> `jump`) ramped over `ease` frames.
+
+    The bake plan is dense (one key per frame), so a step shows up as one big
+    frame-to-frame change. Each step in the last `ease` frames is replaced by a
+    smoothstep from the previous value; small continuous motion is untouched
+    and a window that opens inside a held value gets no phantom ramp-in.
+    """
+    value = _held_value(keys, video_frame, rest)
+    if not keys:
+        return value
+    first = keys[0][0]
+    for j in range(max(video_frame - ease + 1, first + 1), video_frame + 1):
+        delta = _held_value(keys, j, rest) - _held_value(keys, j - 1, rest)
+        if abs(delta) > jump:
+            u = (video_frame - j + 1) / ease
+            value -= delta * (1.0 - u * u * (3.0 - 2.0 * u))
+    return value
+
+
 def pose_for_frame(
     plan: dict[str, list[tuple[int, float]]],
     start_frame: int,
@@ -93,9 +126,13 @@ def pose_for_frame(
     video_frame = start_frame + frame - 1
     jaw = clamp_channel("jaw", _held_value(plan.get("jaw", []), video_frame, 0.0))
     optic = clamp_channel("optic", _held_value(plan.get("optic", []), video_frame, 0.0))
-    hover = clamp_channel("hover", _held_value(plan.get("hover", []), video_frame, 0.0))
-    tilt = clamp_channel("tilt", _held_value(plan.get("tilt", []), video_frame, 0.0))
-    push = push_scale(_held_value(plan.get("push", []), video_frame, 1.0))
+    def eased(name: str, rest: float) -> float:
+        ease, jump = EASED_JUMPS[name]
+        return _eased_value(plan.get(name, []), video_frame, rest, ease, jump)
+
+    hover = clamp_channel("hover", eased("hover", 0.0))
+    tilt = clamp_channel("tilt", eased("tilt", 0.0))
+    push = push_scale(eased("push", 1.0))
     return Pose(
         jaw=jaw,
         optic=optic,
@@ -328,6 +365,16 @@ def _rig_json(art_dir: Path, manifest: RigManifest) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _hover_fit(rig: dict) -> float:
+    """Full-card height / nominal design height (aired stage.py: 72.5 / bone span)."""
+    try:
+        b0, b1 = rig["bone"]
+        span = float(b1) - float(b0)
+    except (KeyError, TypeError, ValueError):
+        return 1.0
+    return 72.5 / span if span > 0 else 1.0
+
+
 def _pivot_world(
     pct: tuple[float, float],
     height_m: float,
@@ -508,6 +555,9 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     root["nine_rig"] = {
         "gain": layout.gain,
         "height_m": height_m,
+        # Card-height / nominal-design-height ratio (72.5 / bone span of the
+        # rig json); hover amplitude is defined on the NOMINAL height only.
+        "hover_fit": _hover_fit(rig),
         "width_px": width_px,
         "height_px": height_px,
     }
@@ -532,7 +582,8 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
     # plan keys are absolute video frames; bake() receives them directly from
     # ops_perform.build_bake_plan. Do NOT add start_frame again here: render
     # frame 1 samples video frame start_frame (SS-PERF frame mapping).
-    frames = sorted({f for keys in plan.values() for f, _ in keys})
+    # Frames before start_frame are easing history only: sampled, never keyed.
+    frames = sorted({f for keys in plan.values() for f, _ in keys if f >= start_frame})
     # hover is an offset from the placed height, not an absolute world Z:
     # overwriting location.z dropped Nine to the floor in staged scenes.
     base_z = root_obj.get("nine_base_z")
@@ -542,14 +593,28 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
         with contextlib.suppress(TypeError):
             root_obj["nine_base_z"] = base_z
     base_z = float(base_z)
+    # Same pattern for scale: a staged cast mark sets root.scale once; the push
+    # channel multiplies it instead of replacing it (and never compounds).
+    base_scale = root_obj.get("nine_base_scale")
+    if base_scale is None:
+        base_scale = tuple(float(v) for v in root_obj.scale)
+        with contextlib.suppress(TypeError):
+            root_obj["nine_base_scale"] = base_scale
+    sx, sy, sz = (float(v) for v in base_scale)
+    # hover is normalized (+/-0.5 at the clamp), not metres: convert to a small
+    # fraction of the placed NOMINAL height (reference stage.py: k.h/28 where
+    # k.h is nominal; the card is nominal * hover_fit). The actor is not shrunk.
+    placed_h = float(meta.get("height_m", 1.0)) * sz / float(meta.get("hover_fit", 1.0))
+    hover_m_per_unit = 2.0 * placed_h / 28.0
     for video_frame in frames:
         render_frame = video_frame - start_frame + 1
         pose = pose_for_frame(plan, start_frame, render_frame, gain=gain)
         # The cards lie in the XZ plane; world Y is the in-plane rotation
         # axis. Rotating about Z would yaw them edge-on (foreshortening).
-        root_obj.location.z = base_z + pose.hover
+        root_obj.location.z = base_z + pose.hover * hover_m_per_unit
         root_obj.rotation_euler.y = pose.tilt_deg * 3.141592653589793 / 180.0
-        root_obj.scale = scale_from_push(pose.push)
+        px, py, pz = scale_from_push(pose.push)
+        root_obj.scale = (sx * px, sy * py, sz * pz)
         for path in ("location", "rotation_euler", "scale"):
             root_obj.keyframe_insert(data_path=path, frame=render_frame)
         if arm is not None:

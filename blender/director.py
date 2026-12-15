@@ -319,33 +319,23 @@ def main():
         cam = create_camera("MainCamera", state.position, state.rotation)
         keyframe_camera(cam, scene, args.frames, scene.meta.fps, args.start)
 
-    # Create cards for each actor. A rigged actor returns a registry-built root;
-    # missing modules/manifests/staged art fall back to the existing placeholder.
-    actor_objects: dict[str, object] = {}
-    from rigs.registry import build_actor
-
-    for actor in scene.cast:
-        x = -2.0 if actor.facing == "right" else 2.0
-        card = build_actor(
-            actor.id, actor.rig_ref, repo_root, (x, 0.0, 0.0), variant=actor.rig_variant
-        ) or create_placeholder_card(
-            # Placeholder cards stand ON the floor (centre at half height), like
-            # the rigs, so the shared look-at framing never clips their base.
-            f"Actor_{actor.id}", (x, 0.0, 0.5), actor_id=actor.id, facing=actor.facing
-        )
-        if card is not None:
-            actor_objects[actor.id] = card
-
-    # The set of the setup active at --start (None: unknown set_ref or no staged art).
-    if args.fast and args.profile:
-        print(f"Warning: --fast wins over --profile {args.profile}", file=sys.stderr)
-        args.profile = None
+    # Cards per actor: marks of the setup active at --start place and scale them;
+    # rigs fall back to placeholders. Host lights are light-linked per actor.
+    import staging
     from sets.registry import build_set, hide_cast
 
     from slate_stage.camera_program import active_setup
 
+    setup0 = active_setup(scene, args.start)
+    actor_objects = staging.build_stage_actors(scene, setup0, repo_root, create_placeholder_card)
+    staging.add_host_lights(scene, actor_objects, setup0)
+
+    # The set of that setup (None: unknown set_ref or no staged art).
+    if args.fast and args.profile:
+        print(f"Warning: --fast wins over --profile {args.profile}", file=sys.stderr)
+        args.profile = None
     set_opts = {"frame_count": args.frames, "fps": scene.meta.fps, "start_s": args.start}
-    build_set(scene, active_setup(scene, args.start), repo_root, args.profile, set_opts)
+    build_set(scene, setup0, repo_root, args.profile, set_opts)
 
     # Resolve performance inputs and bake the layered pose + performance onto
     # the actor cards. Scenes without cues_ref/performance.json skip the bake.

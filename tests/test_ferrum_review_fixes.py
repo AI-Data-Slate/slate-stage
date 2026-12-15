@@ -151,3 +151,135 @@ def test_emission_color_is_explicit_amber():
     from rigs import ferrum
 
     assert ferrum.EMISSION_COLOR == (1.0, 0.45, 0.05, 1.0)
+
+
+def test_monocle_lid_scale_is_concentric_not_top_edge_squash(monkeypatch):
+    """Blink fix: a half-open lid must not compress a second eye from the top edge.
+
+    The lid shrinks uniformly about the glass (X and Z together, never Z alone), the
+    grille's bottom-up fill channel is untouched.
+    """
+    from rigs import ferrum
+
+    lid = FakeOverlay("lid", "monocle_lid")
+    grille = FakeOverlay("grille", "grille")
+    root = FakeRoot({})
+    root["ferrum_overlay_names"] = ["lid", "grille"]
+    monkeypatch.setattr(ferrum, "_bpy_objects", lambda: {"lid": lid, "grille": grille})
+    ferrum._key_overlay_scale(root, "monocle_lid", [(1, 0.5), (2, 1.0)])
+    ferrum._key_overlay_scale(root, "grille", [(1, 0.5)])
+    sx, sy, sz = lid.scale
+    assert sx == sz and sy == 1.0 and sx == 1.0  # last key: fully closed lid -> 1.0
+    assert grille.scale == (1.0, 1.0, 0.5)
+
+
+class _Sock:
+    def __init__(self, links=None):
+        self.default_value = 1.0
+        self.links = links or []
+        self.keyed: list[tuple[int, float]] = []
+
+    def keyframe_insert(self, data_path, frame):
+        self.keyed.append((frame, self.default_value))
+
+
+class _Link:
+    def __init__(self, from_socket):
+        self.from_socket = from_socket
+
+
+class _Node:
+    def __init__(self, inputs):
+        self.inputs = inputs
+        self.outputs = [_Sock()]
+        self.name = ""
+        self.operation = ""
+
+
+class _Nodes(dict):
+    def new(self, kind):
+        node = _Node({0: _Sock(), 1: _Sock()})
+        self["__new__"] = node
+        return node
+
+    def get(self, key, default=None):
+        if key == "Shutter opacity":
+            node = dict.get(self, "__new__")
+            return node if node is not None and node.name == key else default
+        return dict.get(self, key, default)
+
+
+class _Links:
+    def __init__(self):
+        self.made = []
+
+    def new(self, a, b):
+        self.made.append((a, b))
+
+
+def _lid_material():
+    texture_alpha = _Sock()
+    principled = _Node({"Alpha": _Sock([_Link(texture_alpha)])})
+    nodes = _Nodes()
+    nodes["Principled BSDF"] = principled
+
+    class Tree:
+        pass
+
+    tree = Tree()
+    tree.nodes, tree.links = nodes, _Links()
+
+    class Mat:
+        use_nodes = True
+        node_tree = tree
+
+    return Mat(), nodes, tree.links, principled
+
+
+def test_lid_shutter_is_open_at_build_time_before_any_bake():
+    """Review: an unbaked lid (no performance) must not be a near-opaque shutter."""
+    from rigs import ferrum
+
+    mat, nodes, links, principled = _lid_material()
+    factor = ferrum._shutter_factor(mat, ferrum._shutter_opacity(0.0))
+    assert factor is not None and factor.inputs[1].default_value == 0.0
+    assert len(links.made) == 2  # texture alpha -> factor -> Principled Alpha
+    # idempotent: bake re-uses the same node instead of stacking a second multiplier
+    assert ferrum._shutter_factor(mat, 1.0) is factor and len(links.made) == 2
+
+
+def test_lid_shutter_without_linked_alpha_is_skipped_not_crashing():
+    from rigs import ferrum
+
+    mat, _nodes, _links, principled = _lid_material()
+    principled.inputs["Alpha"].links = []
+    assert ferrum._shutter_factor(mat, 0.0) is None
+
+
+class _ScaleOverlay(FakeOverlay):
+    def __init__(self, name, channel):
+        super().__init__(name, channel)
+        self.scale = (1.0, 1.0, 1.0)
+        self.trace: dict[int, tuple] = {}
+        self.location = (0.1, -0.0005, 0.2)
+
+    def keyframe_insert(self, data_path, *, frame, **kw):
+        if data_path == "scale":
+            self.trace[frame] = self.scale
+
+
+def test_half_blink_is_concentric_and_partially_opaque(monkeypatch):
+    """Intermediate keys: scale strictly between open/closed, same centre, partial opacity."""
+    from rigs import ferrum
+
+    lid = _ScaleOverlay("lid", "monocle_lid")
+    root = FakeRoot({})
+    root["ferrum_overlay_names"] = ["lid"]
+    monkeypatch.setattr(ferrum, "_bpy_objects", lambda: {"lid": lid})
+    ferrum._key_overlay_scale(root, "monocle_lid", [(1, 0.0), (2, 0.5), (3, 1.0)])
+    s0, s1, s2 = (lid.trace[f][0] for f in (1, 2, 3))
+    assert s0 < s1 < s2
+    assert all(t[0] == t[2] and t[1] == 1.0 for t in lid.trace.values())
+    assert lid.location == (0.1, -0.0005, 0.2)  # centre untouched by scale keys
+    assert 0.0 < ferrum._shutter_opacity(0.5) < 1.0
+    assert ferrum._shutter_opacity(1.0) == 1.0 and ferrum._shutter_opacity(0.0) == 0.0

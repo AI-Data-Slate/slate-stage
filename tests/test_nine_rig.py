@@ -71,3 +71,44 @@ def test_emission_strength_tracks_optic():
     assert emission_strength(0.0) == 0.0
     assert emission_strength(1.0) == 2.0  # warp rig eye_glow range max
     assert emission_strength(3.0) == 2.0
+
+
+def test_push_accent_eases_instead_of_stepping():
+    """A 5% depth accent ramps over several frames: no sudden scale pop."""
+    from rigs.nine import PUSH_EASE_FRAMES, pose_for_frame
+
+    # dense per-frame plan, as ops_perform.build_bake_plan produces
+    plan = {
+        "push": [(f, 1.05 if 10 <= f < 60 else 1.0) for f in range(1, 100)]
+    }
+    pushes = [pose_for_frame(plan, 1, f).push for f in range(1, 100)]
+    steps = [abs(b - a) for a, b in zip(pushes, pushes[1:], strict=False)]
+    # eased: the largest per-frame change is a fraction of the 0.05 accent
+    assert max(steps) < 0.05 / 3
+    # reaches the target by the end of the ramp, holds, then returns
+    assert pushes[10 + PUSH_EASE_FRAMES - 1] == pytest.approx(1.05)
+    assert pushes[40] == pytest.approx(1.05)
+    assert pushes[-1] == pytest.approx(1.0)
+    # monotonic up then monotonic down (no overshoot, never mirrored)
+    assert all(1.0 <= p <= 1.05 + 1e-9 for p in pushes)
+
+
+def test_hover_and_tilt_steps_are_eased():
+    """A performance whose hover/tilt start with a jump must not pop."""
+    from rigs.nine import pose_for_frame
+
+    # dense plan: rest until frame 42, then the curve starts at -0.47 / 2.5 deg
+    plan = {
+        "hover": [(f, 0.0 if f < 42 else -0.47) for f in range(40, 80)],
+        "tilt": [(f, 0.0 if f < 42 else 2.5) for f in range(40, 80)],
+    }
+    poses = [pose_for_frame(plan, 40, f) for f in range(1, 41)]
+    hov = [p.hover for p in poses]
+    tilt = [p.tilt_deg for p in poses]
+    assert max(abs(b - a) for a, b in zip(hov, hov[1:], strict=False)) < 0.47 / 2
+    assert max(abs(b - a) for a, b in zip(tilt, tilt[1:], strict=False)) < 2.5 / 2
+    assert hov[0] == 0.0 and hov[-1] == pytest.approx(-0.47)
+    assert tilt[-1] == pytest.approx(2.5)
+    # a window that opens inside a held value does not ramp in
+    held = {"push": [(f, 1.05) for f in range(10, 40)]}
+    assert pose_for_frame(held, 10, 1).push == pytest.approx(1.05)
