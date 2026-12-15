@@ -97,7 +97,7 @@ class FakeRunner:
         if out.suffix == ".png":
             idx = int(re.search(r"eq\(n\\,(\d+)\)", " ".join(argv)).group(1))
             src = Path(argv[argv.index("-i") + 1]).name
-            if src == "stage_excerpt.mp4":
+            if src in ("stage_excerpt.mp4", "ab_stage.mp4"):
                 color = (30, 40, shade(idx))
             elif src == "scene_01.mp4":
                 color = (shade(idx), 200, 20)
@@ -224,9 +224,24 @@ def test_metrics_required_keys_and_row_ten_unscored(inputs):
     assert all({"row", "t_s", "cam", "ssim", "luma_ratio"} <= set(r) for r in m["per_row_ssim"])
     mean = sum(r["ssim"] for r in m["per_row_ssim"]) / 9
     assert m["mean_ssim"] == pytest.approx(mean)
-    # flat synthetic frames: stage luma / ref luma is a known, finite ratio
-    assert all(0 < r["luma_ratio"] < 100 for r in m["per_row_ssim"])
+    # expected values rebuilt independently from the known flat synthetic colours
+    for r, t in zip(m["per_row_ssim"], ab_sheet.TIMES, strict=True):
+        ref = Image.new("RGB", (1920, 1080), (shade(407 + round(t * 30)) or 1, 40, 90))
+        stage = Image.new("RGB", (1920, 1080), (30, 40, shade(round(t * 30))))
+        want_ssim, want_ratio = ab_sheet.score_pair(ref, stage)
+        assert r["ssim"] == pytest.approx(want_ssim)
+        assert r["luma_ratio"] == pytest.approx(want_ratio)
     assert m["blender_wall_s"] == 456.9
+
+
+def test_score_pair_known_values():
+    flat = Image.new("RGB", (64, 64), (100, 100, 100))
+    half = Image.new("RGB", (64, 64), (50, 50, 50))
+    ssim, ratio = ab_sheet.score_pair(flat, flat)
+    assert ssim == pytest.approx(1.0) and ratio == pytest.approx(1.0)
+    ssim, ratio = ab_sheet.score_pair(flat, half)
+    assert ratio == pytest.approx(0.5, abs=0.01)
+    assert ssim < 1.0
 
 
 def test_metrics_json_is_strict(inputs):
@@ -254,7 +269,8 @@ def test_finished_packet_videos_are_probed(inputs):
     tmp_path, wide, metrics = inputs
     _, runner, _ = _run(tmp_path, wide, metrics)
     probed = [Path(c[-1]).name for c in runner.calls if c[0] == "ffprobe"]
-    assert {"ab_stage.mp4", "ab_side_by_side.mp4", "stage_excerpt.mp4"} <= set(probed)
+    # the input is snapshotted once; every later read (including the probe) is the copy
+    assert {"ab_stage.mp4", "ab_side_by_side.mp4"} <= set(probed)
     assert any("-count_frames" in c for c in runner.calls if c[0] == "ffprobe")
 
 
@@ -412,6 +428,100 @@ def test_bad_render_receipt_exits_2(inputs, over):
     _write_metrics(metrics, **over)
     rc, _, _ = _run(tmp_path, wide, metrics)
     assert rc == 2
+
+
+_SHOTS = metrics_in()["shots"]
+
+
+@pytest.mark.parametrize("over", [
+    # gate identities: shot_3 replaced by shot_6
+    {"gates": {f"shot_{i}": {"gates": 0, "set_gates": 0} for i in (1, 2, 6, 4, 5)}},
+    {"gates": {**{f"shot_{i}": {"gates": 0, "set_gates": 0} for i in range(1, 6)},
+               "shot_6": {"gates": 0, "set_gates": 0}}},
+    # boolean exit codes
+    {"gates": {f"shot_{i}": {"gates": False, "set_gates": 0} for i in range(1, 6)}},
+    {"gates": {f"shot_{i}": {"gates": 0, "set_gates": 0, "extra": 0} for i in range(1, 6)}},
+    # passed contradicts exit
+    {"sync": {"passed": True, "exit": 1}},
+    {"sync": {"passed": False, "exit": 0}},
+    {"sync": {"passed": True, "exit": True}},
+    {"sync": {"passed": True}},
+    # five identical starts mislabel every row
+    {"shots": [{**s, "start": 0.0} for s in _SHOTS]},
+    {"shots": [{**s, "index": 1} for s in _SHOTS]},
+    {"shots": [{**s, "beat": "x"} for s in _SHOTS]},
+    {"blender_wall_s": 10**400},
+])
+def test_receipt_identity_and_exit_contract(inputs, over):
+    tmp_path, wide, metrics = inputs
+    _write_metrics(metrics, **over)
+    rc, _, _ = _run(tmp_path, wide, metrics)
+    assert rc == 2
+
+
+def test_truncated_excerpt_is_rejected(inputs):
+    """Only the first Ferrum turn and no Nine visemes still 'passes' sync; it must not."""
+    tmp_path, wide, metrics = inputs
+    doc = json.loads(CUES.read_text(encoding="utf-8"))
+    doc["turns"] = doc["turns"][:1]
+    doc["visemes"] = [v for v in doc["visemes"] if v["actor"] == "ferrum"]
+    cut = tmp_path / "cut_cues.json"
+    cut.write_text(json.dumps(doc), encoding="utf-8")
+    rc, _, out = _run(tmp_path, wide, metrics, cues=cut)
+    assert rc == 2
+    assert not out.exists() or not list(out.glob("*.png"))
+
+
+def test_publish_refuses_directory_destination_and_keeps_it(tmp_path):
+    out, stage = tmp_path / "out", tmp_path / "stage"
+    out.mkdir()
+    stage.mkdir()
+    for name in ab_sheet.PACKET:
+        (stage / name).write_text(f"new-{name}")
+    (out / "GQ.md").mkdir()
+    (out / "GQ.md" / "sentinel").write_text("keep")
+    with pytest.raises(ab_sheet.AbError) as exc:
+        ab_sheet.publish(stage, out)
+    assert exc.value.code == 2
+    assert (out / "GQ.md" / "sentinel").read_text() == "keep"
+    assert not any((out / n).exists() for n in ab_sheet.PACKET if n != "GQ.md")
+
+
+def test_publish_keeps_backup_when_restore_fails(tmp_path, monkeypatch):
+    out, stage = tmp_path / "out", tmp_path / "stage"
+    out.mkdir()
+    stage.mkdir()
+    for name in ab_sheet.PACKET:
+        (out / name).write_text(f"old-{name}")
+        (stage / name).write_text(f"new-{name}")
+    real = ab_sheet.os.replace
+    state = {"n": 0}
+
+    def flaky(src, dst):
+        if Path(src).parent == stage:
+            state["n"] += 1
+            if state["n"] == 3:
+                raise OSError("disk full")
+        elif Path(src).parent.name.startswith(".prev_"):
+            raise OSError("restore denied")
+        return real(src, dst)
+
+    monkeypatch.setattr(ab_sheet.os, "replace", flaky)
+    with pytest.raises(ab_sheet.AbError) as exc:
+        ab_sheet.publish(stage, out)
+    assert "preserved" in str(exc.value)
+    kept = [p for p in out.glob(".prev_*") if p.is_dir()]
+    assert kept
+    assert any((kept[0] / n).read_text() == f"old-{n}" for n in ab_sheet.PACKET
+               if (kept[0] / n).exists())
+
+
+def test_stage_is_hashed_once_and_published_copy_matches(inputs):
+    """The published ab_stage.mp4 is the very bytes whose sha256 matched the receipt."""
+    tmp_path, wide, metrics = inputs
+    _, _, out = _run(tmp_path, wide, metrics)
+    got = hashlib.sha256((out / "ab_stage.mp4").read_bytes()).hexdigest()
+    assert got == STAGE_SHA
 
 
 def test_non_object_receipt_exits_2(inputs):

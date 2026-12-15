@@ -56,6 +56,8 @@ SHEET_CELL = (960, 540)
 PHONE_CELL = (360, 203)
 CAPTION_H = 36
 SHOT_FRAMES = [40, 323, 330, 62, 397]
+EXCERPT_CAST = {"DRONE": "nine", "ADEPT": "ferrum"}
+EXCERPT_TURNS = ["ferrum", "nine", "ferrum", "nine", "ferrum"]
 TIMING_KEYS = (
     "blender_wall_s", "blender_sec_per_frame", "pil_sec_per_frame",
     "pil_equiv_1152_s", "wall_ratio",
@@ -82,9 +84,19 @@ def stage_index(t: float) -> int:
 
 def _finite(value: object, what: str, code: int = 2) -> float:
     """A real, finite number (bool, str, NaN and +-inf are rejected)."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise AbError(f"{what} must be a finite number, got {value!r}", code)
-    return float(value)
+    try:
+        number = float(value)  # a huge int raises OverflowError here
+    except OverflowError as exc:
+        raise AbError(f"{what} is not representable as a number", code) from exc
+    if not math.isfinite(number):
+        raise AbError(f"{what} must be a finite number, got {value!r}", code)
+    return number
+
+
+def _is_exit(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def cam_for_time(t: float, shots: list[dict]) -> str:
@@ -341,28 +353,41 @@ def load_render_metrics(path: Path, stage: Path) -> tuple[list[dict], dict, str]
         shots = render["shots"]
         if not isinstance(shots, list) or len(shots) != len(SHOT_FRAMES):
             raise TypeError(f"'shots' must list {len(SHOT_FRAMES)} shots")
-        starts = []
-        for shot, want in zip(shots, SHOT_FRAMES, strict=True):
+        first = 0
+        for n, (shot, want) in enumerate(zip(shots, SHOT_FRAMES, strict=True), start=1):
             if not isinstance(shot, dict) or not isinstance(shot.get("cam"), str) \
                     or not shot["cam"]:
                 raise TypeError(f"bad shot entry {shot!r}")
-            starts.append(_finite(shot.get("start"), "shot start"))
-            if shot.get("frames") != want:
+            if shot.get("index") != n or isinstance(shot.get("index"), bool) \
+                    or shot.get("beat") != f"shot_{n:02d}":
+                raise TypeError(f"shot {n} has wrong identity {shot.get('index')!r}/"
+                                f"{shot.get('beat')!r}")
+            if shot.get("frames") != want or isinstance(shot.get("frames"), bool):
                 raise TypeError(f"shot frames {shot.get('frames')!r} != {want}")
-        if starts != sorted(starts) or starts[0] != 0:
-            raise TypeError("shot starts must be ascending from 0")
+            if abs(_finite(shot.get("start"), "shot start") - first / FPS) > 1e-4:
+                raise TypeError(f"shot {n} start {shot.get('start')!r} != {first / FPS:.6f}")
+            first += want
+        if first != EXCERPT_FRAMES:
+            raise TypeError("shot frames do not sum to the excerpt")
         if render.get("frames") != EXCERPT_FRAMES or render.get("fps") != FPS:
             raise TypeError("receipt is not the 1152-frame 30 fps excerpt")
         if abs(_finite(render.get("duration_s"), "duration_s") - EXCERPT_DUR) > 1e-6:
             raise TypeError(f"receipt duration_s != {EXCERPT_DUR}")
         gates = render.get("gates")
-        if not isinstance(gates, dict) or len(gates) != len(SHOT_FRAMES):
-            raise TypeError("receipt gates must cover every shot")
+        want_gates = {f"shot_{n}" for n in range(1, len(SHOT_FRAMES) + 1)}
+        if not isinstance(gates, dict) or set(gates) != want_gates:
+            raise TypeError(f"receipt gates must be exactly {sorted(want_gates)}")
         for name, g in gates.items():
-            if not isinstance(g, dict) or any(g.get(k) != 0 for k in ("gates", "set_gates")):
+            if not isinstance(g, dict) or set(g) != {"gates", "set_gates"} \
+                    or not all(_is_exit(v) for v in g.values()):
+                raise TypeError(f"upstream gate {name} is malformed: {g!r}")
+            if any(v != 0 for v in g.values()):
                 raise TypeError(f"upstream gate {name} did not pass: {g!r}")
         sync = render.get("sync")
-        if not isinstance(sync, dict) or sync.get("passed") is not True:
+        if not isinstance(sync, dict) or not _is_exit(sync.get("exit")) \
+                or sync.get("passed") is not (sync["exit"] == 0):
+            raise TypeError("receipt sync result is malformed or inconsistent")
+        if sync["exit"] != 0:
             raise TypeError("receipt sync gate did not pass")
         sha = render.get("mp4_sha256")
         if not isinstance(sha, str) or len(sha) != 64:
@@ -371,29 +396,60 @@ def load_render_metrics(path: Path, stage: Path) -> tuple[list[dict], dict, str]
         raise AbError(f"bad --metrics: {exc}", 2) from exc
     except AbError as exc:
         raise AbError(f"bad --metrics: {exc}", 2) from exc
-    actual = _sha256(stage)
-    if actual != sha:
-        raise AbError(f"--stage sha256 {actual} != render_metrics mp4_sha256 {sha}", 2)
-    return shots, timing, actual
+    return shots, timing, sha
+
+
+def snapshot_stage(stage: Path, dest: Path, want_sha: str) -> str:
+    """Copy ``--stage`` once, hashing the bytes actually copied, and require the receipt hash.
+
+    Everything after this reads the verified snapshot, so a mutable input cannot change
+    between the identity check and the published copy.
+    """
+    h = hashlib.sha256()
+    with stage.open("rb") as src, dest.open("wb") as out:
+        for chunk in iter(lambda: src.read(1 << 20), b""):
+            h.update(chunk)
+            out.write(chunk)
+    actual = h.hexdigest()
+    if actual != want_sha:
+        dest.unlink(missing_ok=True)
+        raise AbError(f"--stage sha256 {actual} != render_metrics mp4_sha256 {want_sha}", 2)
+    return actual
 
 
 def check_excerpt_docs(cues_path: Path, perf_path: Path) -> dict:
     """Run qa.sync and pin cues/performance to the 30 fps zero-lead excerpt."""
     try:
         cues = json.loads(cues_path.read_text(encoding="utf-8"))
+        perf = json.loads(perf_path.read_text(encoding="utf-8"))
         sync_res = qa_sync.analyze(cues_path, perf_path)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
         raise AbError(f"sync input error: {exc}", 2) from exc
     try:
         ok = (
             cues["fps"] == FPS and cues["lead_s"] == 0
-            and abs(float(cues["duration"]) - EXCERPT_DUR) <= 1e-6
+            and abs(_finite(cues["duration"], "cues duration") - EXCERPT_DUR) <= 1e-6
         )
-    except (KeyError, TypeError, ValueError) as exc:
+        turns, visemes = cues["turns"], cues["visemes"]
+        sequence = [t["actor"] for t in turns]
+        spoken = {v["actor"] for v in visemes}
+        ends = [_finite(t["end_s"], "turn end_s") for t in turns]
+        bound = (
+            cues.get("cast_map") == EXCERPT_CAST
+            and sequence == EXCERPT_TURNS
+            and spoken == {"nine", "ferrum"}
+            and set(perf["actors"]) == {"nine", "ferrum"}
+            and bool(perf["actors"]["nine"]["jaw"])
+            and bool(perf["actors"]["ferrum"]["grille"])
+            and max(ends) <= EXCERPT_DUR
+        )
+        ok = ok and bound
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
         raise AbError(f"cues are not the excerpt performance: {exc}", 2) from exc
     if not ok:
         raise AbError(
-            "cues are not the scene_02 excerpt (need fps 30, lead_s 0, duration 38.4)", 2)
+            "cues are not the scene_02 excerpt (need fps 30, lead_s 0, duration 38.4, "
+            f"turns {EXCERPT_TURNS}, Nine and Ferrum visemes and channels)", 2)
     if not sync_res["passed"] or sync_res["max_offset_frames"] > MAX_SYNC_FRAMES:
         raise AbError(
             f"sync gate failed: passed={sync_res['passed']} "
@@ -433,7 +489,7 @@ def build_packet(args, runner, stage_dir: Path, win, shots, timing, stage_sha, s
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-    shutil.copyfile(args.stage, stage_dir / "ab_stage.mp4")
+    # args.stage is the verified snapshot (stage_dir/ab_stage.mp4), see run()
     side_by_side(runner, args.ref, args.stage, win, stage_dir / "ab_side_by_side.mp4")
     stage_out = probe(runner, stage_dir / "ab_stage.mp4")
     check_media(stage_out, "ab_stage.mp4", size=FRAME_SIZE, frames=EXCERPT_FRAMES, audio=True)
@@ -465,7 +521,13 @@ def build_packet(args, runner, stage_dir: Path, win, shots, timing, stage_sha, s
 
 def publish(stage_dir: Path, out: Path) -> None:
     """Move the verified packet into ``out``; roll back to the old files on failure."""
-    backup = Path(tempfile.mkdtemp(prefix="prev_", dir=out))
+    # Refuse before touching anything: only plain files may be replaced, never a directory
+    # or symlink that happens to carry a packet name.
+    for name in PACKET:
+        dest = out / name
+        if (dest.exists() or dest.is_symlink()) and (dest.is_symlink() or not dest.is_file()):
+            raise AbError(f"refusing to replace non-file destination: {dest}", 2)
+    backup = Path(tempfile.mkdtemp(prefix=".prev_", dir=out))
     moved: list[str] = []
     try:
         for name in PACKET:
@@ -474,14 +536,23 @@ def publish(stage_dir: Path, out: Path) -> None:
             moved.append(name)
             os.replace(stage_dir / name, out / name)
     except OSError as exc:
+        failed: list[str] = []
         for name in moved:
-            if (backup / name).exists():
-                os.replace(backup / name, out / name)
-            elif (out / name).exists():
-                (out / name).unlink()
-        raise AbError(f"could not publish packet: {exc}", 1) from exc
-    finally:
+            try:
+                if (backup / name).exists():
+                    os.replace(backup / name, out / name)
+                elif (out / name).exists():
+                    (out / name).unlink()
+            except OSError:
+                failed.append(name)
+        if failed:
+            # Restoration failed: the backup holds the only copy, so it is kept.
+            raise AbError(
+                f"could not publish packet ({exc}) and could not restore {failed}; "
+                f"previous files are preserved in {backup}", 1) from exc
         shutil.rmtree(backup, ignore_errors=True)
+        raise AbError(f"could not publish packet: {exc}", 1) from exc
+    shutil.rmtree(backup, ignore_errors=True)
 
 
 def run(args, runner) -> None:
@@ -492,21 +563,24 @@ def run(args, runner) -> None:
                  args.ref_wide):
         if not path.is_file():
             raise AbError(f"missing input: {path}", 2)
-    shots, timing, stage_sha = load_render_metrics(args.metrics, args.stage)
+    shots, timing, want_sha = load_render_metrics(args.metrics, args.stage)
     sync_res = check_excerpt_docs(args.cues, args.perf)
     _open_rgb(args.wide_frame, "--wide-frame")
-
-    check_media(probe(runner, args.stage), "--stage", size=FRAME_SIZE, frames=EXCERPT_FRAMES,
-                audio=True)
-    check_media(probe(runner, args.ref), "--ref", size=FRAME_SIZE, min_frames=win[1])
-    check_media(probe(runner, args.ref_wide), "--ref-wide", size=FRAME_SIZE,
-                min_frames=WIDE_REF_INDEX + 1)
 
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     stage_dir = Path(tempfile.mkdtemp(prefix=".stage_", dir=out))
     try:
+        stage_sha = snapshot_stage(args.stage, stage_dir / "ab_stage.mp4", want_sha)
+        args.stage = stage_dir / "ab_stage.mp4"  # verified snapshot: the only stage read
+        check_media(probe(runner, args.stage), "--stage", size=FRAME_SIZE,
+                    frames=EXCERPT_FRAMES, audio=True)
+        check_media(probe(runner, args.ref), "--ref", size=FRAME_SIZE, min_frames=win[1])
+        check_media(probe(runner, args.ref_wide), "--ref-wide", size=FRAME_SIZE,
+                    min_frames=WIDE_REF_INDEX + 1)
         build_packet(args, runner, stage_dir, win, shots, timing, stage_sha, sync_res)
+        if _sha256(stage_dir / "ab_stage.mp4") != stage_sha:
+            raise AbError("ab_stage.mp4 changed while the packet was built", 1)
         publish(stage_dir, out)
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
@@ -519,7 +593,7 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
     except AbError as exc:
         print(f"ab_sheet: {exc}", file=sys.stderr)
         return exc.code
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
         print(f"ab_sheet: unexpected input error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     print(f"ab_sheet: ok -> {args.out}")
