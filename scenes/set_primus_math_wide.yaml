@@ -1,0 +1,29 @@
+# Cogitator Primus wide establishing station for math-video episodes.
+meta:
+  fps: 24
+  resolution: [1920, 1080]
+  aspect: "16:9"
+
+cast: []
+
+setups:
+  - id: primus_wide
+    set_ref: primus_math_v1
+    camera_pos: [0.0, -5.567, 0.0]
+    camera_rotation: [90.0, 0.0, 0.0]
+    camera_lens_mm: 75.0
+    camera_shift: [0.0, 0.0]
+    camera_fstop: 8.0
+    camera_focus_m: 5.567
+    framing: wide
+
+beats: []
+fx:
+  - id: candles
+    kind: candle_flicker
+    t_start: 0.0
+    t_end: 4.0
+    intensity: 1.0
+audio:
+  stems: []
+  cues_ref: audio/cues.json

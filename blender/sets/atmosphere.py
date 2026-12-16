@@ -318,7 +318,8 @@ def _volumetrics(profile) -> bool:
 
 def build(ctx: dict) -> None:
     """Add candle lights + flame cards, the incense volume and the embers under ``ctx['root']``."""
-    if not HAS_BPY:
+    # primus_math_v1 has its own 2.67 m stage lights; reliquary EMBER_X/Z assume ~6 m.
+    if not HAS_BPY or ctx.get("set_ref") == "primus_math_v1":
         return
     from slate_stage.sets import atmosphere_math as am
     from slate_stage.sets import reliquary_math as rm

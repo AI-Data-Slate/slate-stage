@@ -56,20 +56,25 @@ def stage(manifest, masks, source: Path, dest: Path) -> list[str]:
     shutil.copy2(Path(source) / manifest.plate.path, paths["plate"])
     with Image.open(paths["plate"]) as plate:
         layers = cut_layers(plate, manifest, masks)
-        flames = find_flames(
-            plate_crop(plate, BOXES["cog_wide"], size=(FRAME_W, FRAME_H)),
-            mask=candles_frame_mask(layers["candles"]),
+        flames = (
+            find_flames(
+                plate_crop(plate, BOXES["cog_wide"], size=(FRAME_W, FRAME_H)),
+                mask=candles_frame_mask(layers["candles"]),
+            )
+            if manifest.set_ref != "primus_math_v1"
+            else []
         )
     (paths["plate"].parent / "layers").mkdir(exist_ok=True)
     for name, layer in layers.items():
         layer.save(paths[name], format="PNG")
         print(f"  staged {paths[name]}")
-    flames_file = paths["plate"].parent / FLAMES_FILE
-    flames_file.write_text(
-        json.dumps({"size": [FRAME_W, FRAME_H], "flames": [list(p) for p in flames]}) + "\n",
-        encoding="utf-8",
-    )
-    print(f"  staged {flames_file} ({len(flames)} flames)")
+    if manifest.set_ref != "primus_math_v1":
+        flames_file = paths["plate"].parent / FLAMES_FILE
+        flames_file.write_text(
+            json.dumps({"size": [FRAME_W, FRAME_H], "flames": [list(p) for p in flames]}) + "\n",
+            encoding="utf-8",
+        )
+        print(f"  staged {flames_file} ({len(flames)} flames)")
     return []
 
 
@@ -90,7 +95,7 @@ def verify(manifest, dest: Path) -> list[str]:
     if errors:
         return errors
     layers = load_staged_layers(manifest, dest)
-    errors = layer_checks(layers)
+    errors = layer_checks(layers, set_ref=manifest.set_ref)
     flames_path = paths["plate"].parent / FLAMES_FILE
     if flames_path.is_file() and "candles" in layers:
         errors += flame_anchor_checks(flames_path, layers["candles"])
