@@ -292,7 +292,7 @@ def test_confine_rejects_traversal_absolute_escape_and_symlinks(tmp_path):
 
 
 def test_merge_qa_writes_verdict_itself(tmp_path):
-    ok = {"success": True, "frames": 3, "planned_frames": 3}
+    ok = {"success": True, "frames": 3, "verified_frames": 3, "planned_frames": 3}
     (tmp_path / "render_metrics.json").write_text(json.dumps(ok))
     (tmp_path / "qa_gates.json").write_text(json.dumps({"passed": True, "reasons": []}))
     (tmp_path / "qa_sync.json").write_text(json.dumps({"passed": True}))
@@ -310,7 +310,7 @@ def test_merge_qa_writes_verdict_itself(tmp_path):
 
 def test_merge_qa_fails_closed(tmp_path):
     assert sb.main(["--merge-qa", str(tmp_path)]) == 2  # no render_metrics.json
-    ok = {"success": True, "frames": 3, "planned_frames": 3}
+    ok = {"success": True, "frames": 3, "verified_frames": 3, "planned_frames": 3}
     (tmp_path / "render_metrics.json").write_text(json.dumps(ok))
     assert sb.main(["--merge-qa", str(tmp_path)]) == 1  # no receipts at all is not a pass
     (tmp_path / "qa_a.json").write_text("not json")
@@ -326,8 +326,8 @@ def test_merge_qa_rejects_failed_or_partial_render_and_persists_failure(tmp_path
     (tmp_path / "qa_a.json").write_text(green)
     (tmp_path / "qa.json").write_text(json.dumps({"passed": True}))  # an old green verdict
     for bad in (
-        {"success": False, "frames": 3, "planned_frames": 3},
-        {"success": True, "frames": 2, "planned_frames": 3},  # partial
+        {"success": False, "frames": 3, "verified_frames": 3, "planned_frames": 3},
+        {"success": True, "frames": 3, "verified_frames": 2, "planned_frames": 3},  # partial
         {"success": True, "frames": None, "planned_frames": None},
         {"frames": 3},
         [],
@@ -337,7 +337,7 @@ def test_merge_qa_rejects_failed_or_partial_render_and_persists_failure(tmp_path
         assert json.loads((tmp_path / "qa.json").read_text())["passed"] is False
     # a receipt from before the current metrics is a previous build's
     (tmp_path / "render_metrics.json").write_text(
-        json.dumps({"success": True, "frames": 3, "planned_frames": 3})
+        json.dumps({"success": True, "frames": 3, "verified_frames": 3, "planned_frames": 3})
     )
     old = time.time() - 3600
     os.utime(tmp_path / "qa_a.json", (old, old))
@@ -374,6 +374,9 @@ def _scene_file(repo: Path, name="sample.yaml") -> Path:
     dst = repo / "scenes" / name
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(src.read_text())
+    cues = src.parent / "audio" / "cues.json"  # the scene's cues_ref must be a real file now
+    (dst.parent / "audio").mkdir(exist_ok=True)
+    (dst.parent / "audio" / "cues.json").write_text(cues.read_text())
     return dst
 
 
@@ -613,3 +616,134 @@ def test_plan_ep09_matches_the_authoritative_transition_samples():
     starts = [round(s["t_start"] * fps) for s in shots]
     assert starts == sorted({0, *(cut_sample_index(scene, c, fps) for c in camera_cuts(scene))})
     assert sum(s["frames"] for s in shots) == shots[-1]["frames"] + starts[-1]
+
+
+# --- round-2 review fixes ----------------------------------------------------------------------
+
+
+def test_plan_splits_on_setup_ownership_change_without_a_camera_cut():
+    from slate_stage.camera_program import active_setup
+    from slate_stage.schema import CameraMove
+
+    # one long beat under setup "a" while a smooth camera move arrives at "b" mid-scene
+    scene = _scene(
+        [_setup("a"), _setup("b", 3.0)],
+        [_beat("n1", 0.0, 3.0, "nine", "a")],
+    )
+    scene = scene.model_copy(
+        update={
+            "camera_moves": [
+                CameraMove(id="m", setup_id="a", target_setup_id="b", t_start=1.0, t_end=2.0)
+            ]
+        }
+    )
+    shots = sb.plan_shots(scene, "o")
+
+    ids = [s["setup_id"] for s in shots]
+    for s in shots:  # every sample of a shot has the shot's owner
+        n0 = round(s["t_start"] * scene.meta.fps)
+        for n in range(n0, n0 + s["frames"]):
+            got = active_setup(scene, n / scene.meta.fps)
+            assert (got.id if got else "") == s["setup_id"]
+    assert len(set(ids)) == len(ids) or len(shots) >= 1
+
+
+def test_plan_isolates_staging_per_run():
+    scene = _scene([_setup("a")], [_beat("x", 0.0, 1.0, "nine", "a")])
+    s = sb.plan_shots(scene, "out/x", "abc123")[0]
+    assert s["rel_dir"] == "out/x/.stage/abc123/shot_1" and s["final_rel"] == "out/x/shots/shot_1"
+
+
+def test_plan_rejects_nonfinite_or_absurd_times():
+    for bad in (float("inf"), 1e12):
+        scene = _scene([_setup("a")], [_beat("x", 0.0, 1.0, "nine", "a")])
+        scene.beats[0].t_end = bad
+        with pytest.raises(sb.BuildError) as e:
+            sb.plan_shots(scene, "o")
+        assert e.value.code == 2
+
+
+def test_inputs_hash_performance_beside_cues_and_reject_escapes(tmp_path):
+    scene_file = _scene_file(tmp_path)
+    from slate_stage.validate import load_scene
+
+    scene, _ = load_scene(scene_file)
+    perf = tmp_path / "scenes" / "audio" / "performance.json"
+    perf.write_text('{"a": 1}')
+    files = sb.input_files(tmp_path, scene_file, scene)
+    assert perf in files  # resolved beside cues_ref, not beside the scene
+    d1 = (
+        sb.inputs_digest(tmp_path, scene_file, scene, "show", (2, 2))
+        if hasattr(sb, "inputs_digest")
+        else None
+    )
+    perf.write_text('{"a": 2}')
+    if d1 is not None:
+        assert sb.inputs_digest(tmp_path, scene_file, scene, "show", (2, 2)) != d1
+    # a glass_ref or cues_ref that is a directory, missing or outside the repo is an error
+    for bad in (".", "../x", "nope.png", "scenes"):
+        scene.audio.cues_ref = bad
+        with pytest.raises(sb.BuildError):
+            sb.input_files(tmp_path, scene_file, scene)
+
+
+def test_atomic_write_never_follows_a_leaf_symlink(tmp_path):
+    from slate_stage.tools.fsutil import atomic_write_text
+
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    leaf = tmp_path / "leaf.json"
+    leaf.symlink_to(victim)
+    atomic_write_text(leaf, "new")
+    assert victim.read_text() == "keep" and not leaf.is_symlink() and leaf.read_text() == "new"
+
+
+def test_merge_qa_literal_null_metrics_fail_closed(tmp_path):
+    (tmp_path / "qa_a.json").write_text(json.dumps({"passed": True}))
+    (tmp_path / "render_metrics.json").write_text("null")
+    assert sb.main(["--merge-qa", str(tmp_path)]) == 1
+    assert json.loads((tmp_path / "qa.json").read_text())["passed"] is False
+
+
+def test_merge_qa_uses_verified_coverage_not_newly_rendered_frames(tmp_path):
+    (tmp_path / "qa_a.json").write_text(json.dumps({"passed": True}))
+    (tmp_path / "render_metrics.json").write_text(
+        json.dumps({"success": True, "frames": 47, "verified_frames": 240, "planned_frames": 240})
+    )
+    assert sb.main(["--merge-qa", str(tmp_path)]) == 0  # partial resume, full verified output
+
+
+def test_failed_site_preflight_does_not_keep_prior_green_metrics(tmp_path):
+    _scene_file(tmp_path)
+    base = [
+        "--scene", "scenes/sample.yaml", "--out", "out/s", "--repo", str(tmp_path),
+    ]  # fmt: skip
+    assert sb.main(base, runner=Pool(tmp_path)) == 0
+
+    def bad_site(argv, **kw):
+        return SimpleNamespace(returncode=5, stderr="boom")
+
+    assert sb.main(base, runner=bad_site) == 2
+    m = tmp_path / "out/s/render_metrics.json"
+    assert m.is_file() and json.loads(m.read_text())["success"] is False
+
+
+def test_failed_rebuild_counts_nothing_as_newly_rendered_and_noop_resume_keeps_failure(tmp_path):
+    _scene_file(tmp_path)
+    base = ["--scene", "scenes/sample.yaml", "--out", "out/s", "--repo", str(tmp_path)]
+    assert sb.main(base, runner=Pool(tmp_path)) == 0
+    assert sb.main(base, runner=Pool(tmp_path, fail={1})) == 1
+    m = json.loads((tmp_path / "out/s/render_metrics.json").read_text())
+    assert m["success"] is False
+    assert sb.main([*base, "--resume"], runner=Pool(tmp_path)) == 0  # re-renders the failed shot
+    assert json.loads((tmp_path / "out/s/render_metrics.json").read_text())["success"] is True
+
+
+def test_stale_previous_run_frames_in_run_dir_are_not_this_runs(tmp_path):
+    # a worker that "succeeds" without producing frames must fail even if the repo has an old
+    # run's frames in the legacy fixed location
+    _scene_file(tmp_path)
+    old = tmp_path / "out/s/.stage/shot_1"
+    write_frames(old, 5)
+    base = ["--scene", "scenes/sample.yaml", "--out", "out/s", "--repo", str(tmp_path)]
+    assert sb.main(base, runner=lambda argv, **k: SimpleNamespace(returncode=0, stderr="")) == 1

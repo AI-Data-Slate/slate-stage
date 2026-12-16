@@ -33,6 +33,7 @@ from pathlib import Path
 import yaml
 
 from slate_stage.sets import reliquary_math as rm
+from slate_stage.tools.fsutil import atomic_write_text
 
 SET_REF = "reliquary_portrait_v1"
 GLASS_SIZE = (852, 712)
@@ -261,7 +262,13 @@ def export_glass(
         if (out / "glass").is_symlink():
             raise ShortError(f"{out / 'glass'} is a symlink")
         sf = out / "glass" / f"{bid}.glass_spec.json"
-        sf.write_text(json.dumps(glass_spec(b), indent=2, ensure_ascii=False) + "\n")
+        png = out / "glass" / f"{bid}.png"
+        for leaf in (png, sf):  # protect every leaf BEFORE the exporter writes anything
+            if leaf.is_symlink():
+                raise ShortError(f"{leaf} is a symlink")
+        if png.exists():  # a previous run's PNG must not satisfy this run's export
+            png.unlink()
+        atomic_write_text(sf, json.dumps(glass_spec(b), indent=2, ensure_ascii=False) + "\n")
         argv = [
             str(py), str(repo / "tools" / "glass_export.py"), "--source", str(pilot),
             "--spec-file", str(sf), "--out-dir", str(out / "glass"), "--name", bid,
@@ -270,7 +277,6 @@ def export_glass(
         res = runner(argv)
         if res.returncode != 0:
             raise ShortError(f"glass_export failed for beat {bid!r} (exit {res.returncode})")
-        png = out / "glass" / f"{bid}.png"
         if png.is_symlink() or not png.is_file() or png.stat().st_size == 0:
             raise ShortError(f"glass_export produced no PNG for beat {bid!r}")
         try:
@@ -317,11 +323,12 @@ def main(argv=None, runner: Callable = lambda a: subprocess.run(a, check=False))
         scene = build_scene(spec, timeline, refs, args.audio_stem)
         Scene.model_validate(scene)
         out.mkdir(parents=True, exist_ok=True)
-        (out / "scene.yaml").write_text(yaml.safe_dump(scene, sort_keys=False))
+        atomic_write_text(out / "scene.yaml", yaml.safe_dump(scene, sort_keys=False))
         perf = out / "performance.json"
-        if not perf.exists():  # the audio step owns it once filled; never clobber that
-            perf.write_text(json.dumps({"version": 1, "fps": FPS, "actors": {}}, indent=2) + "\n")
-        (out / "safe_boxes.json").write_text(json.dumps(safe_boxes(), indent=2) + "\n")
+        if not perf.exists() and not perf.is_symlink():  # the audio step owns it once filled
+            empty = {"version": 1, "fps": FPS, "actors": {}}
+            atomic_write_text(perf, json.dumps(empty, indent=2) + "\n")
+        atomic_write_text(out / "safe_boxes.json", json.dumps(safe_boxes(), indent=2) + "\n")
     except (ShortError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f"short_scene: {exc}", file=sys.stderr)
         return 2
