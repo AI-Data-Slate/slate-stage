@@ -699,17 +699,18 @@ def test_atomic_write_never_follows_a_leaf_symlink(tmp_path):
 
 
 def test_merge_qa_literal_null_metrics_fail_closed(tmp_path):
-    (tmp_path / "qa_a.json").write_text(json.dumps({"passed": True}))
     (tmp_path / "render_metrics.json").write_text("null")
+    (tmp_path / "qa_a.json").write_text(json.dumps({"passed": True}))
     assert sb.main(["--merge-qa", str(tmp_path)]) == 1
     assert json.loads((tmp_path / "qa.json").read_text())["passed"] is False
 
 
 def test_merge_qa_uses_verified_coverage_not_newly_rendered_frames(tmp_path):
-    (tmp_path / "qa_a.json").write_text(json.dumps({"passed": True}))
     (tmp_path / "render_metrics.json").write_text(
         json.dumps({"success": True, "frames": 47, "verified_frames": 240, "planned_frames": 240})
     )
+    # receipts must not predate the metrics (stale check), so write them second
+    (tmp_path / "qa_a.json").write_text(json.dumps({"passed": True}))
     assert sb.main(["--merge-qa", str(tmp_path)]) == 0  # partial resume, full verified output
 
 
