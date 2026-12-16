@@ -28,6 +28,17 @@ class Keyframe:
     setup_id: str
 
 
+JPEG_QUALITY = 92
+
+
+def save_sheet(sheet, out_path) -> None:
+    """PNG by default; ``.jpg``/``.jpeg`` paths are written as JPEG at quality 92."""
+    if str(out_path).lower().endswith((".jpg", ".jpeg")):
+        sheet.convert("RGB").save(out_path, format="JPEG", quality=JPEG_QUALITY)
+    else:
+        sheet.save(out_path)
+
+
 def _active_beat(scene: Scene, t: float):
     for b in scene.beats:
         if b.t_start <= t < b.t_end:
@@ -125,9 +136,7 @@ def build_contact_sheet(
         )
     for i, kf in enumerate(kfs):
         cx, cy = (i % cols) * cell_width, (i // cols) * cell_h
-        src = Image.open(
-            pick_frame(frames, kf.t, scene.meta.fps, start_s)
-        ).convert("RGB")
+        src = Image.open(pick_frame(frames, kf.t, scene.meta.fps, start_s)).convert("RGB")
         sheet.paste(src.resize((cell_width, thumb_h)), (cx, cy))
         draw.rectangle([cx, cy + thumb_h, cx + cell_width - 1, cy + cell_h - 1], fill=(0, 0, 0))
         ty = cy + thumb_h
@@ -137,7 +146,7 @@ def build_contact_sheet(
         draw.rectangle([cx, cy, cx + cell_width - 1, cy + cell_h - 1], outline=(60, 60, 70))
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(out_path)
+    save_sheet(sheet, out_path)
     return out_path
 
 
@@ -159,11 +168,7 @@ def build_transition_contact_sheet(
     fps = scene.meta.fps
     ordered_ids = sorted(frames)
     min_frame, max_frame = ordered_ids[0], ordered_ids[-1]
-    window_end = (
-        end_s
-        if end_s is not None
-        else start_s + (max_frame - 1) / fps
-    )
+    window_end = end_s if end_s is not None else start_s + (max_frame - 1) / fps
     # One row per resolved camera cut (camera-only cuts included, simultaneous
     # beats collapsed) whose incoming frame lies inside the rendered window.
     boundaries = [
@@ -247,7 +252,7 @@ def build_transition_contact_sheet(
 
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(out_path)
+    save_sheet(sheet, out_path)
     return out_path
 
 

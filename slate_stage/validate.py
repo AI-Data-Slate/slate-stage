@@ -272,9 +272,7 @@ def main(argv: list[str] | None = None) -> int:
         return _report(errors)
 
     assert scene is not None
-    errors = validate_semantics(
-        scene, scene_path, strict_continuity=args.strict_continuity
-    )
+    errors = validate_semantics(scene, scene_path, strict_continuity=args.strict_continuity)
     if errors:
         return _report(errors)
 

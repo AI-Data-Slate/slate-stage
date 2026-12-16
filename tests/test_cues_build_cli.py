@@ -28,8 +28,7 @@ REPO_ROOT = Path(__file__).parent.parent
 def _write_mono_wav(path: Path, duration_s: float, freq: float = 220.0) -> None:
     n = int(round(RATE_HZ * duration_s))
     frames = b"".join(
-        struct.pack("<h", int(10000 * math.sin(2 * math.pi * freq * i / RATE_HZ)))
-        for i in range(n)
+        struct.pack("<h", int(10000 * math.sin(2 * math.pi * freq * i / RATE_HZ))) for i in range(n)
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as out:

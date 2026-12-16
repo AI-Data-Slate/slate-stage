@@ -208,9 +208,7 @@ def test_baked_ep09_plan_passes_sync_gate(ops):
     plan = ops.build_bake_plan(perf, 0, 1691)
     baked: dict = {"version": 1, "fps": perf.fps, "actors": {}}
     for (actor, channel), values in plan.items():
-        baked["actors"].setdefault(actor, {})[channel] = [
-            [frame, value] for frame, value in values
-        ]
+        baked["actors"].setdefault(actor, {})[channel] = [[frame, value] for frame, value in values]
     assert validate_inputs(cues, baked) is None
     result = check_sync(cues, baked)
     assert result.passed, "\n".join(result.reasons)
@@ -316,9 +314,7 @@ def test_bake_keys_render_frame_one_at_start_frame(
     """
     monkeypatch.setattr(ops, "HAS_BPY", True)
     jaw_proxy = _TrackingObject()
-    monkeypatch.setattr(
-        ops, "create_proxies", lambda obj, actor_id, channels: {"jaw": jaw_proxy}
-    )
+    monkeypatch.setattr(ops, "create_proxies", lambda obj, actor_id, channels: {"jaw": jaw_proxy})
     perf = tmp_path / "performance.json"
     perf.write_text("{}", encoding="utf-8")
 
@@ -365,9 +361,7 @@ def test_keyframe_camera_uses_start_offset(director, monkeypatch):
     seen: list[float] = []
 
     monkeypatch.setattr(director, "HAS_BPY", True)
-    monkeypatch.setattr(
-        director, "apply_camera_state", lambda cam, state: seen.append(state)
-    )
+    monkeypatch.setattr(director, "apply_camera_state", lambda cam, state: seen.append(state))
     monkeypatch.setitem(
         sys.modules,
         "slate_stage.camera_program",
@@ -391,13 +385,9 @@ def test_keyframe_camera_uses_start_offset(director, monkeypatch):
 def test_render_frames_sets_scene_timebase(director, monkeypatch, tmp_path):
     """GLB timing follows the scene fps, not Blender's 24-fps default."""
     scene = types.SimpleNamespace(
-        render=types.SimpleNamespace(
-            image_settings=types.SimpleNamespace(), fps=24, fps_base=1.0
-        ),
+        render=types.SimpleNamespace(image_settings=types.SimpleNamespace(), fps=24, fps_base=1.0),
         display=types.SimpleNamespace(
-            shading=types.SimpleNamespace(
-                light="", color_type="", show_shadows=True
-            )
+            shading=types.SimpleNamespace(light="", color_type="", show_shadows=True)
         ),
     )
     rendered: list[bool] = []

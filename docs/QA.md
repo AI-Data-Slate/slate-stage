@@ -185,3 +185,16 @@ Pass `transitions_sheet.png` to `vision_analyze` with this prompt (pass = yes, y
 > Each row is one cut pair: left cell is the outgoing frame (`OUT`), right cell is the incoming frame (`IN`). Answer yes or no with one sentence each: (1) Does every hard-cut row show a clean, crisp cut with no motion smear or half-interpolated camera between left and right? (2) Do recurring actors keep consistent left-to-right screen orientation unless labeled as an intentional cut reversal? (3) Are there any sudden unintended lighting pops, white-balance shifts, or broken rig poses across hold/same-setup pairs? (4) Is the composition in both cells legible, non-black, and free of clipped heads or props?
 
 Audio/loudness QA stays in youtube-pilot.
+
+## Portrait (9:16) gates
+
+| Gate | Invocation | Rule |
+|---|---|---|
+| Shorts safe zone | `qa.gates --aspect 9:16 --safe-boxes safe_boxes.json` | Cast boxes and every `glass` box inside `SHORTS_SAFE_MARGINS` (left .05, right .14, top .08, bottom .20 = `[54, 153.6, 928.8, 1536]` at 1080x1920); cast overlap still checked, and no cast box may intersect a `glass` box. The `actor_boxes` in `--safe-boxes` are the cast when no `--boxes`/`--scene` is given; empty or malformed input exits 2; under `--framing punchin` the `glass` bounds are still checked. `--t` and `--framing` are unchanged. |
+| Portrait glass | `qa.glass --camera portrait_wide [--tone receipt]` | Same luma / green (or receipt) rule on the portrait glass rect. |
+| Set gates | `qa.set_gates ... --glass-tone receipt` | A 9:16 scene defaults the camera to `portrait_wide`; flicker and plate parity are skipped (`portrait frame`). |
+| Sheets | `qa.contact_sheet` | `.jpg`/`.jpeg` sheets are written at JPEG quality 92. |
+
+`stage_build --merge-qa OUT_DIR [--json PATH]` merges `render_metrics.json` and `qa_*.json` into
+`OUT_DIR/qa.json` (fails closed: no receipts, an unreadable receipt or a non-`true` `passed`
+is a failure).

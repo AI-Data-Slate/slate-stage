@@ -44,9 +44,7 @@ def test_cast_entry_defaults_to_null_variant(tmp_path: Path):
     """No field in the scene means the approved staff variant."""
     from slate_stage.schema import CastEntry
 
-    actor = CastEntry(
-        id="ferrum", rig_ref="adept_v3", setup_id="right_station", facing="left"
-    )
+    actor = CastEntry(id="ferrum", rig_ref="adept_v3", setup_id="right_station", facing="left")
     assert actor.rig_variant is None
 
 
@@ -124,7 +122,5 @@ def test_registry_accepts_variant_argument(monkeypatch):
         "staged_manifest",
         lambda rig_ref, art_root=None: (FakeManifest(), Path("/tmp/art")),
     )
-    registry.build_actor(
-        "ferrum", "adept_v3", expected, (0, 0, 0), variant="nostaff"
-    )
+    registry.build_actor("ferrum", "adept_v3", expected, (0, 0, 0), variant="nostaff")
     assert seen["variant"] == "nostaff"

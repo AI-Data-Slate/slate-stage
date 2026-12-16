@@ -6,6 +6,7 @@ moving layer. The card port ignored it, so both tooth rows moved together.
 Pillow only (Blender's embedded Python has no numpy). Off unless
 ``SLATE_NINE_JAW_CUT=1``; global rig defaults are unchanged.
 """
+
 from __future__ import annotations
 
 import os
@@ -58,7 +59,7 @@ def seam_rows(image: Image.Image, cut: dict) -> dict[int, float]:
     kk = max(2, int(0.008 * w))
     smoothed: dict[int, float] = {}
     for i, x in enumerate(cols):
-        window = [raw[c] for c in cols[max(0, i - 4 * kk): i + 4 * kk + 1]]
+        window = [raw[c] for c in cols[max(0, i - 4 * kk) : i + 4 * kk + 1]]
         smoothed[x] = float(statistics.median(window))
     return smoothed
 

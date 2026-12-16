@@ -66,8 +66,15 @@ def value_at(points: list[list], frame: int) -> float:
 
 def test_rhubarb_shape_table():
     assert NINE_JAW_SHAPES == {
-        "X": 0.0, "A": 0.0, "B": 0.25, "C": 0.5,
-        "D": 1.0, "E": 0.6, "F": 0.3, "G": 0.2, "H": 0.45,
+        "X": 0.0,
+        "A": 0.0,
+        "B": 0.25,
+        "C": 0.5,
+        "D": 1.0,
+        "E": 0.6,
+        "F": 0.3,
+        "G": 0.2,
+        "H": 0.45,
     }
 
 
@@ -104,9 +111,12 @@ def test_all_channels_respect_clamps(tmp_path):
         for name, points in channels.items():
             spec = CHANNEL_SPECS[actor][name]
             for frame, value in points:
-                assert (
-                    spec["min"] - 1e-9 <= value <= spec["max"] + 1e-9
-                ), (actor, name, frame, value)
+                assert spec["min"] - 1e-9 <= value <= spec["max"] + 1e-9, (
+                    actor,
+                    name,
+                    frame,
+                    value,
+                )
                 assert isinstance(frame, int)
 
 
@@ -178,9 +188,7 @@ def test_first_and_last_key_present(tmp_path):
 def test_jaw_holds_shape_until_next_onset(tmp_path):
     cues = make_cues(tmp_path)
     nine = build_performance(cues)["actors"]["nine"]
-    visemes = sorted(
-        (v for v in cues["visemes"] if v["actor"] == "nine"), key=lambda v: v["t0"]
-    )
+    visemes = sorted((v for v in cues["visemes"] if v["actor"] == "nine"), key=lambda v: v["t0"])
     fps, lead = cues["fps"], cues["lead_s"]
     for vis in visemes:
         onset = frame_at(vis["t0"], fps, lead)
@@ -192,9 +200,7 @@ def test_jaw_holds_shape_until_next_onset(tmp_path):
     )
     mid_turn = (second_turn["start_s"] + second_turn["end_s"]) / 2
     mid = frame_at(mid_turn, fps, lead)
-    last_shape = max(
-        (v for v in visemes if v["t0"] <= mid_turn), key=lambda v: v["t0"]
-    )
+    last_shape = max((v for v in visemes if v["t0"] <= mid_turn), key=lambda v: v["t0"])
     assert value_at(nine["jaw"], mid) == NINE_JAW_SHAPES[last_shape["shape"]]
 
 
@@ -312,14 +318,12 @@ def test_idle_blink_outside_turns(tmp_path):
         f
         for f in range(perf["monocle_iris"][0][0], perf["monocle_iris"][-1][0])
         if not any(
-            frame_at(t["start_s"], fps, lead) <= f <= frame_at(t["end_s"], fps, lead)
-            for t in turns
+            frame_at(t["start_s"], fps, lead) <= f <= frame_at(t["end_s"], fps, lead) for t in turns
         )
     ]
     assert gaps
     assert any(
-        value_at(perf["monocle_iris"], f) < 0.7
-        and value_at(perf["monocle_lid"], f) > 0.0
+        value_at(perf["monocle_iris"], f) < 0.7 and value_at(perf["monocle_lid"], f) > 0.0
         for f in gaps
     )
 

@@ -46,9 +46,7 @@ def test_beat_past_audio_end(tmp_path, sample_yaml):
     sample_yaml["beats"][-1]["t_end"] = 12.0
     path = tmp_path / "scene.yaml"
     (tmp_path / "audio").mkdir()
-    (tmp_path / "audio" / "cues.json").write_text(
-        json.dumps({"duration": 10.0}), encoding="utf-8"
-    )
+    (tmp_path / "audio" / "cues.json").write_text(json.dumps({"duration": 10.0}), encoding="utf-8")
     path.write_text(_dump_yaml(sample_yaml), encoding="utf-8")
     scene, errors = load_scene(path)
     assert errors == []

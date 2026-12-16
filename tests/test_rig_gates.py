@@ -126,8 +126,17 @@ def test_check_limits_record_flags_fragment_and_hole(tmp_path):
     # Same block plus a detached 2x2 fragment and a punched hole.
     for x in range(5, 15):
         for y in range(5, 15):
-            if (x, y) not in {(7, 7), (7, 8), (7, 9), (8, 7), (8, 8), (8, 9),
-                              (9, 7), (9, 8), (9, 9)}:
+            if (x, y) not in {
+                (7, 7),
+                (7, 8),
+                (7, 9),
+                (8, 7),
+                (8, 8),
+                (8, 9),
+                (9, 7),
+                (9, 8),
+                (9, 9),
+            }:
                 limit.putpixel((x, y), (255, 255, 255, 255))
     for x in range(17, 19):
         for y in range(17, 19):
@@ -144,8 +153,7 @@ def test_check_limits_record_flags_fragment_and_hole(tmp_path):
     assert len(result.reasons) >= 2
     assert any("hole" in reason.lower() for reason in result.reasons)
     assert any(
-        "fragment" in reason.lower() or "component" in reason.lower()
-        for reason in result.reasons
+        "fragment" in reason.lower() or "component" in reason.lower() for reason in result.reasons
     )
 
 
@@ -182,8 +190,7 @@ def _save_rect(path, size, rects, holes=()):
 
 
 def _record(label="jaw_max", **extra):
-    return {"rig": "nine", "label": label, "alpha": "limit.png",
-            "scales_x": {"root": 1.0}, **extra}
+    return {"rig": "nine", "label": label, "alpha": "limit.png", "scales_x": {"root": 1.0}, **extra}
 
 
 def test_large_silhouette_loss_fails_and_tolerance_is_honoured(tmp_path):
@@ -193,9 +200,7 @@ def test_large_silhouette_loss_fails_and_tolerance_is_honoured(tmp_path):
     record = _record()
     # delta = 0.6 -> passes a loose tolerance, fails a tight one.
     assert check_limits_record(record, tmp_path, (40, 40), 0.75).passed
-    assert not check_limits_record(
-        record, tmp_path, (40, 40), DEFAULT_COVERAGE_TOLERANCE
-    ).passed
+    assert not check_limits_record(record, tmp_path, (40, 40), DEFAULT_COVERAGE_TOLERANCE).passed
     tight = check_limits_record(record, tmp_path, (40, 40), 0.06)
     assert not tight.passed
     assert any("coverage delta" in reason for reason in tight.reasons)
@@ -363,8 +368,9 @@ def test_real_labels_rest_only_does_not_pass(tmp_path, capsys):
     image.save(tmp_path / "rest.png")
     image.save(tmp_path / "approved.png")
     limits = {
-        "renders": [{"rig": "nine", "label": "rest", "alpha": "rest.png",
-                     "scales_x": {"root": 1.0}}],
+        "renders": [
+            {"rig": "nine", "label": "rest", "alpha": "rest.png", "scales_x": {"root": 1.0}}
+        ],
         "rigs": {"nine": {"width": 20, "height": 20}},
         "approved": {"nine": "approved.png"},
     }
@@ -377,10 +383,14 @@ def test_real_labels_rest_only_does_not_pass(tmp_path, capsys):
 def test_real_labels_complete_plan_is_accepted():
     from slate_stage.rigs.pose_specs import expected_labels
 
-    data = {"rigs": {"nine": {}, "ferrum": {}}, "renders": [
-        {"rig": rig, "label": label}
-        for rig in ("nine", "ferrum") for label in expected_labels(rig)
-    ]}
+    data = {
+        "rigs": {"nine": {}, "ferrum": {}},
+        "renders": [
+            {"rig": rig, "label": label}
+            for rig in ("nine", "ferrum")
+            for label in expected_labels(rig)
+        ],
+    }
     assert rig_gates.completeness_check(data).passed
     data["renders"].pop()
     assert not rig_gates.completeness_check(data).passed
@@ -399,7 +409,9 @@ def test_rest_render_size_must_match_approved_art(tmp_path):
     big.save(tmp_path / "rest.png")
     result = render_checks(
         [{"rig": "nine", "label": "rest", "alpha": "rest.png", "scales_x": {}}],
-        tmp_path, {"nine": (40, 40)}, {"nine": tmp_path / "approved.png"},
+        tmp_path,
+        {"nine": (40, 40)},
+        {"nine": tmp_path / "approved.png"},
     )
     assert not result.passed
     assert any("render size" in reason for reason in result.reasons)

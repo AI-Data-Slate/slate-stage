@@ -84,9 +84,7 @@ def find_flames(image, mask=None) -> list[tuple[int, int]]:
     r, g, b = rgb.split()
     # Thresholds on 0..1 floats: v / 255 > t  <=>  v > 255 * t.
     mask_img = r.point(lambda v: 255 if v > 255 * FLAME_R_MIN else 0)
-    mask_img = ImageChops.multiply(
-        mask_img, g.point(lambda v: 255 if v > 255 * FLAME_G_MIN else 0)
-    )
+    mask_img = ImageChops.multiply(mask_img, g.point(lambda v: 255 if v > 255 * FLAME_G_MIN else 0))
     diff = ImageChops.subtract(r, b)  # clipped at 0, which never exceeds the threshold
     mask_img = ImageChops.multiply(
         mask_img, diff.point(lambda v: 255 if v > 255 * FLAME_RB_MIN else 0)
@@ -212,14 +210,15 @@ def smoke_speed_mps(px_per_s: float) -> float:
     return px_per_s * SMOKE_M_PER_PX
 
 
-def glass_pyramid() -> dict:
+def glass_pyramid(rect: dict | None = None) -> dict:
     """Slope bounds of the pyramid from the station through the glass rect.
 
     ``{"x": (lo, hi), "z": (lo, hi)}`` with the slopes ``X / (Y + 8)`` and
-    ``(Z - 1.35) / (Y + 8)`` of the glass edges seen from the station: a world point is
-    in the pyramid when both of its slopes are inside the bounds.
+    ``(Z - 1.35) / (Y + 8)`` of the glass edges seen from the station (``rect``: a world rect,
+    default the wide glass): a world point is in the pyramid when both of its slopes are
+    inside the bounds.
     """
-    rect = glass_rect_world()
+    rect = rect or glass_rect_world()
     depth = GLASS_Y + 8.0
     return {
         "x": (rect["x"][0] / depth, rect["x"][1] / depth),

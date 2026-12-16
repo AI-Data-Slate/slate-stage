@@ -44,6 +44,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from slate_stage.tools import dispatch
+
 if TYPE_CHECKING:  # control-host only: the media-run worker venvs have no pydantic/jsonschema
     from slate_stage.schema import Scene
 
@@ -148,7 +150,11 @@ class Shot:
 
     @property
     def start_arg(self) -> str:
-        return repr(self.t_start)
+        return dispatch.start_of({"t_start": self.t_start})
+
+    def job(self) -> dispatch.Job:
+        return {"shot": self.index, "frames": self.frames, "t_start": self.t_start,
+                "rel_dir": self.rel_dir}  # fmt: skip
 
     @property
     def rel_dir(self) -> str:
@@ -226,14 +232,9 @@ def plan_shots(scene: Scene, run_id: str | None = None) -> list[Shot]:
 
 def assign_lpt(shots: list[Shot], hosts: list[str]) -> dict[str, list[Shot]]:
     """Longest first; each shot to the host with the earliest projected finish."""
-    queues: dict[str, list[Shot]] = {h: [] for h in hosts}
-    done = dict.fromkeys(hosts, 0)
-    for shot in sorted(shots, key=lambda s: (-s.frames, s.index)):
-        host = min(hosts, key=lambda h: ((done[h] + shot.frames) * HOST_SEC_PER_FRAME[h],
-                                         hosts.index(h)))  # fmt: skip
-        queues[host].append(shot)
-        done[host] += shot.frames
-    return queues
+    by_index = {s.index: s for s in shots}
+    jobs = dispatch.lpt_assign([s.job() for s in shots], hosts, HOST_SEC_PER_FRAME)
+    return {h: [by_index[j["shot"]] for j in q] for h, q in jobs.items()}
 
 
 def _run(runner, argv, **kw):
@@ -241,19 +242,16 @@ def _run(runner, argv, **kw):
 
 
 def _media(host: str, repo: Path, *flags: str, cmd: list[str]) -> list[str]:
-    return [str(MEDIA_RUN), "run", "--target", host, "--dir", str(repo), *flags, "--", *cmd]
+    return dispatch.media_argv(host, repo, *flags, cmd=cmd, media_run=MEDIA_RUN)
 
 
 def render_argv(host: str, shot: Shot, repo: Path, profile: str) -> list[str]:
-    flags = ["--free-gpu"] if host == "gaming" else []
-    flags += ["--env", JAW_CUT_ENV]
+    env = [JAW_CUT_ENV]
     if profile == "show":
-        flags += ["--env", GRILLE_CALIBRATION_ENV]
+        env.append(GRILLE_CALIBRATION_ENV)
     if shot.index in JAW_DRIVE_SHOTS:
-        flags += ["--env", JAW_DRIVE_ENV]
-    for rel in SYNC_FILES:
-        flags += ["--sync", rel]
-    flags += ["--pull", shot.rel_dir, "--force-pull"]
+        env.append(JAW_DRIVE_ENV)
+    flags = dispatch.render_flags(host, shot.job(), env=env, sync=SYNC_FILES)
     cmd = ["python", "tools/render_scene.py", host, SCENE_REL, shot.rel_dir,
            "--start", shot.start_arg, "--frames", str(shot.frames),
            "--performance", PERF_REL, "--profile", profile,
@@ -281,11 +279,11 @@ def run_pool(runner, queues: dict[str, list[Shot]], repo: Path, profile: str) ->
     def work(host: str, queue: list[Shot]) -> None:
         t0 = time.monotonic()
         try:
-            for shot in queue:
-                res = _run(runner, render_argv(host, shot, repo, profile))
-                if res.returncode != 0:
-                    errors.append(f"{host} shot_{shot.index}: exit {res.returncode}")
-                    break
+            rc, failed, _ = dispatch.dispatch_host(
+                runner, host, queue, lambda h, s: render_argv(h, s, repo, profile)
+            )
+            if rc != 0:
+                errors.append(f"{host} shot_{failed.index}: exit {rc}")
         except BaseException as exc:  # noqa: BLE001 - a dying thread must fail the run
             errors.append(f"{host}: {type(exc).__name__}: {exc}")
         else:

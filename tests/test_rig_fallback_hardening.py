@@ -45,9 +45,7 @@ def test_staged_manifest_accepts_real_committed_fixture_art(tmp_path: Path):
     assert returned_dir == art_dir
 
 
-def test_build_actor_falls_back_when_pil_missing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
+def test_build_actor_falls_back_when_pil_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Blender's bundled Python has no Pillow; a staged host must still render."""
     from rigs import registry
 
@@ -65,9 +63,10 @@ def test_build_actor_falls_back_when_pil_missing(
     monkeypatch.setattr(registry, "verify", no_pil_verify)
     seen: list[str] = []
     monkeypatch.setattr(registry, "_log_fallback", seen.append)
-    assert registry.build_actor(
-        "testcard", "_test_card", tmp_path, (0, 0, 0), art_root=tmp_path
-    ) is None
+    assert (
+        registry.build_actor("testcard", "_test_card", tmp_path, (0, 0, 0), art_root=tmp_path)
+        is None
+    )
     assert seen
     assert real_verify is not None  # keep the real function reachable for other tests
 
@@ -94,9 +93,9 @@ def test_build_actor_falls_back_when_build_card_raises(
     )
     seen: list[str] = []
     monkeypatch.setattr(registry, "_log_fallback", seen.append)
-    assert registry.build_actor(
-        "ferrum", "adept_v3", tmp_path, (0, 0, 0), art_root=tmp_path
-    ) is None
+    assert (
+        registry.build_actor("ferrum", "adept_v3", tmp_path, (0, 0, 0), art_root=tmp_path) is None
+    )
     assert seen
 
 
@@ -122,7 +121,8 @@ def test_build_actor_falls_back_when_rig_root_property_assignment_fails(
     monkeypatch.setattr(registry, "load_rig_module", lambda rig_ref: module)
     seen: list[str] = []
     monkeypatch.setattr(registry, "_log_fallback", seen.append)
-    assert registry.build_actor(
-        "testcard", "_test_card", tmp_path, (0, 0, 0), art_root=tmp_path
-    ) is None
+    assert (
+        registry.build_actor("testcard", "_test_card", tmp_path, (0, 0, 0), art_root=tmp_path)
+        is None
+    )
     assert seen

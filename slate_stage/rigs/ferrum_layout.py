@@ -216,9 +216,7 @@ def plan_layout(rig: dict, variant: str = "staff") -> FerrumLayout:
         "servo_lower": "servo_upper",
         "flame": "candle",
     }
-    bones: list[Bone] = [
-        Bone(name, pivot, _PARENTS.get(name)) for name, pivot in pivots.items()
-    ]
+    bones: list[Bone] = [Bone(name, pivot, _PARENTS.get(name)) for name, pivot in pivots.items()]
     if variant == "staff":
         # The staff tilts about the gripping hand (first staff_arm point), so
         # the pole stays joined to the body at every staff_tip excursion;
@@ -263,9 +261,7 @@ def plan_layout(rig: dict, variant: str = "staff") -> FerrumLayout:
     )
 
 
-def channel_plan(
-    layout: FerrumLayout, values: dict[str, float]
-) -> dict[str, float]:
+def channel_plan(layout: FerrumLayout, values: dict[str, float]) -> dict[str, float]:
     """Map SS-PERF channel values to clamped bone/overlay parameters.
 
     Unknown/absent channels take their documented rest value, so a plan made

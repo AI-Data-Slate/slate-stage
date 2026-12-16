@@ -241,13 +241,24 @@ def test_validate_semantics_works_without_pillow(tmp_path, monkeypatch):
 def test_match_cut_inside_camera_move_rejected(tmp_path):
     data = _scene_dict(
         camera_moves=[
-            {"id": "m1", "setup_id": "front", "target_setup_id": "flipped",
-             "t_start": 1.0, "t_end": 3.0}
+            {
+                "id": "m1",
+                "setup_id": "front",
+                "target_setup_id": "flipped",
+                "t_start": 1.0,
+                "t_end": 3.0,
+            }
         ],
         beats=[
             {"id": "b1", "t_start": 0.0, "t_end": 2.0, "actor_id": "nine", "actions": {}},
-            {"id": "b2", "t_start": 2.0, "t_end": 4.0, "actor_id": "ferrum", "actions": {},
-             "transition": {"cut_type": "match_cut"}},
+            {
+                "id": "b2",
+                "t_start": 2.0,
+                "t_end": 4.0,
+                "actor_id": "ferrum",
+                "actions": {},
+                "transition": {"cut_type": "match_cut"},
+            },
         ],
     )
     errs = validate_semantics(Scene.model_validate(data), tmp_path / "scene.yaml")
@@ -258,11 +269,23 @@ def test_hold_or_camera_move_label_cannot_hide_a_setup_jump(tmp_path):
     for label in ("hold", "camera_move"):
         data = _scene_dict(
             beats=[
-                {"id": "b1", "t_start": 0.0, "t_end": 2.0, "actor_id": "nine",
-                 "setup_id": "front", "actions": {}},
-                {"id": "b2", "t_start": 2.0, "t_end": 4.0, "actor_id": "ferrum",
-                 "setup_id": "flipped", "actions": {},
-                 "transition": {"cut_type": label}},
+                {
+                    "id": "b1",
+                    "t_start": 0.0,
+                    "t_end": 2.0,
+                    "actor_id": "nine",
+                    "setup_id": "front",
+                    "actions": {},
+                },
+                {
+                    "id": "b2",
+                    "t_start": 2.0,
+                    "t_end": 4.0,
+                    "actor_id": "ferrum",
+                    "setup_id": "flipped",
+                    "actions": {},
+                    "transition": {"cut_type": label},
+                },
             ]
         )
         errs = validate_semantics(Scene.model_validate(data), tmp_path / "scene.yaml")
@@ -274,8 +297,14 @@ def test_blank_entry_pose_rejected(tmp_path):
     for blank in ("", "   "):
         data = _scene_dict(
             beats=[
-                {"id": "b1", "t_start": 0.0, "t_end": 2.0, "actor_id": "ferrum",
-                 "actions": {}, "transition": {"cut_type": "hold", "entry_pose": blank}},
+                {
+                    "id": "b1",
+                    "t_start": 0.0,
+                    "t_end": 2.0,
+                    "actor_id": "ferrum",
+                    "actions": {},
+                    "transition": {"cut_type": "hold", "entry_pose": blank},
+                },
             ]
         )
         errs = validate_semantics(Scene.model_validate(data), tmp_path / "scene.yaml")

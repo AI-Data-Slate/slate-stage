@@ -143,9 +143,7 @@ def _mark_corners(a, mark, manifests) -> list[tuple[float, float, float]]:
     return [(x0, py, z0), (x1, py, z0), (x0, py, z1), (x1, py, z1)]
 
 
-def actor_boxes(
-    scene: Scene, width: int, height: int, t: float = 0.0, manifests=None
-) -> list[Box]:
+def actor_boxes(scene: Scene, width: int, height: int, t: float = 0.0, manifests=None) -> list[Box]:
     """Screen-space bounding boxes of each actor's card at time t.
 
     An actor with a ``cast_marks`` entry in the setup active at ``t`` is projected from its
@@ -169,9 +167,7 @@ def actor_boxes(
                 for dx in (-h, h)
                 for dz in (0.0, CARD_SIZE)  # card stands on the floor
             ]
-        pts = [
-            project(c, pos, basis, width, height, state.lens_mm, state.shift) for c in corners
-        ]
+        pts = [project(c, pos, basis, width, height, state.lens_mm, state.shift) for c in corners]
         pts = [p for p in pts if p is not None]
         if not pts:
             continue

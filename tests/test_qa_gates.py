@@ -107,3 +107,146 @@ def test_zero_area_and_nonfinite_boxes_never_intersect_or_pass_bounds():
     assert not check_bounds([Box(60, nan, 120, 140, "n")], 320, 180).passed
     assert check_overlap([big, Box(100, 0, 200, 100, "edge")]).passed  # touching edges only
     assert not check_overlap([big, Box(99, 0, 200, 100, "o")]).passed  # 1px of real overlap
+
+
+# --- 9:16 Shorts safe zone ---------------------------------------------------------------------
+import json  # noqa: E402
+
+import pytest  # noqa: E402
+
+from slate_stage.qa.gates import SHORTS_SAFE_MARGINS, run_gates, safe_box  # noqa: E402
+
+
+def portrait_frame():
+    img = Image.new("RGB", (1080, 1920), (90, 90, 100))
+    ImageDraw.Draw(img).rectangle([300, 600, 700, 1400], fill=(220, 120, 60))
+    return img
+
+
+def test_shorts_safe_box_matches_spec():
+    got = safe_box(1080, 1920, margins=SHORTS_SAFE_MARGINS)
+    assert got == pytest.approx([54.0, 153.6, 928.8, 1536.0], abs=1e-9)
+
+
+def test_check_safe_zone_default_is_a_real_uniform_inset():
+    assert check_safe_zone([Box(20, 20, 300, 160, "a")], 320, 180).passed
+    res = check_safe_zone([Box(2, 20, 300, 160, "a")], 320, 180)
+    assert not res.passed and "safe_zone" in res.reasons[0]
+
+
+def test_check_safe_zone_margins_reject_the_bottom_ui_strip():
+    ok = Box(60, 160, 900, 1500, "glass")
+    low = Box(60, 160, 900, 1600, "glass")
+    assert check_safe_zone([ok], 1080, 1920, margins=SHORTS_SAFE_MARGINS).passed
+    assert not check_safe_zone([low], 1080, 1920, margins=SHORTS_SAFE_MARGINS).passed
+
+
+def test_run_gates_portrait_checks_safe_boxes_and_keeps_cast_overlap():
+    img = portrait_frame()
+    cast = [Box(100, 700, 400, 1400, "a"), Box(600, 700, 900, 1400, "b")]
+    glass = [Box(100, 200, 900, 600, "glass")]
+    assert run_gates(img, cast, aspect="9:16", safe_boxes=glass).passed
+    bad = [Box(100, 200, 1070, 600, "glass")]
+    assert not run_gates(img, cast, aspect="9:16", safe_boxes=bad).passed
+    crossing = [*cast, Box(300, 800, 650, 1300, "c")]
+    assert not run_gates(img, crossing, aspect="9:16", safe_boxes=glass).passed
+
+
+def test_cli_aspect_and_safe_boxes(tmp_path):
+    img = tmp_path / "p.png"
+    portrait_frame().save(img)
+    sb = tmp_path / "safe_boxes.json"
+    boxes = tmp_path / "boxes.json"
+    boxes.write_text(json.dumps([{"x0": 100, "y0": 700, "x1": 400, "y1": 1400, "label": "a"}]))
+    glass = {"x0": 100, "y0": 200, "x1": 900, "y1": 600, "label": "glass"}
+    sb.write_text(json.dumps({"glass": [glass], "actor_boxes": []}))
+    base = ["--image", str(img), "--boxes", str(boxes), "--aspect", "9:16"]
+    assert main([*base, "--safe-boxes", str(sb)]) == 0
+    sb.write_text(json.dumps({"glass": [{**glass, "y1": 1700}]}))
+    assert main([*base, "--safe-boxes", str(sb)]) == 1
+    sb.write_text("{not json")
+    assert main([*base, "--safe-boxes", str(sb)]) == 2
+    assert main(["--image", str(img), "--aspect", "4:3"]) == 2
+
+
+def test_framing_flag_is_intact_with_aspect(tmp_path):
+    img = tmp_path / "p.png"
+    portrait_frame().save(img)
+    assert main(["--image", str(img), "--framing", "wide", "--aspect", "9:16"]) == 0
+
+
+def _cli(tmp_path, safe, *extra):
+    import json as _json
+
+    img = tmp_path / "f.png"
+    Image.new("RGB", (1080, 1920), (90, 90, 100)).save(img)
+    d = ImageDraw.Draw(Image.open(img))  # noqa: F841 - plain gray frame passes the luma gate
+    frame = Image.new("RGB", (1080, 1920), (90, 90, 100))
+    ImageDraw.Draw(frame).rectangle([100, 100, 900, 1800], fill=(250, 250, 250))
+    frame.save(img)
+    sb = tmp_path / "sb.json"
+    sb.write_text(_json.dumps(safe))
+    return main(["--image", str(img), "--aspect", "9:16", "--safe-boxes", str(sb), *extra])
+
+
+def _box(label, x0, y0, x1, y1):
+    return {"label": label, "x0": x0, "y0": y0, "x1": x1, "y1": y1}
+
+
+def test_safe_boxes_alone_enforce_reported_actor_boxes(tmp_path):
+    ok = {
+        "glass": [_box("glass", 100, 300, 900, 900)],
+        "actor_boxes": [_box("nine", 120, 1000, 500, 1500), _box("ferrum", 540, 1000, 900, 1500)],
+    }
+    assert _cli(tmp_path, ok) == 0
+    out_of_safe = {**ok, "actor_boxes": [_box("nine", 32, 921, 528, 1988)]}
+    assert _cli(tmp_path, out_of_safe) == 1  # no separate cast input needed
+    touching = {
+        **ok,
+        "actor_boxes": [_box("nine", 120, 1000, 500, 1500), _box("ferrum", 400, 1000, 900, 1500)],
+    }
+    assert _cli(tmp_path, touching) == 1  # cast intersect
+    on_glass = {**ok, "actor_boxes": [_box("ferrum", 361, 600, 900, 1200)]}
+    assert _cli(tmp_path, on_glass) == 1  # cast over the Glass
+
+
+def test_malformed_safe_boxes_are_bad_input_not_a_crash(tmp_path):
+    for bad in (
+        {},
+        [],
+        {"glass": []},
+        {"glass": [{"x0": "a"}]},
+        {"glass": [_box("g", True, 0, 1, 1)]},
+        {"actor_boxes": "x"},
+        "nope",
+        {"glass": [{"x0": 0, "y0": 0, "x1": None, "y1": 1}]},
+        {"glass": [_box("g", 0, 0, float("inf"), 1)]},
+        {"glass": [_box("g", float("nan"), 0, 1, 1)]},
+        {"glass": [_box("g", 0, 0, 10**400, 1)]},
+        {"actor_boxes": [_box("a", 900, 900, 10, 10)]},
+        {"actor_boxes": [_box("a", 10, 10, 10, 50)]},
+    ):
+        assert _cli(tmp_path, bad) == 2, bad
+
+
+def test_punchin_still_checks_supplied_glass_bounds(tmp_path):
+    inside = {"glass": [_box("glass", 100, 300, 900, 900)]}
+    assert (
+        _cli(tmp_path, inside, "--framing", "punchin", "--boxes", _write(tmp_path, inside["glass"]))
+        == 0
+    )
+    outside = {"glass": [_box("glass", -50, 300, 900, 900)]}
+    assert (
+        _cli(
+            tmp_path, outside, "--framing", "punchin", "--boxes", _write(tmp_path, inside["glass"])
+        )
+        == 1
+    )
+
+
+def _write(tmp_path, boxes):
+    import json as _json
+
+    p = tmp_path / "boxes.json"
+    p.write_text(_json.dumps(boxes))
+    return str(p)

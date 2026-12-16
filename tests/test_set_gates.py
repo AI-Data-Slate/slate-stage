@@ -164,3 +164,48 @@ def test_cli_camera_glass_tone_skip_flicker_flags(tmp_path, capsys):
     data = json.loads(capsys.readouterr().out)
     assert data["camera"] == "cog_wide" and data["checks"]["flicker"]["reason"] == "cast visible"
     assert set_gates.main([*base, "--glass-tone", "nope"]) == 2
+
+
+def _portrait_scene(tmp_path: Path) -> Path:
+    import yaml
+
+    data = yaml.safe_load(SCENE.read_text())
+    data["meta"]["aspect"] = "9:16"
+    data["meta"]["resolution"] = [1080, 1920]
+    path = tmp_path / "portrait.yaml"
+    path.write_text(yaml.safe_dump(data))
+    return path
+
+
+def _write_portrait(out: Path, count: int = 24) -> None:
+    from slate_stage.sets.reliquary_math import PORTRAIT_H, PORTRAIT_W, portrait_glass_rect_in_frame
+
+    out.mkdir(parents=True, exist_ok=True)
+    size = (PORTRAIT_W // 4, PORTRAIT_H // 4)
+    x0, y0, x1, y1 = (v // 4 for v in portrait_glass_rect_in_frame())
+    for i in range(count):
+        image = Image.new("RGB", size, (60, 50, 45))
+        for x in range(0, size[0], 20):
+            image.paste((90, 80, 70), (x, 0, x + 10, size[1]))
+        image.paste((40, 200, 60), (x0, y0, x1, y1))
+        image.save(out / f"preview{i + 1:04d}.png")
+
+
+def test_portrait_scene_gates_use_portrait_wide_and_skip_wide_only_checks(tmp_path):
+    _write_portrait(tmp_path / "out")
+    result = set_gates.analyze(
+        tmp_path / "out", _portrait_scene(tmp_path), plate=ROOT / "README.md",
+        flames=_flames(tmp_path / "f.json"),
+    )  # fmt: skip
+    assert result["camera"] == "portrait_wide" and result["passed"] is True
+    assert result["checks"]["flicker"]["reason"] == "portrait frame"
+    assert result["checks"]["plate_parity"]["reason"] == "portrait frame"
+
+
+def test_portrait_dark_glass_still_fails(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    for i in range(24):
+        Image.new("RGB", (270, 480), (5, 5, 5)).save(out / f"preview{i + 1:04d}.png")
+    result = set_gates.analyze(out, _portrait_scene(tmp_path), plate=NO_PLATE)
+    assert result["passed"] is False

@@ -1,4 +1,5 @@
 """RED regressions for Nine review round 1: geometry frame, axes, masks."""
+
 from __future__ import annotations
 
 import json

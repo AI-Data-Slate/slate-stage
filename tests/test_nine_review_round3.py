@@ -7,6 +7,7 @@
 5. Optic drives an exportable object-scale channel (GLB-visible animation).
 6. build() uses the declared R045 PNG variant, not the first manifest file.
 """
+
 from __future__ import annotations
 
 import json
@@ -101,7 +102,7 @@ def test_build_binds_jaw_card_to_jaw_bone():
     """The exported skeleton must actually skin the visible jaw card."""
     source = Path(__file__).resolve().parents[1] / "blender" / "rigs" / "nine.py"
     text = source.read_text(encoding="utf-8")
-    assert 'jaw.parent = arm' in text
+    assert "jaw.parent = arm" in text
     assert 'vertex_groups.new(name="jaw")' in text
     assert 'modifiers.new(name="NineJawSkin", type="ARMATURE")' in text
 

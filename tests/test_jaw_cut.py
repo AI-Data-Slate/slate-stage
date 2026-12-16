@@ -4,6 +4,7 @@ The warp rig's ``cut`` block makes the upper teeth a fixed overlay while the
 paint under the bite seam drops. The card port ignored it, so both tooth rows
 moved together and the mouth never opened.
 """
+
 from __future__ import annotations
 
 import sys

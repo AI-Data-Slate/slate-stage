@@ -174,9 +174,7 @@ def outside_audible_ratio(
     if not non_x:
         return 0.0
     outside = sum(
-        1
-        for v in non_x
-        if v["t0"] < speech_start_s - tol_s or v["t1"] > speech_end_s + tol_s
+        1 for v in non_x if v["t0"] < speech_start_s - tol_s or v["t1"] > speech_end_s + tol_s
     )
     return outside / len(non_x)
 

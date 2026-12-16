@@ -91,9 +91,7 @@ def alpha_mask(image: Image.Image, threshold: float = ALPHA_THRESHOLD) -> Mask:
     alpha = image.convert("RGBA").getchannel("A")
     width, height = alpha.size
     pixels = alpha.load()
-    return frozenset(
-        (x, y) for y in range(height) for x in range(width) if pixels[x, y] > cut
-    )
+    return frozenset((x, y) for y in range(height) for x in range(width) if pixels[x, y] > cut)
 
 
 @lru_cache(maxsize=128)
@@ -113,9 +111,11 @@ def _regions(mask: Mask, size: tuple[int, int], foreground: bool) -> list[bool]:
     width, height = size
     total = width * height
     occupied = bytearray(total)
-    pixels = mask if foreground else {
-        (x, y) for y in range(height) for x in range(width) if (x, y) not in mask
-    }
+    pixels = (
+        mask
+        if foreground
+        else {(x, y) for y in range(height) for x in range(width) if (x, y) not in mask}
+    )
     for x, y in pixels:
         if 0 <= x < width and 0 <= y < height:
             occupied[y * width + x] = 1
@@ -183,9 +183,11 @@ def _region_areas(mask: Mask, size: tuple[int, int], foreground: bool) -> list[t
     """(area, touches_border) for each 4-connected region."""
     width, height = size
     occupied = bytearray(width * height)
-    pixels = mask if foreground else {
-        (x, y) for y in range(height) for x in range(width) if (x, y) not in mask
-    }
+    pixels = (
+        mask
+        if foreground
+        else {(x, y) for y in range(height) for x in range(width) if (x, y) not in mask}
+    )
     for x, y in pixels:
         if 0 <= x < width and 0 <= y < height:
             occupied[y * width + x] = 1
@@ -203,8 +205,12 @@ def _region_areas(mask: Mask, size: tuple[int, int], foreground: bool) -> list[t
             x, y = idx % width, idx // width
             if x == 0 or x == width - 1 or y == 0 or y == height - 1:
                 border = True
-            for j in ((idx - 1 if x else -1), (idx + 1 if x < width - 1 else -1),
-                      idx - width, idx + width):
+            for j in (
+                (idx - 1 if x else -1),
+                (idx + 1 if x < width - 1 else -1),
+                idx - width,
+                idx + width,
+            ):
                 if 0 <= j < width * height and occupied[j]:
                     occupied[j] = 0
                     queue.append(j)
@@ -248,8 +254,12 @@ def _label_regions(
             x, y = idx % width, idx // width
             if x == 0 or x == width - 1 or y == 0 or y == height - 1:
                 border = True
-            for j in ((idx - 1 if x else -1), (idx + 1 if x < width - 1 else -1),
-                      idx - width, idx + width):
+            for j in (
+                (idx - 1 if x else -1),
+                (idx + 1 if x < width - 1 else -1),
+                idx - width,
+                idx + width,
+            ):
                 if 0 <= j < total and occupied[j]:
                     occupied[j] = 0
                     labels[j] = label
@@ -428,14 +438,10 @@ def check_limits_record(
     )
     if new_holes > largest_rest * MAX_HOLE_FRACTION:
         result.fail(
-            f"{name}: new holes {new_holes} px exceed "
-            f"{MAX_HOLE_FRACTION:.0%} of rest silhouette"
+            f"{name}: new holes {new_holes} px exceed {MAX_HOLE_FRACTION:.0%} of rest silhouette"
         )
     if delta > tolerance:
-        result.fail(
-            f"{name}: aligned alpha coverage delta {delta:.4f} > tolerance "
-            f"{tolerance:.4f}"
-        )
+        result.fail(f"{name}: aligned alpha coverage delta {delta:.4f} > tolerance {tolerance:.4f}")
     return result
 
 
@@ -510,9 +516,7 @@ def completeness_check(data: dict) -> GateResult:
     """
     result = GateResult()
     renders = data.get("renders") or []
-    rigs = {str(r) for r in (data.get("rigs") or {})} | {
-        str(rec.get("rig")) for rec in renders
-    }
+    rigs = {str(r) for r in (data.get("rigs") or {})} | {str(rec.get("rig")) for rec in renders}
     if not renders or not rigs:
         result.fail("limits.json has no renders")
         return result
@@ -558,7 +562,10 @@ def render_checks(
         rest_mask, size, rest_frame = rests[rig]
         result.merge(
             check_limits_record(
-                {**record, "rest_frame": rest_frame}, out_dir, size, tolerance,
+                {**record, "rest_frame": rest_frame},
+                out_dir,
+                size,
+                tolerance,
                 rest_mask=rest_mask,
             )
         )
@@ -591,9 +598,7 @@ def rest_iou_check(
     rest_mask = load_mask(path)
     score = iou(source_mask, rest_mask)
     if score < REST_IOU_MIN:
-        result.fail(
-            f"{rig}/rest: silhouette IoU {score:.4f} < {REST_IOU_MIN:.2f} vs approved art"
-        )
+        result.fail(f"{rig}/rest: silhouette IoU {score:.4f} < {REST_IOU_MIN:.2f} vs approved art")
     return result, rest_mask
 
 
@@ -621,12 +626,16 @@ def main(argv: list[str] | None = None) -> int:
     print(header)
     print("-" * len(header))
     checks = check_limits(data)
-    print(f"{'mirror (scale.x > 0)':<28} {'PASS' if checks.passed else 'FAIL':<6} "
-          f"{'; '.join(checks.reasons[:2])}")
+    print(
+        f"{'mirror (scale.x > 0)':<28} {'PASS' if checks.passed else 'FAIL':<6} "
+        f"{'; '.join(checks.reasons[:2])}"
+    )
     completeness = completeness_check(data)
-    print(f"{'completeness (all renders)':<28} "
-          f"{'PASS' if completeness.passed else 'FAIL':<6} "
-          f"{'; '.join(completeness.reasons[:2])}")
+    print(
+        f"{'completeness (all renders)':<28} "
+        f"{'PASS' if completeness.passed else 'FAIL':<6} "
+        f"{'; '.join(completeness.reasons[:2])}"
+    )
     sizes = {
         str(rig): (int(info.get("width", 0)), int(info.get("height", 0)))
         for rig, info in (data.get("rigs") or {}).items()
@@ -653,16 +662,19 @@ def main(argv: list[str] | None = None) -> int:
         else:
             row.merge(
                 check_limits_record(
-                    {**record, "rest_frame": rest_frames.get(rig)}, args.render_dir,
-                    sizes.get(rig, (0, 0)), args.coverage_tolerance,
+                    {**record, "rest_frame": rest_frames.get(rig)},
+                    args.render_dir,
+                    sizes.get(rig, (0, 0)),
+                    args.coverage_tolerance,
                     rest_mask=rest_masks[rig],
                 )
             )
         gates.merge(row)
-        print(f"{name[:28]:<28} {'PASS' if row.passed else 'FAIL':<6} "
-              f"{'; '.join(row.reasons[:2])}")
-    print(f"{'silhouette / fragments':<28} {'PASS' if gates.passed else 'FAIL':<6} "
-          f"{'; '.join(gates.reasons[:2])}")
+        print(f"{name[:28]:<28} {'PASS' if row.passed else 'FAIL':<6} {'; '.join(row.reasons[:2])}")
+    print(
+        f"{'silhouette / fragments':<28} {'PASS' if gates.passed else 'FAIL':<6} "
+        f"{'; '.join(gates.reasons[:2])}"
+    )
     result = GateResult()
     result.merge(checks)
     result.merge(completeness)

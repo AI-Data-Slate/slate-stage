@@ -110,9 +110,7 @@ def layout_for_rig(
         gain=float(deformer["gain"]),
         inner=float(deformer["weight"]["inner"]),
         outer=float(deformer["weight"]["outer"]),
-        clip_lines=tuple(
-            (str(name), int(side)) for name, side in deformer["weight"]["clip"]
-        ),
+        clip_lines=tuple((str(name), int(side)) for name, side in deformer["weight"]["clip"]),
         jaw_card=jaw,
         scroll_card=scroll,
         skull_card=skull,

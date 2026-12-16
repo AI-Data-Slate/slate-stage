@@ -22,9 +22,7 @@ def load_words(path: Path | str) -> dict:
     return data
 
 
-def assign_words(
-    words_data: dict, turns: list[dict], unassigned: str = "ignore"
-) -> list[dict]:
+def assign_words(words_data: dict, turns: list[dict], unassigned: str = "ignore") -> list[dict]:
     """Assign each word to the turn containing its midpoint.
 
     Returns [{t0, t1, w, turn}] with absolute scene times. Word times in

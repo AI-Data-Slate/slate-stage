@@ -20,7 +20,9 @@ def test_pose_sheet_grid_labels_and_size(tmp_path):
     rest = _png(tmp_path / "rest.png")
     jaw = _png(tmp_path / "jaw_max.png", (50, 100, 200, 255))
     out = build_pose_sheet(
-        [("rest", rest), ("jaw_max", jaw)], tmp_path / "nine_poses.png", cols=2,
+        [("rest", rest), ("jaw_max", jaw)],
+        tmp_path / "nine_poses.png",
+        cols=2,
         cell_width=160,
     )
     assert out.is_file()
@@ -33,9 +35,7 @@ def test_pose_sheet_grid_labels_and_size(tmp_path):
 
 def test_pose_sheet_padding_cells(tmp_path):
     rest = _png(tmp_path / "rest.png")
-    out = build_pose_sheet(
-        [("rest", rest)], tmp_path / "ferrum_poses.png", cols=3, cell_width=100
-    )
+    out = build_pose_sheet([("rest", rest)], tmp_path / "ferrum_poses.png", cols=3, cell_width=100)
     with Image.open(out) as image:
         assert image.width == 300  # padded to a full row
         assert image.getpixel((250, 5)) == (12, 12, 14, 255)
@@ -44,9 +44,7 @@ def test_pose_sheet_padding_cells(tmp_path):
 def test_phone_sheet_scales_to_360px(tmp_path):
     sheet = _png(tmp_path / "nine_poses.png", size=(600, 900))
     ferrum = _png(tmp_path / "ferrum_poses.png", size=(600, 900))
-    out = build_phone_sheet(
-        [("Nine", sheet), ("Ferrum", ferrum)], tmp_path / "phone_poses.png"
-    )
+    out = build_phone_sheet([("Nine", sheet), ("Ferrum", ferrum)], tmp_path / "phone_poses.png")
     assert out.is_file()
     with Image.open(out) as image:
         assert image.width == 360

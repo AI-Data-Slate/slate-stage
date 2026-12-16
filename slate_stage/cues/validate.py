@@ -45,7 +45,14 @@ def validate_cues(cues: dict) -> list[str]:
         errors.append("turns must be a list")
         turns = []
     need_turn = {
-        "i", "speaker", "actor", "start_s", "end_s", "speech_start_s", "speech_end_s", "text"
+        "i",
+        "speaker",
+        "actor",
+        "start_s",
+        "end_s",
+        "speech_start_s",
+        "speech_end_s",
+        "text",
     }
     for i, turn in enumerate(turns):
         if not isinstance(turn, dict) or need_turn - turn.keys():

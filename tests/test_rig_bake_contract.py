@@ -9,9 +9,7 @@ WORKTREE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKTREE / "blender"))
 
 
-def test_bake_performance_skips_proxies_when_rig_dispatches(
-    monkeypatch, tmp_path: Path
-):
+def test_bake_performance_skips_proxies_when_rig_dispatches(monkeypatch, tmp_path: Path):
     """Rigged actors get rig bake only; perf_<channel> keys still happen."""
     import ops_perform
 
@@ -21,29 +19,33 @@ def test_bake_performance_skips_proxies_when_rig_dispatches(
 
     monkeypatch.setattr(ops_perform, "HAS_BPY", True)
     monkeypatch.setattr(
-        ops_perform, "create_proxies",
+        ops_perform,
+        "create_proxies",
         lambda obj, actor_id, channels: proxy_calls.append((actor_id, channels)) or {},
     )
     monkeypatch.setattr(
-        ops_perform, "bake_actor_action",
+        ops_perform,
+        "bake_actor_action",
         lambda obj, actor_id, plan, proxies, start: bake_calls.append(
             (actor_id, plan, proxies, start)
         ),
     )
     monkeypatch.setattr(
-        ops_perform, "dispatch_rig_bake",
+        ops_perform,
+        "dispatch_rig_bake",
         lambda obj, rig_ref, plan, start: rig_calls.append((rig_ref, plan, start)) or True,
     )
     perf_path = tmp_path / "performance.json"
     perf_path.write_text("{}")
-    perf = ops_perform.Performance(
-        fps=24, actors={"ferrum": {"grille": [(10, 0.25), (11, 0.75)]}}
-    )
+    perf = ops_perform.Performance(fps=24, actors={"ferrum": {"grille": [(10, 0.25), (11, 0.75)]}})
     actor = {"slate_rig": "adept_v3"}
 
-    assert ops_perform.bake_performance(
-        {"ferrum": actor}, perf_path, start_frame=10, frame_count=2, perf=perf
-    ) == 1
+    assert (
+        ops_perform.bake_performance(
+            {"ferrum": actor}, perf_path, start_frame=10, frame_count=2, perf=perf
+        )
+        == 1
+    )
     assert len(rig_calls) == 1
     assert rig_calls[0][2] == 10
     assert proxy_calls == []

@@ -6,9 +6,7 @@ DEFAULT_CAST_MAP = {"DRONE": "nine", "ADEPT": "ferrum"}
 VISEME_SHAPES = frozenset("ABCDEFGHX")
 
 
-def absolute_turns(
-    timings: list[dict], cast_map: dict[str, str] | None = None
-) -> list[dict]:
+def absolute_turns(timings: list[dict], cast_map: dict[str, str] | None = None) -> list[dict]:
     """Convert turn-relative speech_*_s fields to absolute scene-audio seconds.
 
     Source timings store speech_start_s/speech_end_s relative to the turn's
@@ -19,16 +17,18 @@ def absolute_turns(
     for i, raw in enumerate(timings):
         speaker = raw["speaker"]
         start_s = float(raw["start_s"])
-        turns.append({
-            "i": i,
-            "speaker": speaker,
-            "actor": cast[speaker],
-            "start_s": start_s,
-            "end_s": float(raw["end_s"]),
-            "speech_start_s": start_s + float(raw["speech_start_s"]),
-            "speech_end_s": start_s + float(raw["speech_end_s"]),
-            "text": raw["text"],
-        })
+        turns.append(
+            {
+                "i": i,
+                "speaker": speaker,
+                "actor": cast[speaker],
+                "start_s": start_s,
+                "end_s": float(raw["end_s"]),
+                "speech_start_s": start_s + float(raw["speech_start_s"]),
+                "speech_end_s": start_s + float(raw["speech_end_s"]),
+                "text": raw["text"],
+            }
+        )
     return turns
 
 
@@ -46,10 +46,12 @@ def merge_rhubarb(turn: dict, rhubarb_json: dict, slice_offset_s: float) -> list
         shape = str(cue["value"]).upper()
         if shape not in VISEME_SHAPES:
             raise ValueError(f"Unknown Rhubarb viseme shape: {shape!r}")
-        visemes.append({
-            "actor": turn["actor"],
-            "t0": slice_offset_s + float(cue["start"]),
-            "t1": slice_offset_s + float(cue["end"]),
-            "shape": shape,
-        })
+        visemes.append(
+            {
+                "actor": turn["actor"],
+                "t0": slice_offset_s + float(cue["start"]),
+                "t1": slice_offset_s + float(cue["end"]),
+                "shape": shape,
+            }
+        )
     return visemes

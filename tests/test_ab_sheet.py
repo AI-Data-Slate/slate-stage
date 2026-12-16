@@ -59,8 +59,17 @@ def shade(idx: int) -> int:
 class FakeRunner:
     """Records argv; writes synthetic outputs; answers ffprobe from a table."""
 
-    def __init__(self, ref_frames=2134, stage_frames=1152, audio="38.4", size=(1920, 1080),
-                 rate="30/1", fail_on=None, black_ref=False, sbs_frames=1152):
+    def __init__(
+        self,
+        ref_frames=2134,
+        stage_frames=1152,
+        audio="38.4",
+        size=(1920, 1080),
+        rate="30/1",
+        fail_on=None,
+        black_ref=False,
+        sbs_frames=1152,
+    ):
         self.calls: list[list[str]] = []
         self.ref_frames, self.stage_frames, self.audio = ref_frames, stage_frames, audio
         self.size, self.rate, self.fail_on = size, rate, fail_on
@@ -77,8 +86,11 @@ class FakeRunner:
         doc = {
             "streams": [
                 {
-                    "codec_type": "video", "width": width, "height": height,
-                    "r_frame_rate": self.rate, "avg_frame_rate": self.rate,
+                    "codec_type": "video",
+                    "width": width,
+                    "height": height,
+                    "r_frame_rate": self.rate,
+                    "avg_frame_rate": self.rate,
                     "nb_read_frames": str(frames),
                 },
                 {"codec_type": "audio", "codec_name": "aac", "duration": self.audio},
@@ -121,20 +133,27 @@ def inputs(tmp_path):
     return tmp_path, wide, metrics
 
 
-def _run(tmp_path, wide, metrics, runner=None, out=None, window="407,1559", cues=CUES,
-         perf=PERF):
+def _run(tmp_path, wide, metrics, runner=None, out=None, window="407,1559", cues=CUES, perf=PERF):
     runner = runner or FakeRunner()
     out = out or tmp_path / "gq"
     rc = ab_sheet.main(
         [
-            "--ref", str(tmp_path / "ref_scene02.mp4"),
-            "--ref-window", window,
-            "--stage", str(tmp_path / "stage_excerpt.mp4"),
-            "--cues", str(cues),
-            "--perf", str(perf),
-            "--wide-frame", str(wide),
-            "--metrics", str(metrics),
-            "--out", str(out),
+            "--ref",
+            str(tmp_path / "ref_scene02.mp4"),
+            "--ref-window",
+            window,
+            "--stage",
+            str(tmp_path / "stage_excerpt.mp4"),
+            "--cues",
+            str(cues),
+            "--perf",
+            str(perf),
+            "--wide-frame",
+            str(wide),
+            "--metrics",
+            str(metrics),
+            "--out",
+            str(out),
         ],
         runner=runner,
     )
@@ -209,9 +228,17 @@ def test_metrics_required_keys_and_row_ten_unscored(inputs):
     _, _, out = _run(tmp_path, wide, metrics)
     m = json.loads((out / "ab_metrics.json").read_text())
     for key in (
-        "ref_window", "frames_ref", "frames_stage", "sync_max_offset_frames",
-        "per_row_ssim", "mean_ssim", "blender_wall_s", "blender_sec_per_frame",
-        "pil_sec_per_frame", "pil_equiv_1152_s", "wall_ratio",
+        "ref_window",
+        "frames_ref",
+        "frames_stage",
+        "sync_max_offset_frames",
+        "per_row_ssim",
+        "mean_ssim",
+        "blender_wall_s",
+        "blender_sec_per_frame",
+        "pil_sec_per_frame",
+        "pil_equiv_1152_s",
+        "wall_ratio",
     ):
         assert key in m, key
     assert m["ref_window"] == [407, 1559]
@@ -287,13 +314,15 @@ def test_extracts_expected_frames(inputs):
 def test_sync_failure_exits_1(inputs, monkeypatch):
     tmp_path, wide, metrics = inputs
     monkeypatch.setattr(
-        ab_sheet.qa_sync, "analyze",
+        ab_sheet.qa_sync,
+        "analyze",
         lambda *a, **k: {"passed": True, "reasons": [], "max_offset_frames": 2},
     )
     rc, _, _ = _run(tmp_path, wide, metrics)
     assert rc == 1
     monkeypatch.setattr(
-        ab_sheet.qa_sync, "analyze",
+        ab_sheet.qa_sync,
+        "analyze",
         lambda *a, **k: {"passed": False, "reasons": ["x"], "max_offset_frames": 0},
     )
     rc, _, _ = _run(tmp_path, wide, metrics, out=tmp_path / "gq2")
@@ -334,14 +363,21 @@ def test_short_reference_exits_1(inputs):
     tmp_path, wide, metrics = inputs
     rc, _, _ = _run(tmp_path, wide, metrics, runner=FakeRunner(ref_frames=1558))
     assert rc == 1
-    rc, _, _ = _run(tmp_path, wide, metrics, runner=FakeRunner(ref_frames=1559),
-                    out=tmp_path / "gq_ok")
+    rc, _, _ = _run(
+        tmp_path, wide, metrics, runner=FakeRunner(ref_frames=1559), out=tmp_path / "gq_ok"
+    )
     assert rc == 0
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"size": (1280, 720)}, {"rate": "24/1"}, {"rate": "0/0"}, {"rate": "garbage"},
-])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"size": (1280, 720)},
+        {"rate": "24/1"},
+        {"rate": "0/0"},
+        {"rate": "garbage"},
+    ],
+)
 def test_wrong_dimensions_or_rate_exit_1(inputs, kwargs):
     tmp_path, wide, metrics = inputs
     rc, _, out = _run(tmp_path, wide, metrics, runner=FakeRunner(**kwargs))
@@ -351,11 +387,18 @@ def test_wrong_dimensions_or_rate_exit_1(inputs, kwargs):
 
 def test_audio_duration_tolerance_boundaries(inputs):
     tmp_path, wide, metrics = inputs
-    for i, (audio, rc_want) in enumerate([
-        ("38.4", 0), ("38.45", 0), ("38.35", 0), ("38.451", 1), ("38.349", 1),
-    ]):
-        rc, _, _ = _run(tmp_path, wide, metrics, runner=FakeRunner(audio=audio),
-                        out=tmp_path / f"gq{i}")
+    for i, (audio, rc_want) in enumerate(
+        [
+            ("38.4", 0),
+            ("38.45", 0),
+            ("38.35", 0),
+            ("38.451", 1),
+            ("38.349", 1),
+        ]
+    ):
+        rc, _, _ = _run(
+            tmp_path, wide, metrics, runner=FakeRunner(audio=audio), out=tmp_path / f"gq{i}"
+        )
         assert rc == rc_want, audio
 
 
@@ -408,21 +451,28 @@ def test_stage_hash_must_match_render_receipt(inputs):
     assert runner.calls == []
 
 
-@pytest.mark.parametrize("over", [
-    {"mp4_sha256": None},
-    {"frames": 1151},
-    {"fps": 24},
-    {"duration_s": 69.4},
-    {"shots": []},
-    {"shots": [{"cam": "x"}]},
-    {"wall_ratio": float("nan")},
-    {"pil_equiv_1152_s": float("inf")},
-    {"blender_wall_s": "456"},
-    {"blender_sec_per_frame": True},
-    {"gates": {}},
-    {"gates": {f"shot_{i}": {"gates": 0, "set_gates": 1 if i == 3 else 0} for i in range(1, 6)}},
-    {"sync": {"passed": False}},
-])
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"mp4_sha256": None},
+        {"frames": 1151},
+        {"fps": 24},
+        {"duration_s": 69.4},
+        {"shots": []},
+        {"shots": [{"cam": "x"}]},
+        {"wall_ratio": float("nan")},
+        {"pil_equiv_1152_s": float("inf")},
+        {"blender_wall_s": "456"},
+        {"blender_sec_per_frame": True},
+        {"gates": {}},
+        {
+            "gates": {
+                f"shot_{i}": {"gates": 0, "set_gates": 1 if i == 3 else 0} for i in range(1, 6)
+            }
+        },
+        {"sync": {"passed": False}},
+    ],
+)
 def test_bad_render_receipt_exits_2(inputs, over):
     tmp_path, wide, metrics = inputs
     _write_metrics(metrics, **over)
@@ -433,25 +483,32 @@ def test_bad_render_receipt_exits_2(inputs, over):
 _SHOTS = metrics_in()["shots"]
 
 
-@pytest.mark.parametrize("over", [
-    # gate identities: shot_3 replaced by shot_6
-    {"gates": {f"shot_{i}": {"gates": 0, "set_gates": 0} for i in (1, 2, 6, 4, 5)}},
-    {"gates": {**{f"shot_{i}": {"gates": 0, "set_gates": 0} for i in range(1, 6)},
-               "shot_6": {"gates": 0, "set_gates": 0}}},
-    # boolean exit codes
-    {"gates": {f"shot_{i}": {"gates": False, "set_gates": 0} for i in range(1, 6)}},
-    {"gates": {f"shot_{i}": {"gates": 0, "set_gates": 0, "extra": 0} for i in range(1, 6)}},
-    # passed contradicts exit
-    {"sync": {"passed": True, "exit": 1}},
-    {"sync": {"passed": False, "exit": 0}},
-    {"sync": {"passed": True, "exit": True}},
-    {"sync": {"passed": True}},
-    # five identical starts mislabel every row
-    {"shots": [{**s, "start": 0.0} for s in _SHOTS]},
-    {"shots": [{**s, "index": 1} for s in _SHOTS]},
-    {"shots": [{**s, "beat": "x"} for s in _SHOTS]},
-    {"blender_wall_s": 10**400},
-])
+@pytest.mark.parametrize(
+    "over",
+    [
+        # gate identities: shot_3 replaced by shot_6
+        {"gates": {f"shot_{i}": {"gates": 0, "set_gates": 0} for i in (1, 2, 6, 4, 5)}},
+        {
+            "gates": {
+                **{f"shot_{i}": {"gates": 0, "set_gates": 0} for i in range(1, 6)},
+                "shot_6": {"gates": 0, "set_gates": 0},
+            }
+        },
+        # boolean exit codes
+        {"gates": {f"shot_{i}": {"gates": False, "set_gates": 0} for i in range(1, 6)}},
+        {"gates": {f"shot_{i}": {"gates": 0, "set_gates": 0, "extra": 0} for i in range(1, 6)}},
+        # passed contradicts exit
+        {"sync": {"passed": True, "exit": 1}},
+        {"sync": {"passed": False, "exit": 0}},
+        {"sync": {"passed": True, "exit": True}},
+        {"sync": {"passed": True}},
+        # five identical starts mislabel every row
+        {"shots": [{**s, "start": 0.0} for s in _SHOTS]},
+        {"shots": [{**s, "index": 1} for s in _SHOTS]},
+        {"shots": [{**s, "beat": "x"} for s in _SHOTS]},
+        {"blender_wall_s": 10**400},
+    ],
+)
 def test_receipt_identity_and_exit_contract(inputs, over):
     tmp_path, wide, metrics = inputs
     _write_metrics(metrics, **over)
@@ -512,8 +569,9 @@ def test_publish_keeps_backup_when_restore_fails(tmp_path, monkeypatch):
     assert "preserved" in str(exc.value)
     kept = [p for p in out.glob(".prev_*") if p.is_dir()]
     assert kept
-    assert any((kept[0] / n).read_text() == f"old-{n}" for n in ab_sheet.PACKET
-               if (kept[0] / n).exists())
+    assert any(
+        (kept[0] / n).read_text() == f"old-{n}" for n in ab_sheet.PACKET if (kept[0] / n).exists()
+    )
 
 
 def test_stage_is_hashed_once_and_published_copy_matches(inputs):
@@ -574,7 +632,8 @@ def test_publish_failure_restores_previous_packet(tmp_path, monkeypatch):
     with pytest.raises(ab_sheet.AbError):
         ab_sheet.publish(stage, out)
     assert {n: (out / n).read_text() for n in ab_sheet.PACKET} == {
-        n: f"old-{n}" for n in ab_sheet.PACKET}
+        n: f"old-{n}" for n in ab_sheet.PACKET
+    }
 
 
 def test_gq_md_renders_template_and_hashes_match_files(inputs):

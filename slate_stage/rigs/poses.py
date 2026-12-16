@@ -73,8 +73,7 @@ class PoseLibrary(BaseModel):
             for channel, target in spec.offsets.items():
                 if channel not in specs:
                     raise ValueError(
-                        f"pose {name!r} uses unknown channel {channel!r} "
-                        f"for rig {self.rig_ref!r}"
+                        f"pose {name!r} uses unknown channel {channel!r} for rig {self.rig_ref!r}"
                     )
                 limited = clamp(channel, float(target), actor)
                 if abs(limited - float(target)) > 1e-9:
@@ -85,9 +84,7 @@ class PoseLibrary(BaseModel):
                     )
         for emotion, pose in self.emotion_aliases.items():
             if pose not in names:
-                raise ValueError(
-                    f"emotion alias {emotion!r} points to unknown pose {pose!r}"
-                )
+                raise ValueError(f"emotion alias {emotion!r} points to unknown pose {pose!r}")
         return self
 
     def resolve(self, pose: str | None, emotion: str | None) -> str:
@@ -131,9 +128,7 @@ def library_for_rig(rig_ref: str, assets: Path | None = None) -> PoseLibrary | N
     return load_library(path) if path.is_file() else None
 
 
-def resolve_pose(
-    beat: Beat, rig_ref: str, assets: Path | None = None
-) -> str:
+def resolve_pose(beat: Beat, rig_ref: str, assets: Path | None = None) -> str:
     """Resolve a beat to a pose name for its actor's rig (unknown -> rest)."""
     library = library_for_rig(rig_ref, assets)
     if library is None:

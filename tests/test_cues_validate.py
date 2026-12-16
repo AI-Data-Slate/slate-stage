@@ -23,11 +23,18 @@ def _valid_cues():
             "words": "scene.words.json",
         },
         "cast_map": {"DRONE": "nine", "ADEPT": "ferrum"},
-        "turns": [{
-            "i": 0, "speaker": "DRONE", "actor": "nine",
-            "start_s": 0.0, "end_s": 2.0,
-            "speech_start_s": 0.0, "speech_end_s": 1.8, "text": "hi",
-        }],
+        "turns": [
+            {
+                "i": 0,
+                "speaker": "DRONE",
+                "actor": "nine",
+                "start_s": 0.0,
+                "end_s": 2.0,
+                "speech_start_s": 0.0,
+                "speech_end_s": 1.8,
+                "text": "hi",
+            }
+        ],
         "words": [{"t0": 0.1, "t1": 0.4, "w": "hi", "turn": 0}],
         "visemes": [{"actor": "nine", "t0": 0.0, "t1": 0.2, "shape": "A"}],
         "envelope": {"rate": 100, "nine": [0.1] * 200, "ferrum": [0.0] * 200},
@@ -61,9 +68,7 @@ def test_read_audio_end_with_cues_v1(tmp_path, sample_yaml):
     scene_path = tmp_path / "scene.yaml"
     scene_path.write_text(yaml.safe_dump(sample_yaml, sort_keys=False), encoding="utf-8")
     (tmp_path / "audio").mkdir()
-    (tmp_path / "audio" / "cues.json").write_text(
-        json.dumps(_valid_cues()), encoding="utf-8"
-    )
+    (tmp_path / "audio" / "cues.json").write_text(json.dumps(_valid_cues()), encoding="utf-8")
     scene, errors = load_scene(scene_path)
     assert errors == []
     assert scene is not None

@@ -59,9 +59,7 @@ def test_semantic_validation_skips_malformed_manifest_yaml(
     (broken / "manifest.yaml").write_text("rig_ref: [unterminated\n", encoding="utf-8")
     monkeypatch.setattr(paths, "RIGS_ROOT", rigs_root)
 
-    errors = validate_semantics(
-        _scene_from_raw(_scene_raw()), Path("scene.yaml")
-    )
+    errors = validate_semantics(_scene_from_raw(_scene_raw()), Path("scene.yaml"))
     assert errors == []
 
 

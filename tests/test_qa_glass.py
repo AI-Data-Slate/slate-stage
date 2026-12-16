@@ -14,9 +14,7 @@ from slate_stage.qa.ssim import UsageError
 def _frame_with_glass(color, size=(960, 540)) -> Image.Image:
     img = Image.new("RGB", size, (10, 10, 10))
     k = size[0] / 1920
-    ImageDraw.Draw(img).rectangle(
-        (314 * k, 206 * k, 1084 * k, 790 * k), fill=color
-    )
+    ImageDraw.Draw(img).rectangle((314 * k, 206 * k, 1084 * k, 790 * k), fill=color)
     return img
 
 
@@ -44,9 +42,7 @@ def test_glass_not_in_frame_is_skipped():
 def test_cog_feed_green_glass_passes():
     img = Image.new("RGB", (960, 540), (10, 10, 10))
     k = 960 / 1200
-    ImageDraw.Draw(img).rectangle(
-        (102.4 * k, 89.6 * k, 1334.4 * k, 1024 * k), fill=(40, 200, 70)
-    )
+    ImageDraw.Draw(img).rectangle((102.4 * k, 89.6 * k, 1334.4 * k, 1024 * k), fill=(40, 200, 70))
     assert glass.check(img, "cog_feed")["passed"]
 
 
@@ -146,3 +142,38 @@ def test_glass_cli_tone_flag(tmp_path):
     base = ["--frame", str(path), "--camera", "cog_wide"]
     assert glass.main([*base, "--tone", "receipt"]) == 0
     assert glass.main([*base, "--tone", "nope"]) == 2
+
+
+# --- portrait_wide (9:16 Shorts frame) --------------------------------------------------------
+def _portrait_frame(color, size=(540, 960)) -> Image.Image:
+    from slate_stage.sets.reliquary_math import PORTRAIT_H, PORTRAIT_W, portrait_glass_rect_in_frame
+
+    img = Image.new("RGB", size, (10, 10, 10))
+    x0, y0, x1, y1 = portrait_glass_rect_in_frame()
+    kx, ky = size[0] / PORTRAIT_W, size[1] / PORTRAIT_H
+    ImageDraw.Draw(img).rectangle((x0 * kx, y0 * ky, x1 * kx, y1 * ky), fill=color)
+    return img
+
+
+def test_portrait_wide_green_glass_passes_and_dark_fails():
+    ok = glass.check(_portrait_frame((40, 200, 70)), "portrait_wide")
+    assert ok["passed"] and not ok["skipped"]
+    assert not glass.check(_portrait_frame((5, 20, 8)), "portrait_wide")["passed"]
+
+
+def test_portrait_wide_receipt_tone_accepts_emerald_and_rejects_magenta():
+    assert glass.check(_portrait_frame((120, 200, 110)), "portrait_wide", "receipt")["passed"]
+    assert not glass.check(_portrait_frame((200, 60, 200)), "portrait_wide", "receipt")["passed"]
+
+
+def test_portrait_wide_rect_scales_with_frame_size():
+    a = glass._rect("portrait_wide", (1080, 1920))
+    b = glass._rect("portrait_wide", (540, 960))
+    assert [round(v / 2, 3) for v in a] == pytest.approx([round(v, 3) for v in b])
+
+
+def test_portrait_wide_cli(tmp_path):
+    png = tmp_path / "f.png"
+    _portrait_frame((40, 200, 70)).save(png)
+    assert glass.main(["--frame", str(png), "--camera", "portrait_wide", "--json"]) == 0
+    assert glass.main(["--frame", str(png), "--camera", "nope"]) == 2

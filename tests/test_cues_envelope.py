@@ -22,10 +22,7 @@ def _write_wav(path, samples):
 
 def _tone(duration_s, amplitude=12000):
     n = int(RATE_HZ * duration_s)
-    return [
-        amplitude * math.sin(2 * math.pi * 220 * i / RATE_HZ)
-        for i in range(n)
-    ]
+    return [amplitude * math.sin(2 * math.pi * 220 * i / RATE_HZ) for i in range(n)]
 
 
 def test_envelope_zero_outside_actor_turns(tmp_path):
