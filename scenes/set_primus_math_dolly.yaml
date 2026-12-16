@@ -46,4 +46,4 @@ fx:
     intensity: 1.0
 audio:
   stems: []
-  cues_ref: set_reliquary/cues.json
+  cues_ref: audio/cues.json

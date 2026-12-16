@@ -95,6 +95,7 @@ def _primus_materials(png: Path, ctx: dict):
     tex.image = img
     tex.interpolation = "Linear"
     if is_seq:
+        # Sequences are 1-indexed (<prefix>_0001.png at t=0s -> 1 + round(start_s * fps)).
         img.source = "SEQUENCE"
         tex.image_user.frame_duration = frame_count
         tex.image_user.frame_start = 1
@@ -174,25 +175,31 @@ def _build_primus_bounce_light(ctx: dict) -> None:
         return
     n_frames = max(1, int(ctx.get("frame_count", 1)))
     n_steps = len(trace)
-    for frame in range(1, n_frames + 1, 3):
-        step_idx = min(
-            n_steps - 1,
-            int(round((frame - 1) * (n_steps - 1) / float(max(1, n_frames - 1)))),
-        )
-        rec = trace[step_idx]
-        status = str(rec.get("status", ""))
-        phase = str(rec.get("phase", ""))
-        if "FAULT" in status:
-            crt_ld.color = (1.0, 0.22, 0.14)
-            crt_ld.energy = 28.0
-        elif phase == "SPIKE":
-            crt_ld.color = (1.0, 0.72, 0.28)
-            crt_ld.energy = 18.0
-        else:
-            crt_ld.color = (0.28, 0.98, 0.44)
-            crt_ld.energy = 14.0
-        crt_ld.keyframe_insert("color", frame=frame)
-        crt_ld.keyframe_insert("energy", frame=frame)
+    edit = bpy.context.preferences.edit
+    previous = edit.keyframe_new_interpolation_type
+    edit.keyframe_new_interpolation_type = "LINEAR"
+    try:
+        for frame in range(1, n_frames + 1, 3):
+            step_idx = min(
+                n_steps - 1,
+                int(round((frame - 1) * (n_steps - 1) / float(max(1, n_frames - 1)))),
+            )
+            rec = trace[step_idx]
+            status = str(rec.get("status", ""))
+            phase = str(rec.get("phase", ""))
+            if "FAULT" in status:
+                crt_ld.color = (1.0, 0.22, 0.14)
+                crt_ld.energy = 28.0
+            elif phase == "SPIKE":
+                crt_ld.color = (1.0, 0.72, 0.28)
+                crt_ld.energy = 18.0
+            else:
+                crt_ld.color = (0.28, 0.98, 0.44)
+                crt_ld.energy = 14.0
+            crt_ld.keyframe_insert("color", frame=frame)
+            crt_ld.keyframe_insert("energy", frame=frame)
+    finally:
+        edit.keyframe_new_interpolation_type = previous
 
 
 def resolve_glass_png(ctx: dict) -> Path | None:

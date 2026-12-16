@@ -122,18 +122,25 @@ def _setup_stage_lights(root, frame_count: int, fps: int) -> None:
         bpy.context.collection.objects.link(lo)
 
     n_frames = max(1, int(frame_count))
-    for idx, cx in enumerate((-1.15, 1.15)):
-        ld = bpy.data.lights.new(f"Candle_{idx}", type="POINT")
-        ld.color = (1.0, 0.58, 0.22)
-        ld.energy = 18.0
-        lo = bpy.data.objects.new(f"Candle_{idx}", ld)
-        lo.location = (cx, -0.58, -0.35)
-        lo.parent = root
-        bpy.context.collection.objects.link(lo)
-        for frame in range(1, n_frames + 1, 4):
-            t = (frame - 1) / float(max(1, fps))
-            ld.energy = 16.0 + 5.0 * math.sin(t * (3.1 + idx * 0.7)) + 2.0 * math.cos(t * 7.3)
-            ld.keyframe_insert("energy", frame=frame)
+    edit = bpy.context.preferences.edit
+    previous = edit.keyframe_new_interpolation_type
+    edit.keyframe_new_interpolation_type = "LINEAR"
+    try:
+        for idx, cx in enumerate((-1.15, 1.15)):
+            ld = bpy.data.lights.new(f"Candle_{idx}", type="POINT")
+            ld.color = (1.0, 0.58, 0.22)
+            ld.energy = 18.0
+            lo = bpy.data.objects.new(f"Candle_{idx}", ld)
+            lo.location = (cx, -0.58, -0.35)
+            lo.parent = root
+            bpy.context.collection.objects.link(lo)
+            for frame in range(1, n_frames + 1, 4):
+                t = (frame - 1) / float(max(1, fps))
+                flicker = 5.0 * math.sin(t * (3.1 + idx * 0.7)) + 2.0 * math.cos(t * 7.3)
+                ld.energy = 16.0 + flicker
+                ld.keyframe_insert("energy", frame=frame)
+    finally:
+        edit.keyframe_new_interpolation_type = previous
 
 
 def _zero_world() -> None:
