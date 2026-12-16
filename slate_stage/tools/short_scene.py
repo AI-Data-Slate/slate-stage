@@ -178,9 +178,15 @@ STEM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 
 def _num(v, what: str) -> float:
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
         raise ShortError(f"{what}: not a finite number ({v!r})")
-    return float(v)
+    try:
+        f = float(v)
+    except OverflowError:
+        raise ShortError(f"{what}: number out of range") from None
+    if not math.isfinite(f):
+        raise ShortError(f"{what}: not a finite number ({v!r})")
+    return f
 
 
 def check_spec(spec) -> list[dict]:

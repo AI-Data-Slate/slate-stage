@@ -194,6 +194,20 @@ def test_bad_input_exits_2(tmp_path):
     )
 
 
+def test_oversized_numbers_are_rejected_not_a_traceback(tmp_path):
+    for huge in (10**400, float("inf")):
+        with pytest.raises(ss.ShortError):
+            ss._num(huge, "t")
+    assert (
+        run(
+            tmp_path,
+            tl={"turns": [{"t0": 0, "t1": 10**400, "actor": "nine"}]},
+            spec={"beats": [SPEC["beats"][0]]},
+        )[0]
+        == 2
+    )
+
+
 def test_glass_export_failure_is_exit_2(tmp_path):
     rc, _ = run(tmp_path, runner=lambda argv: SimpleNamespace(returncode=5))
     assert rc == 2 and not (tmp_path / "o/scene.yaml").exists()

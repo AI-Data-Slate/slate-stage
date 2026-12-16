@@ -193,7 +193,15 @@ def _to_boxes(items, what: str) -> list[Box]:
             v = d.get(k)
             if isinstance(v, bool) or not isinstance(v, (int, float)):
                 raise ValueError(f"{what}[{i}].{k}: not a number ({v!r})")
-            vals.append(float(v))
+            try:
+                f = float(v)
+            except OverflowError:
+                raise ValueError(f"{what}[{i}].{k}: out of range") from None
+            if not math.isfinite(f):
+                raise ValueError(f"{what}[{i}].{k}: not finite ({v!r})")
+            vals.append(f)
+        if vals[2] <= vals[0] or vals[3] <= vals[1]:
+            raise ValueError(f"{what}[{i}]: reversed or zero-area box")
         label = d.get("label", "")
         if not isinstance(label, str):
             raise ValueError(f"{what}[{i}].label: not a string")

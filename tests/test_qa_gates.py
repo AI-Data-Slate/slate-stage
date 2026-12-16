@@ -220,6 +220,11 @@ def test_malformed_safe_boxes_are_bad_input_not_a_crash(tmp_path):
         {"actor_boxes": "x"},
         "nope",
         {"glass": [{"x0": 0, "y0": 0, "x1": None, "y1": 1}]},
+        {"glass": [_box("g", 0, 0, float("inf"), 1)]},
+        {"glass": [_box("g", float("nan"), 0, 1, 1)]},
+        {"glass": [_box("g", 0, 0, 10**400, 1)]},
+        {"actor_boxes": [_box("a", 900, 900, 10, 10)]},
+        {"actor_boxes": [_box("a", 10, 10, 10, 50)]},
     ):
         assert _cli(tmp_path, bad) == 2, bad
 
