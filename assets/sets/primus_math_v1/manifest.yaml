@@ -1,0 +1,11 @@
+# Cogitator Primus math-video stage v1: depth-split plate + 3D convex CRT glass.
+# The full-resolution plate is NOT committed; `set_assets stage --set primus_math_v1`
+# verifies its sha256 from ~/lab/youtube-pilot and stages layers into cache/set_art/.
+set_ref: primus_math_v1
+description: "Cogitator Primus math-video stage (assets/cogitator_primus/plate_primus.png)"
+plate:
+  path: assets/cogitator_primus/plate_primus.png
+  sha256: 2ff783ac592c3fe4d891db833fc85ea8fdc858b0c1ce15e7d7e596ec13570514
+  width: 2752
+  height: 1536
+layers: [wall, housing, vox, candles]

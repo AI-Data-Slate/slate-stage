@@ -18,6 +18,7 @@ from slate_stage.sets.manifest import DEFAULT_ART_ROOT, load_manifest, manifest_
 BUILDER_BY_SET: dict[str, str] = {
     "reliquary_v1": "sets.reliquary",
     "reliquary_portrait_v1": "sets.reliquary_portrait",
+    "primus_math_v1": "sets.primus",
 }
 # Sets that reuse another set's staged art (manifest, layers, flames) instead of their own.
 ART_REF_BY_SET: dict[str, str] = {"reliquary_portrait_v1": "reliquary_v1"}

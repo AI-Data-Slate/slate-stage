@@ -134,6 +134,10 @@ def layer_mask(size: tuple[int, int], polygons: list[MaskPolygon]) -> Image.Imag
 
 def cut_layers(plate: Image.Image, manifest: SetManifest, masks: Masks) -> dict[str, Image.Image]:
     """RGBA layers in manifest order: ``wall`` opaque, the rest masked by their polygons."""
+    if manifest.set_ref == "primus_math_v1":
+        from slate_stage.sets.primus_math import cut_primus_layers
+
+        return cut_primus_layers(plate, manifest, masks)
     rgb = plate.convert("RGB")
     layers: dict[str, Image.Image] = {}
     for name in manifest.layers:
@@ -180,10 +184,29 @@ def _grid(rect: tuple[float, float, float, float]):
             yield x0 + (x1 - x0) * i / (PROBE_GRID - 1), y0 + (y1 - y0) * j / (PROBE_GRID - 1)
 
 
-def layer_checks(layers: dict[str, Image.Image]) -> list[str]:
+PRIMUS_COVERAGE_BOUNDS: dict[str, tuple[float, float]] = {
+    "housing": (0.20, 0.45),
+    "vox": (0.04, 0.14),
+    "candles": (0.04, 0.22),
+}
+PRIMUS_OPAQUE_PROBES: dict[str, list[tuple[float, float, float, float]]] = {
+    "housing": [(0.16, 0.28, 0.28, 0.62), (0.72, 0.28, 0.84, 0.62)],
+    "vox": [(0.42, 0.80, 0.58, 0.90)],
+}
+PRIMUS_EMPTY_PROBES: dict[str, list[tuple[float, float, float, float]]] = {
+    "housing": [(0.36, 0.28, 0.64, 0.64)],  # punched-out CRT hole
+    "vox": [(0.0, 0.0, 1.0, 0.60)],
+    "candles": [(0.25, 0.0, 0.75, 1.0)],
+}
+
+
+def layer_checks(layers: dict[str, Image.Image], set_ref: str = "reliquary_v1") -> list[str]:
     """Errors from alpha coverage bounds and alpha probes of the staged layers."""
+    bounds = PRIMUS_COVERAGE_BOUNDS if set_ref == "primus_math_v1" else COVERAGE_BOUNDS
+    opaque = PRIMUS_OPAQUE_PROBES if set_ref == "primus_math_v1" else OPAQUE_PROBES
+    empty = PRIMUS_EMPTY_PROBES if set_ref == "primus_math_v1" else EMPTY_PROBES
     errors: list[str] = []
-    for name, (lo, hi) in COVERAGE_BOUNDS.items():
+    for name, (lo, hi) in bounds.items():
         layer = layers.get(name)
         if layer is None:
             errors.append(f"{name}: layer missing")
@@ -191,7 +214,7 @@ def layer_checks(layers: dict[str, Image.Image]) -> list[str]:
         cov = coverage(layer)
         if not lo <= cov <= hi:
             errors.append(f"{name}: alpha coverage {cov:.4f} outside {lo}..{hi}")
-    for probes, want_opaque in ((OPAQUE_PROBES, True), (EMPTY_PROBES, False)):
+    for probes, want_opaque in ((opaque, True), (empty, False)):
         for name, rects in probes.items():
             layer = layers.get(name)
             if layer is None:

@@ -1,0 +1,29 @@
+# Cogitator Primus full-frame macro zoom onto the CRT glass & register watch pane.
+meta:
+  fps: 24
+  resolution: [1920, 1080]
+  aspect: "16:9"
+
+cast: []
+
+setups:
+  - id: primus_macro
+    set_ref: primus_math_v1
+    camera_pos: [0.0, -2.62, 0.116]
+    camera_rotation: [90.0, 0.0, 0.0]
+    camera_lens_mm: 75.0
+    camera_shift: [0.0, 0.0]
+    camera_fstop: 4.8
+    camera_focus_m: 2.605
+    framing: closeup
+
+beats: []
+fx:
+  - id: candles
+    kind: candle_flicker
+    t_start: 0.0
+    t_end: 4.0
+    intensity: 1.0
+audio:
+  stems: []
+  cues_ref: set_reliquary/cues.json

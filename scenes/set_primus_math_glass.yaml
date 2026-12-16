@@ -1,0 +1,29 @@
+# Cogitator Primus medium close-up framing the full CRT bezel & all four chamfers.
+meta:
+  fps: 24
+  resolution: [1920, 1080]
+  aspect: "16:9"
+
+cast: []
+
+setups:
+  - id: primus_glass
+    set_ref: primus_math_v1
+    camera_pos: [0.0, -3.35, 0.056]
+    camera_rotation: [90.0, 0.0, 0.0]
+    camera_lens_mm: 75.0
+    camera_shift: [0.0, 0.0]
+    camera_fstop: 5.4
+    camera_focus_m: 3.335
+    framing: medium
+
+beats: []
+fx:
+  - id: candles
+    kind: candle_flicker
+    t_start: 0.0
+    t_end: 4.0
+    intensity: 1.0
+audio:
+  stems: []
+  cues_ref: set_reliquary/cues.json
