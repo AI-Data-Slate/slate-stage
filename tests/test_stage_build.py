@@ -687,6 +687,26 @@ def test_inputs_hash_performance_beside_cues_and_reject_escapes(tmp_path):
             sb.input_files(tmp_path, scene_file, scene)
 
 
+def test_unrelated_regular_files_are_rejected_as_glass_or_cues(tmp_path):
+    from slate_stage.validate import load_scene
+
+    scene_file = _scene_file(tmp_path)
+    scene, _ = load_scene(scene_file)
+    (tmp_path / "private.json").write_text('"secret"')  # JSON, but a bare string
+    (tmp_path / "private.txt").write_text("secret")
+    (tmp_path / "fake.png").write_text("not a png")
+    for bad in ("private.json", "private.txt"):
+        scene.audio.cues_ref = bad
+        with pytest.raises(sb.BuildError) as e:
+            sb.input_files(tmp_path, scene_file, scene)
+        assert e.value.code == 2
+    for bad in ("private.json", "fake.png"):
+        scene.setups[0].glass_ref = bad
+        with pytest.raises(sb.BuildError) as e:
+            sb.input_files(tmp_path, scene_file, scene)
+        assert e.value.code == 2
+
+
 def test_atomic_write_never_follows_a_leaf_symlink(tmp_path):
     from slate_stage.tools.fsutil import atomic_write_text
 

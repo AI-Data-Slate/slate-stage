@@ -205,14 +205,40 @@ def plan_shots(scene, out_rel: str, run_id: str = "") -> list[StageJob]:
 # --- argv / sync -------------------------------------------------------------------------------
 
 
-def _input_file(repo: Path, ref: str, base: Path, what: str) -> Path:
-    """A scene-referenced input: confined to the repo, a regular non-symlink file, must exist."""
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _check_format(path: Path, kind: str | None, what: str, ref: str) -> None:
+    """Content/format gate so an unrelated checkout file can never ride the sync list."""
+    if kind is None:
+        return
+    if kind == "png":
+        if path.suffix.lower() != ".png":
+            raise BuildError(f"{what} {ref!r}: expected a .png file", 2)
+        with path.open("rb") as fh:
+            head = fh.read(len(PNG_MAGIC))
+        if head != PNG_MAGIC:
+            raise BuildError(f"{what} {ref!r}: not a PNG (bad signature)", 2)
+    elif kind == "json":
+        if path.suffix.lower() != ".json":
+            raise BuildError(f"{what} {ref!r}: expected a .json file", 2)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise BuildError(f"{what} {ref!r}: not valid JSON ({exc})", 2) from exc
+        if not isinstance(data, (dict, list)):
+            raise BuildError(f"{what} {ref!r}: JSON must be an object or array", 2)
+
+
+def _input_file(repo: Path, ref: str, base: Path, what: str, kind: str | None = None) -> Path:
+    """A scene-referenced input: confined, a regular non-symlink file of the expected ``kind``."""
     p = Path(ref)
     full = Path(os.path.normpath(p if p.is_absolute() else base / p))
     rel = confine(repo, full, what)  # raises when outside the repo or behind a symlink
     path = repo / rel
     if not path.is_file():
         raise BuildError(f"{what} {ref!r}: not a regular file in the repo ({rel})", 2)
+    _check_format(path, kind, what, ref)
     return path
 
 
@@ -226,14 +252,14 @@ def input_files(repo: Path, scene_file: Path, scene) -> list[Path]:
     files = [scene_file]
     for s in getattr(scene, "setups", []):
         if s.glass_ref:
-            files.append(_input_file(repo, s.glass_ref, repo, f"setup {s.id} glass_ref"))
+            files.append(_input_file(repo, s.glass_ref, repo, f"setup {s.id} glass_ref", "png"))
     audio = getattr(scene, "audio", None)
     if audio is not None and getattr(audio, "cues_ref", None):
-        cues = _input_file(repo, audio.cues_ref, scene_file.parent, "audio.cues_ref")
+        cues = _input_file(repo, audio.cues_ref, scene_file.parent, "audio.cues_ref", "json")
         files.append(cues)
         perf = cues.parent / "performance.json"
         if perf.exists() or perf.is_symlink():
-            files.append(_input_file(repo, str(perf), repo, "performance.json"))
+            files.append(_input_file(repo, str(perf), repo, "performance.json", "json"))
     seen: set[Path] = set()
     return [f for f in files if not (f in seen or seen.add(f))]
 
