@@ -50,7 +50,7 @@ REPO_FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 FONT_ENV = "SLATE_FONT_DIR"
 IMAGE_TINT = (0.88, 1.00, 0.88)
 PAD = 48
-HEADROOM = 14  # start this many px above the floor and shrink to it in 2 px steps
+HEADROOM = 30  # start this many px above the floor (fill the card) and shrink to it in 2 px steps
 
 # camera -> role floors (em px) and the max ordinary-copy body lines
 FLOORS = {
@@ -324,7 +324,7 @@ class _Flow:
                 _, items, f, y = op
                 _draw_metrics(d, items, f, self.x0, self.x1, y)
             elif op[0] == "emblem":
-                _draw_emblem(d, mid, op[-1], op[1])
+                _draw_emblem(d, mid, op[1], op[-1])
 
 
 def _metric_rows(items, f, x0, x1):
@@ -441,7 +441,8 @@ def _plan(kind, spec, fl: _Flow, floor: dict, bump: int) -> int:
             fl.pin_bottom("mono", mono, status, tone, "status")
         if kicker:
             fl.add("mono", mono, [kicker], AMBER, 1.3, name="mono")
-        fl.block(420, ("emblem", 420), 12)
+        eh = 420 + 3 * bump
+        fl.block(eh, ("emblem", eh), 12)
         n = fl.add(
             "display",
             floor["title"] + bump,
@@ -547,6 +548,8 @@ def render_card(
 ) -> tuple[Image.Image, LayoutReport]:
     if camera not in FLOORS:
         raise GlassSpecError(f"camera {camera!r} must be one of {sorted(FLOORS)}")
+    if tuple(size) != tuple(CRT_CANVAS):
+        raise GlassSpecError(f"size {tuple(size)} must be the CRT canvas {tuple(CRT_CANVAS)}")
     kind = infer_kind(spec)
     floor = FLOORS[camera]
     fonts = {role: str(_font_path(role, font_dir)) for role in FONT_FILES}
@@ -619,6 +622,8 @@ def render_manifest(
             prior = json.loads(meta.read_text(encoding="utf-8"))
             if prior.get("camera") != camera:
                 raise GlassSpecError(f"{h[:12]} is used by both {prior.get('camera')} and {camera}")
+            if prior.get("spec") != spec:
+                raise GlassSpecError(f"{h[:12]} prefix collides with a different spec")
             if png.is_file() and hashlib.sha256(png.read_bytes()).hexdigest() == prior.get(
                 "sha256"
             ):

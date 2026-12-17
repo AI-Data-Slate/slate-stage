@@ -144,7 +144,11 @@ def main(argv: list[str] | None = None) -> int:
     source, out_dir, spec, name, size = resolve_export_config(args, parser)
     engine = args.engine or ("cogitator" if source is not None else "public")
     if engine == "cogitator":
-        export_glass(source, spec, out_dir, name, size)
+        try:
+            export_glass(source, spec, out_dir, name, size)
+        except Exception as exc:  # cogitator raises assorted types; one exit-2 contract
+            print(f"glass_export: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
         return 0
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from slate_stage.glass_layout import GlassLayoutError

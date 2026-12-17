@@ -135,7 +135,7 @@ def check_cog_gap_blank(frame_1080: Image.Image, frame_390: Image.Image) -> dict
     for img in (frame_1080, frame_390):
         rows, _ = _lum(img, glass_rect_in_camera("cog_gap", img.size))
         flat = [v for row in rows for v in row]
-        thr = _pct(flat, 25) + INK_DELTA
+        thr = INK_DELTA  # absolute: a self-referential p25 floor hides ink on a lit sliver
         sizes[f"{img.size[0]}x{img.size[1]}"] = sum(v >= thr for v in flat) / len(flat)
     worst = max(sizes.values())
     return {"ink_ratio": worst, "by_size": sizes, "passed": worst <= MAX_GAP_INK}

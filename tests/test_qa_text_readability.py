@@ -105,3 +105,18 @@ def test_cli_exit_codes(tmp_path):
     Image.new("RGB", FULL, (10, 10, 10)).save(bad)
     assert tr.main(["--frame", str(bad), *base]) == 1
     assert tr.main(["--frame", str(tmp_path / "no.png"), *base]) == 2
+
+
+@pytest.mark.parametrize("bright", [(255, 255, 255), (200, 200, 200)])
+def test_cog_gap_bright_frame_is_not_blank(bright):
+    res = tr.check(Image.new("RGB", FULL, bright), "cog_gap", "none", "none")
+    assert not res["passed"] and res["ink_ratio"] > 0.002
+
+
+@pytest.mark.parametrize("kind", ["ordinary_copy", "attributed_quote", "emblem"])
+def test_cog_feed_fixture_cards_pass(kind):
+    img, _ = gl.render_card(FIX[kind], camera="cog_feed")
+    res = tr.check(
+        _frame(img, "cog_feed"), "cog_feed", "copy" if kind != "emblem" else "copy", kind
+    )
+    assert res["passed"], res

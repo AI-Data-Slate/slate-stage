@@ -139,3 +139,18 @@ def test_cli_exit_codes(tmp_path):
     assert (
         gl.main(["--manifest", str(m), "--scene-id", "s1", "--out-dir", str(tmp_path / "o2")]) == 2
     )
+
+
+def test_degenerate_size_rejected():
+    with pytest.raises(gl.GlassSpecError):
+        gl.render_card(FIX["ordinary_copy"], camera="cog_feed", size=(100, 75))
+
+
+@pytest.mark.parametrize("camera", ["cog_feed", "cog_wide"])
+def test_manifest_same_spec_two_cameras_is_rejected(tmp_path, camera):
+    spec = dict(FIX["ordinary_copy"])
+    spec["spec_sha256"] = gl.spec_digest(spec)
+    m = _manifest(spec, "cog_feed")
+    m["windows"].append({**m["windows"][0], "camera": "cog_wide"})
+    with pytest.raises(gl.GlassSpecError):
+        gl.render_manifest(m, "s1", tmp_path)
