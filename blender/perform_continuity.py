@@ -112,24 +112,35 @@ def check_jaw_sync_and_silence(
     gain: float = 8.0,
     jaw_len_px: float = 40.0,
 ) -> dict:
-    """Jaw opens within 1 frame of each viseme onset and stays shut in silence."""
-    onsets = []
-    for v in cues.get("visemes", []):
-        if v.get("actor") != actor_id or SHAPE_OPEN.get(v["shape"], 0.0) <= 0.0:
-            continue
-        onsets.append(math.floor((float(v["t0"]) + lead_s) * fps + 0.5))
-    worst_onset = 0
-    for frame in onsets:
-        near = [
-            _held(jaw, f) for f in range(frame - JAW_ONSET_FRAMES, frame + JAW_ONSET_FRAMES + 1)
-        ]
-        if max(near) <= JAW_SILENT_MAX:
-            worst_onset = max(worst_onset, JAW_ONSET_FRAMES + 1)
+    """Jaw hits each viseme's target within +-1 frame and stays shut in silence.
+
+    Onsets reuse the production gate ``slate_stage.qa.sync.check_onsets`` (the
+    shape's actual target value must be on the curve within the window; one frame
+    early or late passes, two fail). Empty visemes/turns for ``actor_id`` fail
+    rather than pass vacuously.
+    """
+    from slate_stage.qa.sync import check_onsets
+
+    if actor_id != "nine":
+        return {"ok": False, "reason": "jaw sync is defined for nine only", "onsets": 0}
+    onsets = [v for v in cues.get("visemes", []) if v.get("actor") == actor_id]
     spans = [
         (float(t["start_s"]) + lead_s, float(t["end_s"]) + lead_s)
         for t in cues.get("turns", [])
         if t.get("actor") == actor_id
     ]
+    if not onsets or not spans or not jaw:
+        return {
+            "ok": False,
+            "reason": "no visemes/turns/jaw to verify (vacuous pass refused)",
+            "onsets": len(onsets),
+        }
+    gate = check_onsets(
+        {**cues, "fps": fps, "lead_s": lead_s},
+        {"actors": {actor_id: {"jaw": [list(k) for k in jaw]}}},
+        JAW_ONSET_FRAMES,
+    )
+    worst_onset = 0 if gate.passed else JAW_ONSET_FRAMES + 1
     silent_max, silent_px = 0.0, 0.0
     for frame, value in jaw:
         t = frame / fps
@@ -249,16 +260,19 @@ def check_nine_camera_scale(scene, actor_id: str = "nine", lo_hi=NINE_SCALE_RANG
     """
     from slate_stage.sets.reliquary_math import CALIBRATED_CAST_MARKS
 
-    ratios = {}
+    ratios, unmapped = {}, []
     for setup in scene.setups:
-        cams = [c for c in CALIBRATED_CAST_MARKS if setup.id == c or setup.id.startswith(c + "_")]
         mark = setup.cast_marks.get(actor_id)
-        if not cams or mark is None:
+        if mark is None:
+            continue  # setup without a Nine mark has nothing to scale
+        cams = [c for c in CALIBRATED_CAST_MARKS if setup.id == c or setup.id.startswith(c + "_")]
+        if not cams:
+            unmapped.append(setup.id)  # typo / new camera: fail, never skip
             continue
         cam = max(cams, key=len)
         ratios[setup.id] = mark.scale / CALIBRATED_CAST_MARKS[cam][actor_id]["scale"]
-    ok = bool(ratios) and all(lo_hi[0] <= r <= lo_hi[1] for r in ratios.values())
-    return {"ok": ok, "ratios": ratios}
+    ok = bool(ratios) and not unmapped and all(lo_hi[0] <= r <= lo_hi[1] for r in ratios.values())
+    return {"ok": ok, "ratios": ratios, "unmapped": unmapped, "n_unmapped": len(unmapped)}
 
 
 # --- 6. CSV -----------------------------------------------------------------

@@ -130,29 +130,155 @@ def test_upper_teeth_move_with_cut_disabled_negative_control(full, monkeypatch):
     assert res["ok"] is False and res["max_offset"] > 0.0
 
 
-def _monocle_px(plan, px_per_m):
+PX_PER_M = 300.0
+
+
+def _monocle_px(plan):
     geo = pc.inspect_monocle_geometry(plan)
-    return {f: v[2] * px_per_m for f, v in geo.items()}
+    return {f: v[2] * PX_PER_M for f, v in geo.items()}
+
+
+class _Ident:
+    def __matmul__(self, co):
+        return co
+
+
+class _Obj:
+    def __init__(self, name, parent=None, card=None, verts=None):
+        self.name, self.parent, self._card, self.matrix_world = name, parent, card, _Ident()
+        self.data = type("D", (), {"vertices": [type("V", (), {"co": c}) for c in verts or []]})
+
+    def get(self, key):
+        return self._card if key == "slate_card" else None
+
+    __getitem__ = lambda self, key: self._card  # noqa: E731
+
+    def evaluated_get(self, _dg):
+        return self
+
+
+def _fake_bpy(monkeypatch, root_name, lift_by_frame, sign=1.0):
+    """Fake bpy: head card quad is shifted by lift (x0.02 m, as ferrum.py does)."""
+    root = _Obj(root_name)
+    cards = {}
+    state = {"frame": 0}
+
+    def quad(dz):
+        return [(0.0, 0.0, dz), (1.0, 0.0, dz), (1.0, 0.0, 2.0 + dz), (0.0, 0.0, 2.0 + dz)]
+
+    class _Objects(list):
+        pass
+
+    objs = _Objects([root])
+    for name in ("head", "monocle_iris", "monocle_lid"):
+        o = _Obj(f"{name}_card", parent=root, card=name, verts=quad(0.0))
+        cards[name] = o
+        objs.append(o)
+
+    class _Scene:
+        def frame_set(self, f):
+            state["frame"] = f
+            dz = sign * 0.02 * lift_by_frame[f]
+            for o in cards.values():
+                o.data.vertices = [type("V", (), {"co": c}) for c in quad(dz)]
+
+    bpy = type("bpy", (), {})()
+    bpy.data = type("Data", (), {"objects": objs})()
+    bpy.context = type(
+        "Ctx", (), {"scene": _Scene(), "evaluated_depsgraph_get": staticmethod(lambda: None)}
+    )()
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+
+
+def _observed_px(monkeypatch, plan, sign=1.0, root="ferrum_RIG"):
+    rig = json.loads((REPO / "tests/fixtures/ferrum_rig_staff.json").read_text())
+    lifts = {f: _held_lift(plan, f) for f in range(FRAMES)}
+    _fake_bpy(monkeypatch, root, lifts, sign)
+    data = mm.measure_baked_scene("ferrum", rig, 0.5, list(range(FRAMES)))
+    base = data["frames"][0]["B"][1] - 0.0
+    assert data["schema"] == mm.SCHEMA
+    # card-plane Z of the rim point minus its rest Z == the observed vertical motion
+    rest = mm.uv_to_quad_local(
+        (rig["points"]["monocle"][0] / 100.0, 1.0 - rig["points"]["monocle"][1] / 100.0),
+        [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 0.0, 2.0), (0.0, 0.0, 2.0)],
+    )[2]
+    del base
+    return {r["frame"]: (r["B"][1] - rest) * PX_PER_M for r in data["frames"]}
+
+
+def _held_lift(plan, frame):
+    held = 0.0
+    for f, v in plan[("ferrum", "head_lift")]:
+        if f > frame:
+            break
+        held = v
+    return held
 
 
 @pytest.mark.parametrize("variant", ["staff", "nostaff"])
-def test_ferrum_monocle_stable_across_cuts(full, variant):
-    pred = _monocle_px(full, 300.0)
-    # independent observer: same rig, observed through the quad mapping
-    observed = {f: y + (0.2 if variant == "staff" else -0.2) for f, y in pred.items()}
+def test_ferrum_monocle_stable_across_cuts(full, monkeypatch, variant):
+    """Observed values come from the real observer path (quad mapping), not the prediction."""
+    pred = _monocle_px(full)
+    observed = _observed_px(monkeypatch, full)
     res = pc.check_ferrum_monocle_stability(pred, observed, cuts=(60, 120, 180))
-    assert res["ok"], res
+    assert res["ok"] and res["frames"] == FRAMES, res
+    assert max(abs(v) for v in observed.values()) > 0.5  # lift is actually exercised
+
+
+def test_ferrum_monocle_sign_error_is_detected(full, monkeypatch):
+    pred = _monocle_px(full)
+    flipped = _observed_px(monkeypatch, full, sign=-1.0)
+    assert pc.check_ferrum_monocle_stability(pred, flipped)["ok"] is False
 
 
 def test_ferrum_monocle_negative_controls(full):
-    pred = _monocle_px(full, 300.0)
+    pred = _monocle_px(full)
     drifted = {f: y + (f / FRAMES) * 6.0 for f, y in pred.items()}
     assert pc.check_ferrum_monocle_stability(pred, drifted)["ok"] is False
-    jump = {f: y + (4.0 if f >= 100 else 0.0) for f, y in pred.items()}
-    assert pc.check_ferrum_monocle_stability(pred, jump)["ok"] is False
-    # the same jump AT a cut is excluded from the step limit
-    only_step = pc.check_ferrum_monocle_stability(pred, jump, cuts=(99,), drift_tol=10.0)
-    assert only_step["step_px"] <= 2.5
+    jump = {f: y + (4.0 if f >= 120 else 0.0) for f, y in pred.items()}
+    assert pc.check_ferrum_monocle_stability(pred, jump, drift_tol=10.0)["ok"] is False
+    # the same jump at a real fixture cut (120) is excluded from the step limit
+    at_cut = pc.check_ferrum_monocle_stability(pred, jump, cuts=(60, 120, 180), drift_tol=10.0)
+    assert at_cut["step_px"] <= 2.5 and at_cut["ok"]
+
+
+def test_root_lookup_covers_both_hosts(monkeypatch):
+    assert mm.find_root({"nine_root": 1}, "nine") == 1
+    assert mm.find_root({"ferrum_RIG": 2}, "ferrum") == 2
+    with pytest.raises(KeyError):
+        mm.find_root({"other": 3}, "nine")
+
+
+def test_observer_rejects_bad_frames(monkeypatch):
+    _fake_bpy(monkeypatch, "ferrum_RIG", {0: 0.0})
+    rig = json.loads((REPO / "tests/fixtures/ferrum_rig_staff.json").read_text())
+    with pytest.raises(ValueError):
+        mm.measure_baked_scene("ferrum", rig, 0.5, [])
+    with pytest.raises(ValueError):
+        mm.measure_baked_scene("ferrum", rig, 0.5, [-1])
+
+
+def test_observer_finds_nine_root(monkeypatch):
+    _fake_bpy(monkeypatch, "nine_root", {0: 0.0})
+    rig = json.loads((REPO / "tests/fixtures/ferrum_rig_staff.json").read_text())
+    data = mm.measure_baked_scene("nine", rig, 0.5, [0])
+    assert data["actor"] == "nine" and "B" in data["frames"][0]
+
+
+def test_jaw_onset_window_is_exactly_one_frame(full, cues):
+    jaw = full[("nine", "jaw")]
+    assert pc.check_jaw_sync_and_silence(jaw, cues, "nine", FPS)["ok"]
+    late1 = [(f + 1, v) for f, v in jaw]
+    late2 = [(f + 2, v) for f, v in jaw]
+    assert pc.check_jaw_sync_and_silence(late2, cues, "nine", FPS)["ok"] is False
+    assert pc.check_jaw_sync_and_silence(late1, cues, "nine", FPS)["onset_frames"] <= 1
+
+
+def test_jaw_sync_refuses_vacuous_input(full, cues):
+    jaw = full[("nine", "jaw")]
+    for broken in ({**cues, "visemes": []}, {**cues, "turns": []}):
+        assert pc.check_jaw_sync_and_silence(jaw, broken, "nine", FPS)["ok"] is False
+    assert pc.check_jaw_sync_and_silence([], cues, "nine", FPS)["ok"] is False
 
 
 def test_nine_camera_scale_in_range(scene):
@@ -168,6 +294,14 @@ def test_nine_camera_scale_out_of_range(scene):
     assert pc.check_nine_camera_scale(broken)["ok"] is False
 
 
+def test_nine_camera_scale_unmapped_setup_fails(scene):
+    setup = scene.setups[0].model_copy(deep=True)
+    typo = setup.model_copy(update={"id": "cog_wde_blank"})
+    both = type("S", (), {"setups": [scene.setups[0], typo]})()
+    res = pc.check_nine_camera_scale(both)
+    assert res["ok"] is False and res["unmapped"] == ["cog_wde_blank"]
+
+
 def test_csv_report(tmp_path, full):
     res = {
         "curves": pc.compare_full_vs_sliced_curves(full, full),
@@ -177,6 +311,14 @@ def test_csv_report(tmp_path, full):
     rows = out.read_text(encoding="utf-8").splitlines()
     assert rows[0] == "check,ok,metrics"
     assert rows[1].startswith("curves,1,") and rows[2].startswith("teeth,0,")
+
+
+def test_uv_mapping_matches_observer_convention():
+    """Observer maps rig-percent (y down) via (mx/100, 1-my/100); v is up on the quad."""
+    quad = [(0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 0.0, 8.0), (0.0, 0.0, 8.0)]
+    mx, my = 25.0, 25.0  # a quarter across, a quarter down from the top
+    p = mm.uv_to_quad_local((mx / 100.0, 1.0 - my / 100.0), quad)
+    assert p == (1.0, 0.0, 6.0)
 
 
 def test_uv_quad_helpers():

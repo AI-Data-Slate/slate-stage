@@ -43,11 +43,25 @@ def quad_edge_scales(rest: list[Vec], now: list[Vec]) -> tuple[float, float]:
     )
 
 
+def root_names(actor: str) -> tuple[str, str]:
+    """Rig root object names: Ferrum builds ``{actor}_RIG``, Nine ``{actor}_root``."""
+    return f"{actor}_RIG", f"{actor}_root"
+
+
+def find_root(objects: dict, actor: str):
+    for name in root_names(actor):
+        if name in objects:
+            return objects[name]
+    raise KeyError(f"no rig root for {actor!r}: looked for {root_names(actor)}")
+
+
 def measure_baked_scene(actor: str, rig: dict, aspect: float, frames: list[int]) -> dict:
     """Sample B (rim), I (iris), D (lid) per frame from ``bpy`` evaluated meshes."""
     import bpy  # deferred: QA wrapper only
 
-    root = bpy.data.objects[f"{actor}_RIG"]
+    if not frames or not all(isinstance(f, int) and f >= 0 for f in frames):
+        raise ValueError("frames must be a non-empty list of non-negative ints")
+    root = find_root({o.name: o for o in bpy.data.objects}, actor)
     cards = {
         o["slate_card"]: o
         for o in bpy.data.objects
@@ -66,7 +80,9 @@ def measure_baked_scene(actor: str, rig: dict, aspect: float, frames: list[int])
             if obj is None:
                 continue
             ev = obj.evaluated_get(depsgraph)
-            xs = [ev.matrix_world @ v.co for v in ev.data.vertices][:4]
+            xs = [ev.matrix_world @ v.co for v in ev.data.vertices]
+            if len(xs) != 4:
+                raise ValueError(f"card {name!r} has {len(xs)} vertices, expected 4")
             p = uv_to_quad_local(uv, [tuple(c) for c in xs])
             row[key] = [p[0], p[2]]  # card plane is XZ
         samples.append(row)
