@@ -1,0 +1,284 @@
+{
+ "audio_master": {
+  "channels": 2,
+  "rel_path": "synth_master_mix.wav",
+  "sample_rate": 48000,
+  "samples": 736000,
+  "sha256": "fc613b4dfd6736a7bd268c8a0e74ed0d1c04a959f59dd74ef2874983fd443fc9"
+ },
+ "bookends": [],
+ "episode": "synth",
+ "exceptions": [],
+ "fps_den": 1,
+ "fps_num": 30,
+ "inputs": {
+  "audio/synth/scene_01.timings.json": "e3b98a4da31a127d4bde6e43033f66ba274cab0eb7eb1c70ec41402bf6273dd8",
+  "audio/synth/scene_01.wav": "e003e767a51a6192d678b51c49c2afa2f301ffbfdd4de5d4f748c55f0e0844c7",
+  "audio/synth/scene_01.words.json": "dba36bffa5cab0f922d087a3aeb179f9d4e745df40b323e1b1471402848c8a3e",
+  "audio/synth/scene_02.wav": "7af85b75b84683e9025e9cd115e4aa508705a4cd3bd517c3c8a8a38a82c1bebd"
+ },
+ "manifest_sha256": "52c270d54a44227e3caab051f0f7af56bc24e859a752d14a1f597aef1a2cea78",
+ "sample_rate": 48000,
+ "schema_version": "slate-stage/long-manifest/v1",
+ "speech_turns": [
+  {
+   "actor_id": "nine",
+   "end_frame": 135,
+   "end_sample": 216000,
+   "raw_end_s": 2.0,
+   "raw_start_s": 0.0,
+   "rhubarb_rel_path": null,
+   "rhubarb_sha256": null,
+   "scene_end_frame": 135,
+   "scene_end_s": 4.5,
+   "scene_id": "scene_01",
+   "scene_start_frame": 75,
+   "scene_start_s": 2.5,
+   "speaker": "DRONE",
+   "start_frame": 75,
+   "start_sample": 120000,
+   "stem_rel_path": "audio/synth/scene_01.wav",
+   "stem_sha256": "e003e767a51a6192d678b51c49c2afa2f301ffbfdd4de5d4f748c55f0e0844c7",
+   "turn_id": "synth:scene_01:t0",
+   "turn_index": 0,
+   "words_rel_path": "audio/synth/scene_01.words.json",
+   "words_sha256": "dba36bffa5cab0f922d087a3aeb179f9d4e745df40b323e1b1471402848c8a3e"
+  },
+  {
+   "actor_id": "ferrum",
+   "end_frame": 195,
+   "end_sample": 312000,
+   "raw_end_s": 4.2,
+   "raw_start_s": 2.2,
+   "rhubarb_rel_path": null,
+   "rhubarb_sha256": null,
+   "scene_end_frame": 195,
+   "scene_end_s": 6.5,
+   "scene_id": "scene_01",
+   "scene_start_frame": 135,
+   "scene_start_s": 4.5,
+   "speaker": "ADEPT",
+   "start_frame": 135,
+   "start_sample": 216000,
+   "stem_rel_path": "audio/synth/scene_01.wav",
+   "stem_sha256": "e003e767a51a6192d678b51c49c2afa2f301ffbfdd4de5d4f748c55f0e0844c7",
+   "turn_id": "synth:scene_01:t1",
+   "turn_index": 1,
+   "words_rel_path": "audio/synth/scene_01.words.json",
+   "words_sha256": "dba36bffa5cab0f922d087a3aeb179f9d4e745df40b323e1b1471402848c8a3e"
+  },
+  {
+   "actor_id": "ferrum",
+   "end_frame": 270,
+   "end_sample": 432000,
+   "raw_end_s": 6.9,
+   "raw_start_s": 4.4,
+   "rhubarb_rel_path": null,
+   "rhubarb_sha256": null,
+   "scene_end_frame": 270,
+   "scene_end_s": 9.0,
+   "scene_id": "scene_01",
+   "scene_start_frame": 195,
+   "scene_start_s": 6.5,
+   "speaker": "ADEPT",
+   "start_frame": 195,
+   "start_sample": 312000,
+   "stem_rel_path": "audio/synth/scene_01.wav",
+   "stem_sha256": "e003e767a51a6192d678b51c49c2afa2f301ffbfdd4de5d4f748c55f0e0844c7",
+   "turn_id": "synth:scene_01:t2",
+   "turn_index": 2,
+   "words_rel_path": "audio/synth/scene_01.words.json",
+   "words_sha256": "dba36bffa5cab0f922d087a3aeb179f9d4e745df40b323e1b1471402848c8a3e"
+  }
+ ],
+ "total_frames": 460,
+ "total_samples": 736000,
+ "windows": [
+  {
+   "assets": [],
+   "camera": null,
+   "controls": {
+    "clip": "synthetic_clip",
+    "play": [
+     0.0,
+     1.0
+    ]
+   },
+   "display": "clip",
+   "end_frame": 60,
+   "end_sample": 96000,
+   "glass_spec": null,
+   "kind": "insert",
+   "renderer": "scripts/episode.py",
+   "reset_rig_history": true,
+   "route": "retained_compositor",
+   "scene_id": "scene_01",
+   "setup": "exhibit",
+   "shot_index": 1,
+   "start_frame": 0,
+   "start_sample": 0,
+   "window_id": "synth:scene_01:w01"
+  },
+  {
+   "assets": [],
+   "camera": "cog_wide",
+   "controls": {
+    "adept_mood": "smug"
+   },
+   "display": "copy",
+   "end_frame": 120,
+   "end_sample": 192000,
+   "glass_spec": {
+    "layout_kind": "ordinary_copy",
+    "lines": [
+     "alpha",
+     "beta"
+    ],
+    "spec_sha256": "2e87269e4ee40eb278c5812c565af23751fdc3a3b0ce5914b4b33c12aabb0570",
+    "title": [
+     "SYNTHETIC"
+    ]
+   },
+   "kind": "host",
+   "renderer": null,
+   "reset_rig_history": true,
+   "route": "candidate_stage",
+   "scene_id": "scene_01",
+   "setup": "cog_writ",
+   "shot_index": 2,
+   "start_frame": 60,
+   "start_sample": 96000,
+   "window_id": "synth:scene_01:w02"
+  },
+  {
+   "assets": [],
+   "camera": "cog_feed",
+   "controls": {},
+   "display": "receipt",
+   "end_frame": 180,
+   "end_sample": 288000,
+   "glass_spec": {
+    "layout_kind": "attributed_quote",
+    "receipt": {
+     "hot": [
+      0
+     ],
+     "quote": "synthetic quote",
+     "source": "src",
+     "tag": "T"
+    },
+    "spec_sha256": "2e9aa3b9633a3f712d2a234a71dfd2cecf21cd9885b20eacc0c7d0c17aa90b31"
+   },
+   "kind": "host",
+   "renderer": null,
+   "reset_rig_history": false,
+   "route": "candidate_stage",
+   "scene_id": "scene_01",
+   "setup": "cog_intercept",
+   "shot_index": 3,
+   "start_frame": 120,
+   "start_sample": 192000,
+   "window_id": "synth:scene_01:w03"
+  },
+  {
+   "assets": [],
+   "camera": "cog_wide",
+   "controls": {
+    "pause_look_at_skull": true
+   },
+   "display": "copy",
+   "end_frame": 240,
+   "end_sample": 384000,
+   "glass_spec": {
+    "layout_kind": "ordinary_copy",
+    "lines": [
+     "alpha",
+     "beta"
+    ],
+    "spec_sha256": "2e87269e4ee40eb278c5812c565af23751fdc3a3b0ce5914b4b33c12aabb0570",
+    "title": [
+     "SYNTHETIC"
+    ]
+   },
+   "kind": "host",
+   "renderer": null,
+   "reset_rig_history": false,
+   "route": "candidate_stage",
+   "scene_id": "scene_01",
+   "setup": "cog_writ",
+   "shot_index": 4,
+   "start_frame": 180,
+   "start_sample": 288000,
+   "window_id": "synth:scene_01:w04"
+  },
+  {
+   "assets": [],
+   "camera": "cog_wide",
+   "controls": {},
+   "display": "copy",
+   "end_frame": 300,
+   "end_sample": 480000,
+   "glass_spec": {
+    "layout_kind": "ordinary_copy",
+    "lines": [
+     "alpha",
+     "beta"
+    ],
+    "spec_sha256": "2e87269e4ee40eb278c5812c565af23751fdc3a3b0ce5914b4b33c12aabb0570",
+    "title": [
+     "SYNTHETIC"
+    ]
+   },
+   "kind": "host",
+   "renderer": null,
+   "reset_rig_history": false,
+   "route": "candidate_stage",
+   "scene_id": "scene_01",
+   "setup": "cog_writ",
+   "shot_index": 5,
+   "start_frame": 240,
+   "start_sample": 384000,
+   "window_id": "synth:scene_01:w05"
+  },
+  {
+   "assets": [],
+   "camera": "cog_close",
+   "controls": {},
+   "display": "none",
+   "end_frame": 360,
+   "end_sample": 576000,
+   "glass_spec": null,
+   "kind": "host",
+   "renderer": null,
+   "reset_rig_history": false,
+   "route": "candidate_stage",
+   "scene_id": "scene_01",
+   "setup": "cog_sermon",
+   "shot_index": 6,
+   "start_frame": 300,
+   "start_sample": 480000,
+   "window_id": "synth:scene_01:w06"
+  },
+  {
+   "assets": [],
+   "camera": null,
+   "controls": {
+    "clip": "synthetic_clip"
+   },
+   "display": "clip",
+   "end_frame": 460,
+   "end_sample": 736000,
+   "glass_spec": null,
+   "kind": "insert",
+   "renderer": "scripts/episode.py",
+   "reset_rig_history": true,
+   "route": "retained_compositor",
+   "scene_id": "scene_02",
+   "setup": "exhibit",
+   "shot_index": 1,
+   "start_frame": 360,
+   "start_sample": 576000,
+   "window_id": "synth:scene_02:w01"
+  }
+ ]
+}
