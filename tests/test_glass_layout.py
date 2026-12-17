@@ -160,3 +160,174 @@ def test_manifest_same_spec_two_cameras_is_rejected(tmp_path, camera):
     m["windows"].append({**m["windows"][0], "camera": "cog_wide"})
     with pytest.raises(gl.GlassSpecError):
         gl.render_manifest(m, "s1", tmp_path)
+
+
+# --------------------------------------------------------------- sparse feed ordinary copy
+# Synthetic public card shaped like a real sparse feed plate: short kicker, two short
+# uppercase title lines, one ~25-char body line and a short amber status.
+
+SPARSE = {
+    "kicker": "SAMPLE LABEL",
+    "layout_kind": "ordinary_copy",
+    "lines": ["A short synthetic line."],
+    "status": "AMBER NOTE",
+    "status_tone": "amber",
+    "title": ["PUBLIC TEST", "SYNTH HEADING"],
+}
+FULL = (1920, 1080)
+SPECK = (230, 140, 50)  # warm ember colour, well above the QA ink threshold
+
+
+SPECK_SIZES = [(6, 6), (6, 6), (5, 5), (6, 4), (5, 5)]  # real ember (w, h), 4-6 px
+
+
+def _frame(card: Image.Image, camera: str) -> Image.Image:
+    from slate_stage.sets.reliquary_math import glass_rect_in_camera
+
+    frame = Image.new("RGB", FULL, (10, 10, 10))
+    x0, y0, x1, y1 = glass_rect_in_camera(camera)
+    frame.paste(card.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS), (x0, y0))
+    return frame
+
+
+def _speck_stress(frame: Image.Image, camera: str, n: int = 5) -> Image.Image:
+    """Drop ``n`` 5x5 warm specks into the emptiest ink-free row gaps of the text card.
+
+    Mirrors real frames: embers 4-6 px across, each tall enough to count as its own
+    (non-text) line band in the QA median. Positions derive from the card itself so the
+    stress is adversarial for any layout, not tuned to one.
+    """
+    from slate_stage.qa import text_readability as tr
+    from slate_stage.sets.reliquary_math import text_card_rect_in_camera
+
+    out = frame.copy()
+    tx0, ty0, tx1, ty1 = text_card_rect_in_camera(camera, FULL)
+    glass, _ = tr._lum(out, (tx0, ty0, tx1, ty1))
+    thr = tr._pct([v for r in glass for v in r], 25) + tr.INK_DELTA
+    busy = [sum(v >= thr for v in r) > 0 for r in glass]
+    gaps, start = [], None
+    for i, b in enumerate([*busy, True]):
+        if not b and start is None:
+            start = i
+        elif b and start is not None:
+            gaps.append((i - start, start))
+            start = None
+    gaps = [g for g in gaps if g[0] >= 16]
+    gaps.sort(reverse=True)
+    assert gaps, "no empty gap for speck stress"
+    for k in range(n):
+        length, g0 = gaps[k % len(gaps)]
+        y = ty0 + g0 + length // 2 - 2 + (k // len(gaps)) * 14 - 7 * (k // len(gaps) > 0)
+        x = tx0 + 120 + k * 211
+        w, h = SPECK_SIZES[k % len(SPECK_SIZES)]
+        out.paste(SPECK, (x, y, x + w, y + h))
+    return out
+
+
+def _qa(card: Image.Image, camera: str = "cog_feed", specks: int = 5) -> dict:
+    from slate_stage.qa import text_readability as tr
+
+    frame = _frame(card, camera)
+    if specks:
+        frame = _speck_stress(frame, camera, specks)
+    return tr.check(frame, camera, "copy", "ordinary_copy")
+
+
+def test_sparse_feed_card_passes_production_qa_under_speck_stress():
+    img, _ = gl.render_card(SPARSE, camera="cog_feed")
+    res = _qa(img)
+    s1080, s390 = res["sizes"]["1080"], res["sizes"]["390"]
+    assert res["passed"], res
+    assert s1080["occupancy"] >= 0.06 and s390["occupancy"] >= 0.06  # margin over 0.05
+    assert s1080["line_band_height_px"] >= 26  # margin over 24: (speck + label band) / 2
+    assert s1080["ring_passed"] and s1080["contrast"] >= 4.5 and s390["contrast"] >= 4.5
+
+
+def test_sparse_feed_card_projected_mono_cap_height_above_44():
+    img, rep = gl.render_card(SPARSE, camera="cog_feed")
+    assert rep.font_sizes_px["mono"] == rep.font_sizes_px["status"]
+    assert rep.min_cap_height_1080_px > 44
+    assert rep.font_sizes_px["title"] > rep.font_sizes_px["mono"] >= 34  # hierarchy kept
+    assert rep.font_sizes_px["body"] >= rep.font_sizes_px["mono"]
+    assert rep.line_count <= gl.FLOORS["cog_feed"]["lines"]
+    assert gl.render_card(SPARSE, camera="cog_feed")[1].sha256 == rep.sha256  # deterministic
+    assert img.tobytes() == gl.render_card(SPARSE, camera="cog_feed")[0].tobytes()
+
+
+def test_sparse_feed_card_grows_without_leaving_the_safe_box():
+    img, rep = gl.render_card(SPARSE, camera="cog_feed")
+    x0, y0, x1, y1 = gl.CRT_SAFE_BOX
+    inner = img.convert("L").crop((x0 + 2, y0 + 2, x1 - 2, y1 - 2))  # skip the bezel line
+    ink = inner.point(lambda v: 255 if v > 140 else 0).getbbox()
+    assert ink is not None
+    assert ink[0] + x0 + 2 >= x0 + gl.PAD - 4 and ink[2] + x0 + 2 <= x1 - gl.PAD + 4
+    assert ink[1] + y0 + 2 >= y0 + gl.PAD - 8 and ink[3] + y0 + 2 <= y1 - gl.PAD + 8
+
+
+# Pre-change digests (main 87ef45de): every card that is not a sparse cog_feed ordinary_copy
+# must keep rendering byte-for-byte, so unrelated plates are never invalidated.
+UNCHANGED = {
+    (
+        "cog_feed",
+        "ordinary_copy",
+    ): "b26bc936ea0c8e791da8fe92ffee12681a9a5fe2e74ea1be43dc378b56e020c2",  # noqa: E501
+    (
+        "cog_feed",
+        "ordinary_copy_dense",
+    ): "a2cc00b7b96634a21709f695df34794ea961ea992858b2d889e6ade615ff46b7",  # noqa: E501
+    (
+        "cog_feed",
+        "attributed_quote",
+    ): "493efd81ed02d8eafbfc07d205cf65193e9a625780388b8cb1c9c22ab20fcdc5",  # noqa: E501
+    ("cog_feed", "emblem"): "9887df9b1c7d3848a8d3649ef22f0b15b3cd053c785c2a1cfedb33cd007f0e0f",  # noqa: E501
+    (
+        "cog_wide",
+        "ordinary_copy",
+    ): "c248c17ec44702a9fd9393e87911cdbc3c03050c0826ece9b1ab10c8bf86f92d",  # noqa: E501
+    (
+        "cog_wide",
+        "attributed_quote",
+    ): "ed9ffebb9dc86b24d6ac9be9d75df29550a10037ecf609431184ed30c3a31a1c",  # noqa: E501
+    ("cog_wide", "emblem"): "8273753f2a770c4e303912d7bb11d3d93e7e7be90147ce8bc331dff4b3790f49",  # noqa: E501
+}
+
+
+@pytest.mark.parametrize(("camera", "name"), sorted(UNCHANGED))
+def test_non_sparse_cards_render_unchanged(camera, name):
+    assert gl.render_card(FIX[name], camera=camera)[1].sha256 == UNCHANGED[(camera, name)]
+
+
+def test_cog_wide_sparse_card_is_untouched():
+    _, rep = gl.render_card(SPARSE, camera="cog_wide")
+    assert rep.font_sizes_px == {"status": 52, "mono": 52, "title": 98, "body": 88}
+    assert rep.sha256 == "0e3afa4d397f8020f2ee8c19779d0e568141e80803c65fccfda7ff917881ba1c"
+
+
+def test_crowded_feed_card_falls_back_to_exact_floors():
+    crowded = {**SPARSE, "lines": FIX["ordinary_copy_dense"]["lines"]}
+    _, rep = gl.render_card(crowded, camera="cog_feed")
+    assert rep.font_sizes_px["mono"] == rep.font_sizes_px["status"] == gl.FLOORS["cog_feed"]["mono"]
+    assert rep.min_cap_height_1080_px < 30
+
+
+def test_overset_still_fails_for_sparse_shape_with_oversized_status():
+    spec = {**SPARSE, "status": "X" * 200}
+    with pytest.raises(gl.GlassOversetError):
+        gl.render_card(spec, camera="cog_feed")
+
+
+def test_broken_and_tiny_cards_are_still_rejected_by_production_qa():
+    tiny, _ = gl.render_card({"layout_kind": "ordinary_copy", "title": "X"}, camera="cog_feed")
+    assert not _qa(tiny)["passed"]
+    washed = Image.blend(gl.render_card(SPARSE, camera="cog_feed")[0], gl.background("x"), 0.88)
+    assert not _qa(washed, specks=0)["passed"]
+    assert not _qa(gl.background("ordinary_copy"), specks=0)["passed"]
+
+
+def test_speck_stress_is_a_real_control_on_the_old_layout(monkeypatch):
+    """The stress must bite: at the old fixed floors the same card fails the band median."""
+    monkeypatch.setattr(gl, "SPARSE_FILL", 0.0)  # disable the sparse growth path
+    img, rep = gl.render_card(SPARSE, camera="cog_feed")
+    assert rep.font_sizes_px["mono"] == 34
+    res = _qa(img)
+    assert not res["passed"] and res["sizes"]["1080"]["line_band_height_px"] < 24

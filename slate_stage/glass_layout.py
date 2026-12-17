@@ -52,6 +52,14 @@ IMAGE_TINT = (0.88, 1.00, 0.88)
 PAD = 48
 HEADROOM = 30  # start this many px above the floor (fill the card) and shrink to it in 2 px steps
 
+# Sparse cog_feed ordinary_copy growth: a card whose floor-plan flow uses <= SPARSE_FILL of the
+# padded box may grow its kicker/status up to MONO_SPARSE_MAX px (cap height > 44 px projected
+# at 1080) and title/body up to SPARSE_EXTRA px beyond HEADROOM, never past SPARSE_MAX_FILL.
+SPARSE_FILL = 0.6
+SPARSE_MAX_FILL = 0.86
+SPARSE_EXTRA = 36
+MONO_SPARSE_MAX = 72
+
 # camera -> role floors (em px) and the max ordinary-copy body lines
 FLOORS = {
     "cog_feed": dict(title=52, body=38, quote=36, attr=34, mono=34, lines=8),
@@ -376,10 +384,10 @@ def _draw_emblem(d, cx, h, y):
 # ----------------------------------------------------------------------------- planners
 
 
-def _plan(kind, spec, fl: _Flow, floor: dict, bump: int) -> int:
+def _plan(kind, spec, fl: _Flow, floor: dict, bump: int, mono: int | None = None) -> int:
     status = _opt_str(spec.get("status"), "status")
     tone = _tone(spec.get("status_tone", "green"))
-    mono = floor["mono"]
+    mono = floor["mono"] if mono is None else mono
     if kind == "ordinary_copy":
         header = _opt_str(spec.get("header"), "header")
         kicker = _opt_str(spec.get("kicker"), "kicker")
@@ -457,7 +465,33 @@ def _plan(kind, spec, fl: _Flow, floor: dict, bump: int) -> int:
     raise GlassSpecError(f"unplannable kind {kind!r}")
 
 
-def _fit(kind, spec, fonts, floor):
+def _used(fl: _Flow) -> float:
+    """Fraction of the padded safe-box height the planned flow (plus pinned status) occupies."""
+    return (fl.y + fl.reserved - fl.top) / (fl.bottom - fl.top)
+
+
+def _grow_sparse(spec, fonts, floor, base: _Flow) -> tuple[_Flow, int] | None:
+    """Deterministic bounded growth for a sparse feed ordinary-copy card.
+
+    Tries the largest tiny-label (kicker/status) size first, then the largest title/body
+    bump, and keeps the first plan that fits within ``SPARSE_MAX_FILL`` of the box and
+    keeps mono <= body < title. Returns ``None`` (caller keeps the floor plan) otherwise.
+    """
+    for mono in range(MONO_SPARSE_MAX, floor["mono"], -2):
+        for bump in range(HEADROOM + SPARSE_EXTRA, HEADROOM - 1, -2):
+            if mono > floor["body"] + bump:
+                continue
+            fl = _Flow(fonts)
+            try:
+                n = _plan("ordinary_copy", spec, fl, floor, bump, mono)
+            except GlassOversetError:
+                continue
+            if _used(fl) <= SPARSE_MAX_FILL:
+                return fl, n
+    return None
+
+
+def _fit(kind, spec, fonts, floor, camera=None):
     last: GlassOversetError | None = None
     for bump in range(HEADROOM, -1, -2):
         fl = _Flow(fonts, center=kind == "emblem")
@@ -466,6 +500,15 @@ def _fit(kind, spec, fonts, floor):
         except GlassOversetError as exc:
             last = exc
             continue
+        if (
+            kind == "ordinary_copy"
+            and camera == "cog_feed"
+            and bump == HEADROOM
+            and _used(fl) <= SPARSE_FILL
+        ):
+            grown = _grow_sparse(spec, fonts, floor, fl)
+            if grown is not None:
+                return grown
         return fl, n
     raise GlassOversetError(str(last))
 
@@ -562,7 +605,7 @@ def render_card(
     if kind == "image":
         sizes, caps, n = _render_image(spec, fonts, floor, asset_root, img)
     else:
-        fl, n = _fit(kind, spec, fonts, floor)
+        fl, n = _fit(kind, spec, fonts, floor, camera)
         fl.draw(img)
         sizes, caps = fl.sizes, fl.caps
     v = (glass_rect_in_camera(camera)[3] - glass_rect_in_camera(camera)[1]) / CRT_CANVAS[1]
