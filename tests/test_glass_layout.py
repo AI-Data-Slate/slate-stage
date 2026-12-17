@@ -331,3 +331,136 @@ def test_speck_stress_is_a_real_control_on_the_old_layout(monkeypatch):
     assert rep.font_sizes_px["mono"] == 34
     res = _qa(img)
     assert not res["passed"] and res["sizes"]["1080"]["line_band_height_px"] < 24
+
+
+# --------------------------------------------------------------- short-tail feed quote
+# Synthetic public card shaped like a short-tail attributed feed quote: four short body
+# lines (24, 26, 24 and 3 chars; the last is a stranded numeral plus closing punctuation),
+# a 32-char uppercase mono tag, a 33-char source and a 7-char green status.
+
+SHORT_TAIL = {
+    "layout_kind": "attributed_quote",
+    "receipt": {
+        "tag": "SYNTHETIC SAMPLE TAG LINE ABCDEF",
+        "quote": [
+            "Sample words fill a line",
+            "and then a second brief on",
+            "and a third short sample",
+            "9.\u201d",
+        ],
+        "source": "Synthetic Public Source Name Here",
+    },
+    "status": "NOMINAL",
+    "status_tone": "green",
+}
+
+
+def _qa_quote(card: Image.Image, specks: int) -> dict:
+    from slate_stage.qa import text_readability as tr
+
+    frame = _frame(card, "cog_feed")
+    if specks:
+        frame = _speck_stress(frame, "cog_feed", specks)
+    return tr.check(frame, "cog_feed", "receipt", "attributed_quote")
+
+
+def test_short_tail_shape_matches_profile():
+    rc = SHORT_TAIL["receipt"]
+    assert [len(x) for x in rc["quote"]] == [24, 26, 24, 3]
+    assert len(rc["tag"]) == 32 and len(rc["source"]) == 33 and len(SHORT_TAIL["status"]) == 7
+
+
+@pytest.mark.parametrize("specks", [0, 5, 7])
+def test_short_tail_feed_quote_passes_qa_with_headroom(specks):
+    img, rep = gl.render_card(SHORT_TAIL, camera="cog_feed")
+    res = _qa_quote(img, specks)
+    s1080, s390 = res["sizes"]["1080"], res["sizes"]["390"]
+    assert res["passed"], res
+    assert s1080["line_band_height_px"] >= 26  # headroom over the 22 minimum
+    assert s1080["ring_passed"] and s1080["contrast"] >= 4.5 and s390["contrast"] >= 4.5
+    assert rep.min_cap_height_1080_px > 30 and rep.min_cap_height_390_px > 6
+
+
+def test_short_tail_feed_quote_keeps_content_hierarchy_and_determinism():
+    img, rep = gl.render_card(SHORT_TAIL, camera="cog_feed")
+    fs = rep.font_sizes_px
+    assert rep.line_count == 4  # deliberate lines kept, none merged or dropped
+    assert fs["quote"] > fs["mono"] >= 34 and fs["attr"] >= 34 and fs["status"] >= 34
+    assert fs["quote"] >= gl.FLOORS["cog_feed"]["quote"]
+    assert img.tobytes() == gl.render_card(SHORT_TAIL, camera="cog_feed")[0].tobytes()
+
+
+def test_short_tail_growth_stays_in_safe_box():
+    img, _ = gl.render_card(SHORT_TAIL, camera="cog_feed")
+    x0, y0, x1, y1 = gl.CRT_SAFE_BOX
+    inner = img.convert("L").crop((x0 + 2, y0 + 2, x1 - 2, y1 - 2))
+    ink = inner.point(lambda v: 255 if v > 140 else 0).getbbox()
+    assert ink[0] + x0 + 2 >= x0 + gl.PAD - 4 and ink[2] + x0 + 2 <= x1 - gl.PAD + 4
+    assert ink[1] + y0 + 2 >= y0 + gl.PAD - 8 and ink[3] + y0 + 2 <= y1 - gl.PAD + 8
+
+
+def test_short_tail_growth_disabled_fails_native_occupancy_not_band_median(monkeypatch):
+    """Without the fitting the same card fails native occupancy (1080 and 390); the 1080 band median
+    is only a margin there (24 vs 22 minimum), not the failing metric."""
+    monkeypatch.setattr(gl, "SHORT_TAIL_MAX_LINES", 0)
+    img, rep = gl.render_card(SHORT_TAIL, camera="cog_feed")
+    assert rep.font_sizes_px["mono"] == 34 and rep.font_sizes_px["attr"] == 34
+    res = _qa_quote(img, 7)
+    s1080, s390 = res["sizes"]["1080"], res["sizes"]["390"]
+    assert not res["passed"]
+    assert s1080["occupancy"] < 0.05 and s390["line_band_height_px"] is None  # native failures
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        [
+            "Sample words fill a line",
+            "and then a second brief on",
+            "and a third short sample",
+        ],  # balanced
+        [  # short but not stranded: 12-char tail after full lines
+            "Sample words fill a line",
+            "and then a second brief on",
+            "and a third short sample",
+            "version 9.1.",
+        ],
+        ["Alpha beta gamma", "delta epsilon"],
+        ["A single short synthetic line."],
+    ],
+)
+def test_balanced_and_non_orphan_short_quotes_render_byte_identically(quote, monkeypatch):
+    spec = {**SHORT_TAIL, "receipt": {**SHORT_TAIL["receipt"], "quote": quote}}
+    on = gl.render_card(spec, camera="cog_feed")
+    monkeypatch.setattr(gl, "SHORT_TAIL_MAX_LINES", 0)
+    off = gl.render_card(spec, camera="cog_feed")
+    assert on[1].sha256 == off[1].sha256 and on[1].font_sizes_px["mono"] == 34
+
+
+def test_stranded_tail_rule_is_relative_advance_not_literal_content():
+    fonts = {r: str(gl._font_path(r, None)) for r in gl.FONT_FILES}
+    floor = gl.FLOORS["cog_feed"]
+
+    def stranded(quote):
+        return gl._stranded_tail({"receipt": {"quote": quote}}, fonts, floor)
+
+    assert stranded(SHORT_TAIL["receipt"]["quote"])
+    assert stranded(["Different words are used here", "and in this second one too", "ok"])
+    assert not stranded(["Sample words fill a line", "and then a second brief on", "a third line."])
+    assert not stranded(["only one line"]) and not stranded([])
+
+
+def test_short_tail_overflow_still_fails_closed():
+    spec = {**SHORT_TAIL, "status": "X" * 200}
+    with pytest.raises(gl.GlassOversetError):
+        gl.render_card(spec, camera="cog_feed")
+
+
+def test_short_tail_fitting_leaves_other_kinds_and_wide_alone():
+    wide_a = gl.render_card(SHORT_TAIL, camera="cog_wide")[1].font_sizes_px
+    assert wide_a["mono"] == 52 and wide_a["attr"] == 52
+    long_q = {
+        **SHORT_TAIL,
+        "receipt": {**SHORT_TAIL["receipt"], "quote": FIX["attributed_quote"]["receipt"]["quote"]},
+    }
+    assert gl.render_card(long_q, camera="cog_feed")[1].font_sizes_px["mono"] == 34
