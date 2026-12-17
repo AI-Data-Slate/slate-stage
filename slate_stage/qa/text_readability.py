@@ -7,10 +7,21 @@ Exit 0 pass/skipped, 1 readability failure, 2 usage/input error. ``display none`
 ``layout_kind none`` (and vice versa). Off-screen glass (``cog_close``) is skipped before any
 crop; ``cog_gap`` shows a sliver of glass that must stay blank (``ink_ratio <= 0.002``).
 Populated cards are measured at both sizes (the phone frame is the Lanczos downscale of the
-full frame): WCAG contrast >= 4.5, ink occupancy in [0.05, 0.65] (text kinds), zero ink in
-the outer 2 px glass ring, and (1080 only) median line-band height >= 24 px
-(22 px for quotes). ``image`` cards instead need mean luma >= 25, luma std >= 12 and a
-linear-luminance p95-p5 range >= 0.15.
+full frame): WCAG contrast >= 4.5, ink occupancy in [0.05, 0.65] (text kinds), and (1080
+only) median line-band height >= 24 px (22 px for quotes) plus the glass-ring rule below.
+``image`` cards instead need mean luma >= 25, luma std >= 12 and a linear-luminance
+p95-p5 range >= 0.15, plus the same ring rule.
+
+Ring rule (1080 only; ``ring_passed`` is always True at 390). Real 3D renders bleed warm
+candle bloom onto the outer glass pixel and drift ~5x5 px embers across the 2 px perimeter,
+so a strict zero-ink ring false-positives on every real frame. Clipped text is instead
+caught at 1080 by four limits on bright pixels (``v >= thr``, outside the text card):
+no CRT-phosphor hue in the outer 2 px ring (``g > r + 10``; ``ring_phosphor_px`` == 0), a
+longest contiguous run on the depth-1 perimeter <= 10 px (``ring_inner_max_run_px``), depth-1
+bright share <= 0.5% (``ring_inner_ratio``) and outer-2px-ring bright share <= 2%
+(``ring_ink_ratio``). The 390 frame is excluded because its Lanczos downscale smears
+edge light ~15 px (1080 space) into the 2 px ring, blending embers and bezel light with
+glass; there ``ring_ink_px`` is diagnostic and contrast/occupancy (or image metrics) gate.
 """
 
 from __future__ import annotations
@@ -35,6 +46,10 @@ INK_DELTA = 0.12
 MIN_BAND = {"ordinary_copy": 24, "emblem": 24, "attributed_quote": 22}
 MIN_MEAN_LUMA, MIN_LUMA_STD, MIN_RANGE = 25.0, 12.0, 0.15
 MAX_GAP_INK = 0.002
+RING_MAX_PHOSPHOR_PX = 0
+RING_MAX_INNER_RUN_PX = 10
+RING_MAX_INNER_RATIO = 0.005
+RING_MAX_OUTER_RATIO = 0.02
 
 
 _LIN = [
@@ -67,6 +82,74 @@ def _pct(values: list[float], q: float) -> float:
     return v[min(len(v) - 1, max(0, round(q / 100 * (len(v) - 1))))]
 
 
+def _longest_run(flags: list[bool]) -> int:
+    """Longest run of True in a circular sequence."""
+    n = len(flags)
+    if not n:
+        return 0
+    if all(flags):
+        return n
+    start = next(i for i, f in enumerate(flags) if not f)  # rotate to begin on a gap
+    best = run = 0
+    for i in range(1, n + 1):
+        if flags[(start + i) % n]:
+            run += 1
+            best = max(best, run)
+        else:
+            run = 0
+    return best
+
+
+def _ring_stats(
+    rgb: bytes, w: int, h: int, lum: list[float], thr: float, card: tuple[int, int, int, int]
+) -> dict:
+    """Ring-bleed diagnostics for a ``w``x``h`` glass crop (``card`` in crop coordinates)."""
+    cx0, cy0, cx1, cy1 = card
+
+    def in_card(x: int, y: int) -> bool:
+        return cx0 <= x < cx1 and cy0 <= y < cy1
+
+    ring_total = ring_ink = phosphor = 0
+    for y in range(h):
+        edge_row = y < 2 or y >= h - 2
+        xs = range(w) if edge_row else (*range(min(2, w)), *range(max(w - 2, 2), w))
+        for x in xs:
+            if in_card(x, y):
+                continue
+            ring_total += 1
+            if lum[y * w + x] >= thr:
+                ring_ink += 1
+                i = (y * w + x) * 3
+                if rgb[i + 1] > rgb[i] + 10:
+                    phosphor += 1
+    cycle: list[tuple[int, int]] = []
+    if w >= 4 and h >= 4:
+        cycle = [
+            *((x, 1) for x in range(1, w - 1)),
+            *((w - 2, y) for y in range(2, h - 1)),
+            *((x, h - 2) for x in range(w - 3, 0, -1)),
+            *((1, y) for y in range(h - 3, 1, -1)),
+        ]
+    flags: list[bool] = []
+    inner_total = 0
+    for x, y in cycle:
+        if in_card(x, y):
+            flags.append(False)
+            continue
+        inner_total += 1
+        flags.append(lum[y * w + x] >= thr)
+    inner_ink = sum(flags)
+    return {
+        "ring_ink_px": ring_ink,
+        "ring_total_px": ring_total,
+        "ring_ink_ratio": ring_ink / ring_total if ring_total else 0.0,
+        "ring_phosphor_px": phosphor,
+        "ring_inner_px": inner_ink,
+        "ring_inner_ratio": inner_ink / inner_total if inner_total else 0.0,
+        "ring_inner_max_run_px": _longest_run(flags),
+    }
+
+
 def _measure(img: Image.Image, camera: str, kind: str) -> dict:
     size = img.size
     glass, (gx0, gy0, gx1, gy1) = _lum(img, glass_rect_in_camera(camera, size))
@@ -76,23 +159,28 @@ def _measure(img: Image.Image, camera: str, kind: str) -> dict:
     flat = [v for row in card for v in row]
     l_bg = _pct(flat, 25)
     thr = l_bg + INK_DELTA
-    ring_ink = 0
-    for y, row in enumerate(glass):
-        in_card_rows = ty0 <= y + gy0 < ty1
-        edge_row = y < 2 or y >= len(glass) - 2
-        for x, v in enumerate(row):
-            if (
-                v >= thr
-                and (edge_row or x < 2 or x >= len(row) - 2)
-                and not (in_card_rows and tx0 <= x + gx0 < tx1)
-            ):
-                ring_ink += 1
+    gw, gh = gx1 - gx0, gy1 - gy0
+    rgb = img.convert("RGB").crop((gx0, gy0, gx1, gy1)).tobytes()
+    ring = _ring_stats(
+        rgb,
+        gw,
+        gh,
+        [v for row in glass for v in row],
+        thr,
+        (tx0 - gx0, ty0 - gy0, tx1 - gx0, ty1 - gy0),
+    )
+    ring["ring_passed"] = size != FULL or (
+        ring["ring_phosphor_px"] <= RING_MAX_PHOSPHOR_PX
+        and ring["ring_inner_max_run_px"] <= RING_MAX_INNER_RUN_PX
+        and ring["ring_inner_ratio"] <= RING_MAX_INNER_RATIO
+        and ring["ring_ink_ratio"] <= RING_MAX_OUTER_RATIO
+    )
     ink_rows = [[v >= thr for v in row] for row in card]
     n_ink = sum(map(sum, ink_rows))
     out: dict = {
         "size": list(size),
         "l_bg": l_bg,
-        "ring_ink_px": ring_ink,
+        **ring,
         "occupancy": n_ink / len(flat),
     }
     if kind == "image":
@@ -102,7 +190,10 @@ def _measure(img: Image.Image, camera: str, kind: str) -> dict:
         rng = _pct(flat, 95) - _pct(flat, 5)
         out.update(mean_luma=mean, luma_std=std, dynamic_range=rng, line_band_height_px=None)
         out["passed"] = (
-            mean >= MIN_MEAN_LUMA and std >= MIN_LUMA_STD and rng >= MIN_RANGE and ring_ink == 0
+            mean >= MIN_MEAN_LUMA
+            and std >= MIN_LUMA_STD
+            and rng >= MIN_RANGE
+            and ring["ring_passed"]
         )
         return out
     inked = [v for row in card for v in row if v >= thr]
@@ -123,7 +214,7 @@ def _measure(img: Image.Image, camera: str, kind: str) -> dict:
     out["passed"] = (
         cr >= MIN_CONTRAST
         and OCC_RANGE[0] <= out["occupancy"] <= OCC_RANGE[1]
-        and ring_ink == 0
+        and ring["ring_passed"]
         and (band is None or band >= MIN_BAND[kind])
     )
     return out
