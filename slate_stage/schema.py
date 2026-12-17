@@ -7,10 +7,11 @@ Keep this module free of Blender/bpy imports.
 from __future__ import annotations
 
 import enum
+import re
 from typing import Literal
 
 from pydantic import BaseModel as _BaseModel
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 
 class BaseModel(_BaseModel):
@@ -108,6 +109,13 @@ class Setup(BaseModel):
     glass_sha256: str | None = Field(
         default=None, description="SHA-256 of the glass PNG bytes (long-manifest imports)"
     )
+
+    @field_validator("glass_sha256")
+    @classmethod
+    def check_glass_sha256(cls, v: str | None) -> str | None:
+        if v is not None and not re.fullmatch(r"[0-9a-f]{64}", v):
+            raise ValueError("glass_sha256 must be 64 lowercase hex chars")
+        return v
 
     @model_validator(mode="after")
     def check_dof_focus(self) -> Setup:

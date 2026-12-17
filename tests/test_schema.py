@@ -206,3 +206,11 @@ def test_scene_rejects_frames_disagreeing_with_time(sample_yaml):
     d["beats"][0]["frame_end"] += 1
     with pytest.raises(ValidationError):
         Scene.model_validate(d)
+
+
+def test_setup_rejects_malformed_glass_sha256(sample_yaml):
+    sample_yaml["setups"][0]["glass_sha256"] = "notahash"
+    with pytest.raises(ValidationError):
+        Scene.model_validate(sample_yaml)
+    sample_yaml["setups"][0]["glass_sha256"] = "a" * 64
+    Scene.model_validate(sample_yaml)

@@ -313,3 +313,55 @@ def test_no_subprocess_used(manifest, monkeypatch):
     monkeypatch.setattr(subprocess, "run", boom)
     monkeypatch.setattr(subprocess, "Popen", boom)
     imp.import_scene(manifest, SCENE, allow_placeholder_glass=True)
+
+
+def test_rebased_cues_keep_time_ordering(manifest):
+    cues = imp.import_scene(
+        manifest, SCENE, cues_source=source_cues(manifest), allow_placeholder_glass=True
+    ).cues
+    for key, f0 in (("turns", "start_s"), ("words", "t0")):
+        starts = [x[f0] for x in cues[key]]
+        assert starts == sorted(starts)
+    for a, b in zip(cues["turns"], cues["turns"][1:], strict=False):
+        assert a["end_s"] <= b["start_s"] + 1e-6
+    assert all(v["t0"] <= v["t1"] for v in cues["visemes"])
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_numbers_fail_closed(manifest, bad):
+    for path in (("speech_turns", 0, "raw_end_s"), ("speech_turns", 0, "scene_start_s")):
+        m = copy.deepcopy(manifest)
+        m[path[0]][path[1]][path[2]] = bad
+        with pytest.raises(imp.ImportErr, match="non-finite"):
+            imp.validate_manifest(m)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda m: m.update(windows=["x"]),
+        lambda m: m.update(speech_turns=[1]),
+        lambda m: m.update(audio_master="x"),
+        lambda m: m.update(windows=[{}]),
+    ],
+)
+def test_cli_malformed_shapes_exit_2(manifest, tmp_path, mutate):
+    mutate(manifest)
+    src = tmp_path / "m.json"
+    src.write_text(json.dumps(manifest))
+    rc = imp.main(
+        ["--manifest", str(src), "--scene-id", SCENE, "--out-scene", str(tmp_path / "s.yaml"),
+         "--out-cues", str(tmp_path / "c.json"), "--allow-placeholder-glass"]
+    )  # fmt: skip
+    assert rc == 2
+
+
+def test_cli_non_json_and_non_object_exit_2(tmp_path):
+    for body in ("{not json", "[1, 2]", "NaN"):
+        src = tmp_path / "m.json"
+        src.write_text(body)
+        rc = imp.main(
+            ["--manifest", str(src), "--scene-id", SCENE, "--out-scene", str(tmp_path / "s.yaml"),
+             "--out-cues", str(tmp_path / "c.json"), "--allow-placeholder-glass"]
+        )  # fmt: skip
+        assert rc == 2

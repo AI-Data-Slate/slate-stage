@@ -102,6 +102,18 @@ def _walk_paths(m: dict) -> None:
             _check_rel(t.get(key), f"turn {t.get('turn_id')}.{key}")
 
 
+def _check_finite(v: Any, where: str) -> None:
+    """Reject NaN/Infinity anywhere in the manifest (json.loads accepts them)."""
+    if isinstance(v, float) and not math.isfinite(v):
+        _fail(f"non-finite number at {where}")
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            _check_finite(x, f"{where}.{k}")
+    elif isinstance(v, list):
+        for i, x in enumerate(v):
+            _check_finite(x, f"{where}[{i}]")
+
+
 def validate_manifest(m: Any) -> None:
     """Structural + digest + window-contiguity checks; raises ``ImportErr``."""
     if not isinstance(m, dict) or m.get("schema_version") != SCHEMA_VERSION:
@@ -111,6 +123,15 @@ def validate_manifest(m: Any) -> None:
                 "manifest_sha256"):  # fmt: skip
         if key not in m:
             _fail(f"manifest missing {key!r}")
+    _check_finite(m, "manifest")
+    if not isinstance(m["windows"], list) or not all(isinstance(w, dict) for w in m["windows"]):
+        _fail("windows must be a list of objects")
+    if not isinstance(m["speech_turns"], list) or not all(
+        isinstance(t, dict) for t in m["speech_turns"]
+    ):
+        _fail("speech_turns must be a list of objects")
+    if not isinstance(m["audio_master"], dict):
+        _fail("audio_master must be an object")
     for key in ("fps_num", "fps_den", "sample_rate", "total_frames", "total_samples"):
         if not isinstance(m[key], int) or isinstance(m[key], bool) or m[key] <= 0:
             _fail(f"{key} must be a positive int")
@@ -442,7 +463,9 @@ def main(argv: list[str] | None = None) -> int:
     except ImportErr as e:
         print(f"import_long_manifest: {e}", file=sys.stderr)
         return 2
-    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as e:
+    except (
+        OSError, KeyError, IndexError, TypeError, ValueError, AttributeError, json.JSONDecodeError
+    ) as e:  # fmt: skip
         print(f"import_long_manifest: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
     return 0

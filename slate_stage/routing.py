@@ -137,7 +137,11 @@ def route_shot(
 ) -> RouteDecision:
     """Route one normalized shot; raises ``RoutingError`` on anything outside the matrix."""
     m = load_matrix()
+    if controls is not None and not isinstance(controls, dict):
+        _fail("controls must be an object")
     controls = dict(controls or {})
+    if not isinstance(setup, str):
+        _fail("setup must be a string")
     spec = m["setups"].get(setup)
     if spec is None:
         _fail(f"unknown setup {setup!r}")
@@ -189,10 +193,15 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         shots = json.loads(Path(args.shots).read_text(encoding="utf-8"))
+        if not isinstance(shots, list) or not all(isinstance(s, dict) for s in shots):
+            raise RoutingError("shots must be a JSON list of objects")
         out = [
             route_shot(s["setup"], s.get("display"), s.get("controls")).model_dump() for s in shots
         ]
-    except (RoutingError, OSError, KeyError, TypeError, json.JSONDecodeError) as e:
+    except (
+        RoutingError, OSError, KeyError, TypeError, ValueError, AttributeError,
+        json.JSONDecodeError,
+    ) as e:  # fmt: skip
         print(f"routing: {e}", file=sys.stderr)
         return 2
     print(json.dumps(out, indent=2))

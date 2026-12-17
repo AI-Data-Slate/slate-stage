@@ -146,3 +146,21 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)[0]["route"] == "candidate_stage"
     assert routing.main(["--shots", str(bad)]) == 2
     assert routing.main(["--shots", str(tmp_path / "missing.json")]) == 2
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [{"setup": "cog_writ", "controls": ["x"]}],
+        [{"setup": "cog_writ", "controls": "x"}],
+        [{"setup": "cog_writ", "controls": {"over": "x"}}],
+        [{"setup": ["cog_writ"]}],
+        ["cog_writ"],
+        {"setup": "cog_writ"},
+        [{"setup": "cog_writ", "controls": {"hold_after_s": float("nan")}}],
+    ],
+)
+def test_cli_malformed_shapes_exit_2(tmp_path, body):
+    f = tmp_path / "shots.json"
+    f.write_text(json.dumps(body))
+    assert routing.main(["--shots", str(f)]) == 2
