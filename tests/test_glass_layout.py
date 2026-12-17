@@ -142,8 +142,14 @@ def test_cli_exit_codes(tmp_path):
 
 
 def test_degenerate_size_rejected():
-    with pytest.raises(gl.GlassSpecError):
-        gl.render_card(FIX["ordinary_copy"], camera="cog_feed", size=(100, 75))
+    for bad in [(100, 75), (0, 0), (2560, 1920)]:
+        with pytest.raises(gl.GlassSpecError):
+            gl.render_card(FIX["ordinary_copy"], camera="cog_feed", size=bad)
+
+
+def test_downscaled_size_supported():
+    img, _ = gl.render_card(FIX["ordinary_copy"], camera="cog_feed", size=(1000, 750))
+    assert img.size == (1000, 750)
 
 
 @pytest.mark.parametrize("camera", ["cog_feed", "cog_wide"])

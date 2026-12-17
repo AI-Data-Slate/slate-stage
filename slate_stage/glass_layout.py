@@ -538,6 +538,9 @@ def _render_image(spec, fonts, floor, asset_root, img):
 # ----------------------------------------------------------------------------- public API
 
 
+MIN_SIZE = (320, 240)  # smallest supported downscaled export
+
+
 def render_card(
     spec: dict[str, Any],
     *,
@@ -548,8 +551,10 @@ def render_card(
 ) -> tuple[Image.Image, LayoutReport]:
     if camera not in FLOORS:
         raise GlassSpecError(f"camera {camera!r} must be one of {sorted(FLOORS)}")
-    if tuple(size) != tuple(CRT_CANVAS):
-        raise GlassSpecError(f"size {tuple(size)} must be the CRT canvas {tuple(CRT_CANVAS)}")
+    if len(size) != 2 or size[0] < MIN_SIZE[0] or size[1] < MIN_SIZE[1]:
+        raise GlassSpecError(f"size {tuple(size)} is below the minimum {MIN_SIZE}")
+    if size[0] > CRT_CANVAS[0] or size[1] > CRT_CANVAS[1]:
+        raise GlassSpecError(f"size {tuple(size)} exceeds the CRT canvas {tuple(CRT_CANVAS)}")
     kind = infer_kind(spec)
     floor = FLOORS[camera]
     fonts = {role: str(_font_path(role, font_dir)) for role in FONT_FILES}
