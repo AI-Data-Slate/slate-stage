@@ -36,8 +36,10 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import NotRequired
 
 from slate_stage import budget
 from slate_stage.tools import dispatch
@@ -55,6 +57,27 @@ SYNC_FILES = [
     "cache/set_art", "cache/rig_art", "cache/slice_glass",
 ]  # fmt: skip
 RECEIPT = ".receipt.json"
+BLENDER_VERSION_PIN = "5.3"  # recorded in every shot digest; never probes a local Blender
+ABSENT = "<absent>"
+# Production renderer / rig / set / perform / layout sources a shot render executes. QA-only
+# modules (perform_continuity, measure_monocle) are deliberately not listed.
+RENDERER_FILES = sorted([
+    *(f"blender/{n}.py" for n in ("camera_rig", "director", "ops_perform", "profiles", "staging")),
+    *(f"blender/rigs/{n}.py" for n in ("__init__", "cards", "ferrum", "nine", "poses", "registry")),
+    *(f"blender/sets/{n}.py" for n in (
+        "__init__", "atmosphere", "crt_glass", "post", "primus", "registry", "reliquary",
+        "reliquary_portrait",
+    )),
+    *(f"slate_stage/perform/{n}.py" for n in ("actors", "channels", "curves")),
+    *(f"slate_stage/rigs/{n}.py" for n in (
+        "ferrum_layout", "jaw_cut", "manifest", "nine_layout", "paths", "pose_specs", "poses",
+    )),
+    *(f"slate_stage/sets/{n}.py" for n in (
+        "atmosphere_math", "look_math", "manifest", "primus_hud", "primus_math", "reliquary_math",
+    )),
+    "slate_stage/camera_program.py",
+    "slate_stage/transitions.py",
+])  # fmt: skip
 FRESH_SLACK_S = 120.0  # clock-skew allowance for frames pulled back from a worker
 WALL_SEMANTICS = "blender_wall_s = sum of per-shot render subprocess durations (CPU-seconds-like)"
 _FRAME_NAME_RE = re.compile(r"preview(\d{4})\.png", re.ASCII)
@@ -64,6 +87,9 @@ class StageJob(dispatch.Job):
     beat_id: str
     setup_id: str
     final_rel: str
+    start_frame: NotRequired[int]
+    end_frame: NotRequired[int]
+    beat_ids: NotRequired[list[str]]
 
 
 class BuildError(Exception):
@@ -166,6 +192,8 @@ def plan_shots(scene, out_rel: str, run_id: str = "") -> list[StageJob]:
         raise BuildError("scene has no beats", 2)
     check_times(scene)
     fps = scene.meta.fps
+    if all(b.frame_start is not None for b in beats):
+        return _plan_framed(scene, out_rel, run_id)
     ends = [b.t_end for b in beats] + [m.t_end for m in getattr(scene, "camera_moves", [])]
     nf = first_sample_index(max(ends), fps)
     if nf < 1:
@@ -192,12 +220,51 @@ def plan_shots(scene, out_rel: str, run_id: str = "") -> list[StageJob]:
         t0 = n0 / fps
         owner = active_setup(scene, t0)
         beat = next((b for b in beats if b.t_start <= t0 + 1e-9 < b.t_end), None)
+        hits = [b.id for b in beats if b.t_start < n1 / fps - 1e-9 and b.t_end > t0 + 1e-9]
         shots.append({
             "shot": i, "beat_id": beat.id if beat else "",
             "setup_id": owner.id if owner is not None else "",
             "frames": n1 - n0, "t_start": float(t0),
             "rel_dir": f"{stage_root}/shot_{i}",
             "final_rel": f"{out_rel}/shots/shot_{i}",
+            "start_frame": n0, "end_frame": n1, "beat_ids": hits,
+        })  # fmt: skip
+    return shots
+
+
+def _plan_framed(scene, out_rel: str, run_id: str) -> list[StageJob]:
+    """Shots of a long-manifest scene: only covered beat intervals, never retained gaps.
+
+    A new shot opens at a retained gap, a change of owning setup (camera or Glass) or a camera
+    cut; consecutive same-setup beats share one shot. ``frames``/``start_frame`` are scene-frame
+    exact, so ``route_plan``/assembly can bind shots by ``(shot, start_frame, frames)``.
+    """
+    from slate_stage.camera_program import active_setup
+    from slate_stage.transitions import camera_cuts, cut_sample_index
+
+    fps = scene.meta.fps
+    beats = sorted(scene.beats, key=lambda b: (b.frame_start, b.frame_end))
+    if max(b.frame_end for b in beats) > MAX_FRAMES:
+        raise BuildError(f"scene is over the {MAX_FRAMES} frame limit", 2)
+    cut_frames = {cut_sample_index(scene, c, fps) for c in camera_cuts(scene)}
+    spans: list[list] = []  # [start, end, setup_id, [beats]]
+    for b in beats:
+        owner = active_setup(scene, b.t_start)
+        sid = owner.id if owner is not None else ""
+        last = spans[-1] if spans else None
+        if last is None or b.frame_start > last[1] or sid != last[2] or b.frame_start in cut_frames:
+            spans.append([b.frame_start, b.frame_end, sid, [b]])
+        else:
+            last[1] = max(last[1], b.frame_end)
+            last[3].append(b)
+    stage_root = f"{out_rel}/.stage/{run_id}" if run_id else f"{out_rel}/.stage"
+    shots: list[StageJob] = []
+    for i, (f0, f1, sid, members) in enumerate(spans, 1):
+        shots.append({
+            "shot": i, "beat_id": members[0].id, "setup_id": sid,
+            "frames": f1 - f0, "t_start": float(f0 / fps),
+            "rel_dir": f"{stage_root}/shot_{i}", "final_rel": f"{out_rel}/shots/shot_{i}",
+            "start_frame": f0, "end_frame": f1, "beat_ids": [m.id for m in members],
         })  # fmt: skip
     return shots
 
@@ -329,8 +396,139 @@ def inputs_digest(repo: Path, scene_file: Path, scene, profile: str, res) -> str
     return h.hexdigest()
 
 
-def check_frames(d: Path, n: int, fresh_after: float | None = None) -> str | None:
-    """None if ``d`` holds exactly previewNNNN.png for 1..n (regular, non-empty, fresh)."""
+def _sha_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _tracked(repo: Path, rel: str, strict: bool, what: str) -> list[str]:
+    """``[rel, sha256]`` of a repo file; ``confine`` runs first in both modes.
+
+    A missing file raises under ``strict`` and is tagged ``<absent>`` otherwise, so adding it
+    later changes the digest.
+    """
+    rel = confine(repo, rel, what)
+    path = repo / rel
+    if not path.is_file():
+        if strict:
+            raise BuildError(f"{what} {rel!r} is missing in the repo (--strict-assets)", 2)
+        return [rel, ABSENT]
+    return [rel, _sha_file(path)]
+
+
+def _glass_entry(repo: Path, setup, strict: bool) -> list:
+    ref = setup.glass_ref
+    if ref:
+        path = _input_file(repo, ref, repo, f"setup {setup.id} glass_ref", "png")
+        sha = _sha_file(path)
+        if setup.glass_sha256 and setup.glass_sha256 != sha:
+            raise BuildError(f"setup {setup.id}: glass_sha256 does not match {ref!r}", 2)
+        return ["glass", path.relative_to(repo).as_posix(), sha, setup.glass_sha256 or ""]
+    if strict:
+        raise BuildError(f"setup {setup.id}: --strict-assets needs an explicit glass_ref", 2)
+    still = "assets/sets/primus_math_v1/glass/standby.png"
+    if setup.set_ref != "primus_math_v1":
+        still = "assets/sets/reliquary_v1/glass/pict-display.png"
+    return ["glass-fallback", *_tracked(repo, still, False, "fallback glass")]
+
+
+def shot_digest(
+    repo: Path,
+    scene_path: Path,
+    scene,
+    job: StageJob,
+    profile: str,
+    resolution: tuple[int, int],
+    *,
+    blender_version: str = BLENDER_VERSION_PIN,
+    strict_assets: bool = False,
+) -> str:
+    """Content hash of exactly what one shot's render depends on (never other shots' Glass).
+
+    Deliberately does not call ``input_files``/``inputs_digest``: those enumerate every setup's
+    ``glass_ref`` of the whole scene, so one shot's Glass would invalidate its neighbours.
+    """
+    from slate_stage.transitions import camera_cuts
+
+    fps = scene.meta.fps
+    sf = job["start_frame"] if "start_frame" in job else round(float(job["t_start"]) * fps)
+    ef = job["end_frame"] if "end_frame" in job else sf + job["frames"]
+    t0, t1 = sf / fps, ef / fps
+    hits = [b for b in scene.beats if b.t_start < t1 - 1e-9 and b.t_end > t0 + 1e-9]
+    beat_ids = job["beat_ids"] if "beat_ids" in job else [b.id for b in hits]
+    setup = next((s for s in scene.setups if s.id == job["setup_id"]), None)
+    if setup is None:
+        raise BuildError(f"shot_{job['shot']}: unknown setup {job['setup_id']!r}", 2)
+    cuts = sorted(round(c.t, 9) for c in camera_cuts(scene))
+    before = [c for c in cuts if c <= t0 + 1e-9]
+    history = ([before[-1]] if before else []) + [c for c in cuts if t0 + 1e-9 < c < t1 - 1e-9]
+
+    def beat_doc(b) -> dict:
+        tr = b.transition
+        return {
+            "id": b.id, "t": [b.t_start, b.t_end], "frames": [b.frame_start, b.frame_end],
+            "actor_id": b.actor_id, "setup_id": b.setup_id,
+            "actions": b.actions.model_dump(mode="json"),
+            "transition": None if tr is None else {
+                k: getattr(tr, k)
+                for k in ("cut_type", "pose_ease_frames", "flush_rig_history", "entry_pose")
+            },
+        }  # fmt: skip
+
+    moves = [
+        m.model_dump(mode="json")
+        for m in scene.camera_moves
+        if m.t_start < t1 - 1e-9 and m.t_end > t0 + 1e-9
+    ]
+    files: list = [_glass_entry(repo, setup, strict_assets)]
+    audio = scene.audio
+    cues = _input_file(repo, audio.cues_ref, scene_path.parent, "audio.cues_ref", "json")
+    files.append(["cues", cues.relative_to(repo).as_posix(), _sha_file(cues)])
+    perf = cues.parent / "performance.json"
+    if perf.exists() or perf.is_symlink():
+        perf = _input_file(repo, str(perf), repo, "performance.json", "json")
+        files.append(["performance", perf.relative_to(repo).as_posix(), _sha_file(perf)])
+    elif strict_assets:
+        raise BuildError("performance.json is missing beside cues (--strict-assets)", 2)
+    else:
+        files.append(["performance", perf.relative_to(repo).as_posix(), ABSENT])
+    rels = [f"assets/rigs/{c.rig_ref}/manifest.yaml" for c in scene.cast]
+    rels.append(f"assets/sets/{setup.set_ref}/manifest.yaml")
+    rels += RENDERER_FILES
+    files += [
+        ["file", *_tracked(repo, r, strict_assets, "render input")] for r in sorted(set(rels))
+    ]
+    payload = {
+        "v": 1,
+        "job": {
+            "shot": job["shot"], "beat_id": job["beat_id"], "beat_ids": list(beat_ids),
+            "setup_id": job["setup_id"], "start": dispatch.start_of(job), "frames": job["frames"],
+        },
+        "setup": setup.model_dump(mode="json", exclude={"id", "glass_ref", "glass_sha256"}),
+        "cast": sorted(
+            (c.model_dump(mode="json", include={"id", "rig_ref", "facing", "mirror", "rig_variant"})
+             for c in scene.cast),
+            key=lambda d: d["id"],
+        ),
+        "camera_moves": moves,
+        "beats": [beat_doc(b) for b in hits],
+        "history": history,
+        "files": files,
+        "render": [profile, list(resolution), fps, blender_version],
+    }  # fmt: skip
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def check_frames(
+    d: Path,
+    n: int,
+    fresh_after: float | None = None,
+    frame_hashes: Mapping[str, str] | None = None,
+) -> str | None:
+    """None if ``d`` holds exactly previewNNNN.png for 1..n (regular, non-empty, fresh).
+
+    With ``frame_hashes`` every frame's on-disk SHA-256 must match too.
+    """
     if d.is_symlink() or not d.is_dir():
         return f"{d} is not a directory"
     found: dict[int, Path] = {}
@@ -351,6 +549,8 @@ def check_frames(d: Path, n: int, fresh_after: float | None = None) -> str | Non
             return f"frame {idx} is empty"
         if fresh_after is not None and st.st_mtime < fresh_after - FRESH_SLACK_S:
             return f"frame {idx} is stale (older than this dispatch)"
+        if frame_hashes is not None and frame_hashes.get(p.name) != _sha_file(p):
+            return f"frame {idx} does not match its receipt hash"
     return None
 
 
@@ -363,12 +563,17 @@ def receipt_ok(final: Path, job: StageJob, digest: str | None = None) -> bool:
         rec = json.loads((final / RECEIPT).read_text())
     except (OSError, ValueError):
         return False
+    if not isinstance(rec, dict) or not isinstance(rec.get("shot_digest"), str):
+        return False  # pre-per-shot receipts cannot vouch for a shot: rebuild it
+    hashes = rec.get("frame_hashes")
+    names = {f"preview{i:04d}.png" for i in range(1, job["frames"] + 1)}
     return (
-        isinstance(rec, dict)
+        isinstance(hashes, dict)
+        and set(hashes) == names
         and rec.get("frames") == job["frames"]
         and rec.get("start") == dispatch.start_of(job)
-        and (digest is None or rec.get("digest") == digest)
-        and check_frames(final, job["frames"]) is None
+        and (digest is None or rec["shot_digest"] == digest)
+        and check_frames(final, job["frames"], frame_hashes=hashes) is None
     )
 
 
@@ -396,16 +601,26 @@ def _remove(p: Path) -> None:
 
 
 def promote(
-    stage: Path, final: Path, job: StageJob, digest: str = "", fresh_after: float | None = None
+    stage: Path,
+    final: Path,
+    job: StageJob,
+    digest: str = "",
+    fresh_after: float | None = None,
+    *,
+    host: str = "",
+    completed_at: str | None = None,
 ) -> None:
     """Stage -> final. The previous valid output is parked and restored if the swap fails."""
     problem = check_frames(stage, job["frames"], fresh_after)
     if problem:
         raise BuildError(f"shot_{job['shot']}: {problem}")
-    atomic_write_text(  # replaces (never follows) anything a worker pulled at the leaf
-        stage / RECEIPT,
-        json.dumps({"frames": job["frames"], "start": dispatch.start_of(job), "digest": digest}),
-    )
+    frame_hashes = {p.name: _sha_file(p) for p in sorted(stage.glob("preview*.png"))}
+    receipt = {
+        "shot_id": job["shot"], "shot_digest": digest, "digest": digest,
+        "frames": job["frames"], "start": dispatch.start_of(job), "frame_hashes": frame_hashes,
+        "host": host, "completed_at": completed_at or datetime.now(UTC).isoformat(),
+    }  # fmt: skip
+    atomic_write_text(stage / RECEIPT, json.dumps(receipt))  # tmp + os.replace, never a symlink
     final.parent.mkdir(parents=True, exist_ok=True)
     recover_parked(final)  # secure any interrupted previous swap before touching anything
     parked = _parked(final)
@@ -446,6 +661,7 @@ def run_pool(
     digest: str = "",
     sync=None,
     done: set[int] | None = None,
+    shot_digests: Mapping[int, str] | None = None,
 ) -> tuple[dict[str, float], dict[int, float], list[str]]:
     """Hosts run concurrently (``jobs`` caps how many), each host's queue strictly in order.
 
@@ -489,7 +705,8 @@ def run_pool(
             quiet_discard(stage, tag)
             return False
         try:
-            promote(stage, repo / job["final_rel"], job, digest, wall0)
+            d = shot_digests[job["shot"]] if shot_digests is not None else digest
+            promote(stage, repo / job["final_rel"], job, d, wall0, host=host)
         except BaseException as exc:  # noqa: BLE001
             note(
                 f"{tag}: {exc}"
@@ -695,6 +912,11 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
         "--no-audio", action="store_true",
         help="accepted for compatibility; stage_build has no audio step, so it changes nothing",
     )  # fmt: skip
+    p.add_argument(
+        "--strict-assets", action="store_true",
+        help="missing glass_ref / performance / rig, set or renderer files are errors (production)",
+    )  # fmt: skip
+    p.add_argument("--blender-version", default=BLENDER_VERSION_PIN, help="recorded, never probed")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--jobs", type=int, default=0, help="max hosts rendering at once (0 = all)")
@@ -746,14 +968,20 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
             print(json.dumps({k: v for k, v in plan.items() if k != "queues"}, indent=2))
             return 0
         res = tuple(plan["resolution"])
-        digest = inputs_digest(repo, scene_file, scene, args.profile, res)
+        digests = {
+            s["shot"]: shot_digest(
+                repo, scene_file, scene, s, args.profile, res,
+                blender_version=args.blender_version, strict_assets=args.strict_assets,
+            )
+            for s in plan["shots"]
+        }  # fmt: skip
         out = repo / out_rel
         out.mkdir(parents=True, exist_ok=True)
         for s in plan["shots"]:
             recover_parked(repo / s["final_rel"])  # an interrupted swap never loses an output
         todo = [
             s for s in plan["shots"]
-            if not (args.resume and receipt_ok(repo / s["final_rel"], s, digest))
+            if not (args.resume and receipt_ok(repo / s["final_rel"], s, digests[s["shot"]]))
         ]  # fmt: skip
         hosts = [h for h in targets if h != "colab"]
         if todo:
@@ -771,16 +999,20 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
         done: set[int] = set()
         host_wall, shot_wall, errors = run_pool(
             runner, queues, repo, scene_rel, args.profile, res, out, jobs=args.jobs,
-            media_run=dispatch.MEDIA_RUN, digest=digest, sync=sync, done=done,
+            media_run=dispatch.MEDIA_RUN, sync=sync, done=done, shot_digests=digests,
         )  # fmt: skip
         failed: set[int] = set()
         for s in todo:  # this run must have promoted the shot AND its output must verify
-            if s["shot"] not in done or not receipt_ok(repo / s["final_rel"], s, digest):
+            if s["shot"] not in done or not receipt_ok(
+                repo / s["final_rel"], s, digests[s["shot"]]
+            ):
                 failed.add(s["shot"])
                 if not any(f"shot_{s['shot']}" in e for e in errors):
                     errors.append(f"shot_{s['shot']}: not completed")
         verified = sum(
-            s["frames"] for s in plan["shots"] if receipt_ok(repo / s["final_rel"], s, digest)
+            s["frames"]
+            for s in plan["shots"]
+            if receipt_ok(repo / s["final_rel"], s, digests[s["shot"]])
         )
         if todo or not metrics_current(out, plan, verified):
             write_metrics(

@@ -33,8 +33,23 @@ def write_frames(d: Path, n: int) -> None:
 
 def write_final(final: Path, j: sb.StageJob, digest: str = "") -> None:
     write_frames(final, j["frames"])
+    refresh_receipt(final, j, digest)
+
+
+def refresh_receipt(final: Path, j: sb.StageJob, digest: str = "") -> None:
+    """Write the per-shot receipt (digest + real frame hashes) for what is on disk."""
+    hashes = {p.name: sb._sha_file(p) for p in sorted(final.glob("preview*.png"))}
     (final / sb.RECEIPT).write_text(
-        json.dumps({"frames": j["frames"], "start": sb.dispatch.start_of(j), "digest": digest})
+        json.dumps(
+            {
+                "shot_id": j["shot"],
+                "shot_digest": digest,
+                "digest": digest,
+                "frames": j["frames"],
+                "start": sb.dispatch.start_of(j),
+                "frame_hashes": hashes,
+            }
+        )  # fmt: skip
     )
 
 
@@ -158,6 +173,7 @@ def test_failed_shot_recovery_preserves_prior_valid_output(tmp_path):
     final = tmp_path / j["final_rel"]
     write_final(final, j)
     (final / "preview0001.png").write_bytes(b"GOOD")
+    refresh_receipt(final, j)
     before = {p.name: p.read_bytes() for p in final.iterdir()}
 
     bad = Pool(tmp_path, fail={1})

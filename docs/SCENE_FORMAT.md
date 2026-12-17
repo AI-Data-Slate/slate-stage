@@ -173,3 +173,32 @@ derived in `slate_stage/sets/reliquary_math.py` (`portrait_camera`, `portrait_gl
 - `python -m slate_stage.tools.short_scene --spec S.json --timeline T.json --out DIR` writes
   `scene.yaml`, `performance.json` and `safe_boxes.json` (`glass` + `actor_boxes`, 1080x1920 px).
   Each entry of a beat's `turns` becomes one scene beat whose `setup_id` is that beat's setup.
+
+## Strict keys, frame-exact beats and long-manifest scenes
+
+Every model rejects unknown keys (`extra="forbid"`): a typo fails `load_scene` instead of being
+dropped silently.
+
+- `setups[].glass_sha256` (optional): SHA-256 of the rendered Glass PNG bytes named by `glass_ref`.
+  `stage_build` refuses a PNG whose bytes disagree.
+- `beats[].frame_start` / `frame_end` (optional ints, `frame_end - frame_start >= 2`): scene-frame
+  exact span. A scene is either fully framed or not framed at all; a mix is a `ValidationError`.
+  In a framed scene `abs(t_start - frame_start / fps) <= 1e-6` (same for `t_end`) and beats are
+  sorted and non-overlapping. Legacy scenes stay unframed.
+
+`python -m slate_stage.tools.import_long_manifest --manifest M --scene-id S --out-scene … --out-cues …`
+writes `scene.yaml`, `cues.json` and `performance.json` (beside the cues, or `--out-perf`) for one
+scene of a `slate-stage/long-manifest/v1` (schema: `schema/long_manifest.schema.json`). One `Setup`
+per `(camera, glass spec)`, one beat per `candidate_stage` window; retained windows become gaps.
+`--cues-source` rebases raw-WAV cues (never applying `lead_s`). Exit code `2` on any violation.
+`python -m slate_stage.routing --shots F` checks shots against the closed `routing-matrix/v1`
+(`schema/routing_matrix.v1.json`), also exit `2`. `validate.py` keeps exit `1` for semantic errors.
+
+### Per-shot invalidation (`stage_build`)
+
+A framed scene plans only covered beats (retained gaps are never rendered); jobs carry
+`start_frame`/`end_frame`/`beat_ids`. Each shot's `.receipt.json` stores `shot_digest` (its own
+setup, beats, camera history, cues, performance, Glass bytes, rig/set manifests, 37 renderer
+sources, profile, resolution, fps and `BLENDER_VERSION_PIN`) and per-frame SHA-256s, so `--resume`
+re-renders only shots whose inputs or frames changed. `--strict-assets` turns a missing input into
+exit `2`; without it a missing file is hashed as `<absent>`.
