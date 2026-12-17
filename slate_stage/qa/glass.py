@@ -32,7 +32,7 @@ PORTRAIT_CAMERA = "portrait_wide"  # the 9:16 Shorts frame; glass rect from reli
 MIN_LUMA = 40.0
 MIN_GREEN_RATIO = 1.2
 MIN_VISIBLE = 0.10
-TONES = ("green", "receipt")
+TONES = ("green", "receipt", "image")
 RECEIPT_G_OVER_B = 1.15
 RECEIPT_G_OVER_R = 0.85
 INSET = 0.05
@@ -47,7 +47,9 @@ def _rect(camera: str, size: tuple[int, int]) -> tuple[float, float, float, floa
     return float(x0), float(y0), float(x1), float(y1)
 
 
-def check(frame: Image.Image, camera: str, tone: str = "green") -> dict:
+def check(
+    frame: Image.Image, camera: str, tone: str = "green", *, require_visible: bool = False
+) -> dict:
     if tone not in TONES:
         raise UsageError(f"unknown tone {tone!r}; expected one of {list(TONES)}")
     if camera not in BOXES and camera != PORTRAIT_CAMERA:
@@ -66,7 +68,7 @@ def check(frame: Image.Image, camera: str, tone: str = "green") -> dict:
     visible = seen / area if area > 0 else 0.0
     result: dict = {"camera": camera, "visible_fraction": visible, "rect": list(rect)}
     if visible < MIN_VISIBLE:
-        result.update(skipped=True, passed=True)
+        result.update(skipped=True, passed=not require_visible)
         return result
     inner = (
         max(rect[0] + INSET * width, 0.0),
@@ -82,7 +84,9 @@ def check(frame: Image.Image, camera: str, tone: str = "green") -> dict:
     )
     mean_r, mean_g, mean_b = ImageStat.Stat(frame.convert("RGB").crop(box)).mean
     luma = 0.2126 * mean_r + 0.7152 * mean_g + 0.0722 * mean_b
-    if tone == "receipt":
+    if tone == "image":
+        green_ok = not (mean_r > 1.3 * mean_g and mean_b > 1.3 * mean_g)
+    elif tone == "receipt":
         green_ok = mean_g >= RECEIPT_G_OVER_B * mean_b and mean_g >= RECEIPT_G_OVER_R * mean_r
     else:
         green_ok = mean_g >= MIN_GREEN_RATIO * mean_r and mean_g >= MIN_GREEN_RATIO * mean_b
@@ -101,7 +105,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="slate_stage.qa.glass", description=__doc__)
     parser.add_argument("--frame", required=True, type=Path)
     parser.add_argument("--camera", required=True)
-    parser.add_argument("--tone", default="green", help="green (default) or receipt")
+    parser.add_argument("--tone", default="green", help="green (default), receipt or image")
+    parser.add_argument(
+        "--require-visible", action="store_true", help="fail when glass is off-screen"
+    )
     parser.add_argument("--json", action="store_true")
     try:
         args = parser.parse_args(argv)
@@ -113,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
             frame.load()
         except OSError as exc:
             raise UsageError(f"cannot read {args.frame}: {exc}") from exc
-        result = check(frame, args.camera, args.tone)
+        result = check(frame, args.camera, args.tone, require_visible=args.require_visible)
     except UsageError as exc:
         print(f"glass: {exc}", file=sys.stderr)
         return 2

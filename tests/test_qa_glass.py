@@ -177,3 +177,36 @@ def test_portrait_wide_cli(tmp_path):
     _portrait_frame((40, 200, 70)).save(png)
     assert glass.main(["--frame", str(png), "--camera", "portrait_wide", "--json"]) == 0
     assert glass.main(["--frame", str(png), "--camera", "nope"]) == 2
+
+
+@pytest.mark.parametrize("camera", ["cog_close", "cog_gap"])
+def test_require_visible_fails_when_off_screen(camera):
+    frame = _frame_with_glass((0, 0, 0))
+    soft = glass.check(frame, camera)
+    strict = glass.check(frame, camera, require_visible=True)
+    if soft["skipped"]:
+        assert soft["passed"] and strict["skipped"] and not strict["passed"]
+
+
+def test_require_visible_cog_close_is_strict():
+    result = glass.check(_frame_with_glass((0, 0, 0)), "cog_close", require_visible=True)
+    assert result["skipped"] and not result["passed"]
+
+
+@pytest.mark.parametrize("camera", ["cog_wide", "cog_feed"])
+def test_require_visible_keeps_visible_glass_passing(camera):
+    k = 960 / 1200 if camera == "cog_feed" else 0.5
+    img = Image.new("RGB", (960, 540), (10, 10, 10))
+    rect = (
+        (102.4 * k, 89.6 * k, 1334.4 * k, 1024 * k)
+        if camera == "cog_feed"
+        else (157, 103, 542, 395)
+    )
+    ImageDraw.Draw(img).rectangle(rect, fill=(40, 200, 70))
+    assert glass.check(img, camera, require_visible=True)["passed"]
+
+
+def test_tone_image_accepts_photo_and_rejects_magenta_and_dark():
+    assert glass.check(_frame_with_glass((120, 140, 110)), "cog_wide", "image")["passed"]
+    assert not glass.check(_frame_with_glass((200, 40, 200)), "cog_wide", "image")["passed"]
+    assert not glass.check(_frame_with_glass((5, 6, 5)), "cog_wide", "image")["passed"]
