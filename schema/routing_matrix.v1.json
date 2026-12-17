@@ -1,0 +1,96 @@
+{
+  "schema_version": "slate-stage/routing-matrix/v1",
+  "enums": {
+    "status_tone": ["amber", "bone", "green", "red"],
+    "metric_tone": ["alert", "ok"],
+    "scum_variant": ["keyboard", "point"],
+    "primus_mood": ["alarm_error", "exasperated", "idle", "lecturing", "neutral", "smug"],
+    "mask_state": [
+      "base_announce", "beaming_hotmic", "boon_flawless", "cardboard_email",
+      "impostor_ferrum", "phone_grinding", "shatter_cardboard", "unhinged_cackle"
+    ],
+    "d20_mood": [
+      "calm_idle", "confused_turkish", "crit_fail1", "desk_listen", "desk_slumber",
+      "eureka_crit20", "sad_minor", "smug_mischief", "upset_discord"
+    ],
+    "drz_pose": ["alarm", "disdain", "lecture", "tinker"]
+  },
+  "receipt_keys": ["hot", "metrics", "quote", "source", "tag"],
+  "shot_controls": {
+    "host": ["curse", "hard_cut_out", "hold_after_s", "pause_before_s", "until"],
+    "insert": ["caption", "clip", "credit", "exhibit", "hard_cut_out", "hold_after_s", "play", "until"],
+    "bookend": [],
+    "specialist": ["hard_cut_out", "hold_after_s", "pause_before_s", "until"]
+  },
+  "setups": {
+    "cog_writ": {
+      "kind": "host", "camera": "cog_wide", "route": "candidate_stage",
+      "displays": ["none", "copy", "copy+ask"],
+      "over": ["adept_mood", "glass", "pause_look_at_skull"],
+      "glass": ["ask", "kicker", "lines", "status", "status_tone", "title"]
+    },
+    "cog_intercept": {
+      "kind": "host", "camera": "cog_feed", "route": "candidate_stage",
+      "displays": ["none", "receipt", "copy", "copy+ask"],
+      "over": ["adept_mood", "glass", "pause_look_at_skull"],
+      "glass": [
+        "ask", "attribution", "credit", "emblem", "header", "image", "kicker", "lines",
+        "receipt", "source_status", "status", "status_tone", "title"
+      ]
+    },
+    "cog_sermon": {
+      "kind": "host", "camera": "cog_close", "route": "candidate_stage",
+      "displays": ["none"], "over": ["adept_mood", "pause_look_at_skull"], "glass": []
+    },
+    "cog_skull_cam": {
+      "kind": "host", "camera": "cog_gap", "route": "candidate_stage",
+      "displays": ["none"], "over": ["adept_mood", "pause_look_at_skull"], "glass": []
+    },
+    "exhibit": {
+      "kind": "insert", "camera": null, "route": "retained_compositor",
+      "renderer": "scripts/episode.py", "displays": ["clip"], "over": [], "glass": []
+    },
+    "section": {
+      "kind": "bookend", "camera": null, "route": "retained_compositor",
+      "renderer": "scripts/bookends.py", "displays": ["none"], "over": [], "glass": []
+    },
+    "outro": {
+      "kind": "bookend", "camera": null, "route": "retained_compositor",
+      "renderer": "scripts/bookends.py", "displays": ["none"], "over": [], "glass": []
+    },
+    "intro": {
+      "kind": "bookend", "camera": null, "route": "retained_compositor",
+      "renderer": "scripts/bookends.py", "displays": ["none"], "over": [], "glass": []
+    },
+    "intrusion": {
+      "kind": "specialist", "camera": null, "route": "retained_compositor",
+      "renderer": "scripts/episode.py",
+      "displays": ["none", "copy", "receipt", "copy+ask", "feed"],
+      "over": ["caption", "credit", "glass", "scum_hype", "scum_variant"], "glass": null
+    },
+    "cog_intrusion": {
+      "kind": "specialist", "camera": null, "route": "retained_compositor",
+      "renderer": "scripts/episode.py",
+      "displays": ["none", "copy", "receipt", "copy+ask", "feed"],
+      "over": ["caption", "credit", "glass", "scum_hype", "scum_variant"], "glass": null
+    },
+    "cog_primus": {
+      "kind": "specialist", "camera": null, "route": "retained_compositor",
+      "renderer": "scripts/primus_stage.py", "displays": ["none"],
+      "over": ["mood", "panel", "wake"], "glass": []
+    },
+    "cog_understudy": {
+      "kind": "specialist", "camera": null, "route": "retained_compositor",
+      "renderer": "scripts/understudy_stage.py",
+      "displays": ["none", "copy", "receipt", "copy+ask", "feed"],
+      "over": ["glass", "mask_charges", "mask_shatter_at", "mask_state"], "glass": null
+    },
+    "cog_drz": {
+      "kind": "specialist", "camera": null, "route": "retained_compositor",
+      "renderer": "scripts/drz_stage.py",
+      "displays": ["none", "copy", "receipt", "copy+ask", "feed"],
+      "over": ["d20_mood", "drz_pose", "glass"], "glass": null
+    }
+  },
+  "censor": {"setups_kind": "host", "control": "curse", "route": "retained_compositor", "renderer": "scripts/episode.py"}
+}
