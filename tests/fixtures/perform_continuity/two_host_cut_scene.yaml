@@ -1,0 +1,86 @@
+# Synthetic 240-frame (10 s @ 24 fps) two-host scene with intra-scene cuts for the
+# SS-LONG.3 continuity suite. Numbers are the public calibrated cast marks.
+#   frame 0   : nine, wide      (scene start, flush)
+#   frame 60  : ferrum, close   (intra-scene cut, rig history carried: flush_rig_history=false)
+#   frame 120 : nine, wide      (intra-scene cut, rig history carried)
+#   frame 180 : ferrum, close   (true reset boundary: flush_rig_history=true)
+
+meta:
+  fps: 24
+  resolution: [1920, 1080]
+  aspect: "16:9"
+
+cast:
+  - id: nine
+    rig_ref: skull_mk3
+    setup_id: cog_wide_blank
+    facing: right
+    mirror: false
+  - id: ferrum
+    rig_ref: adept_v3
+    setup_id: cog_wide_blank
+    facing: left
+    mirror: false
+
+setups:
+  - id: cog_wide_blank
+    set_ref: reliquary_v1
+    camera_pos: [0.0, -8.0, 1.35]
+    camera_rotation: [90.0, 0.0, 0.0]
+    camera_lens_mm: 50.0
+    framing: wide
+    cast_marks:
+      nine: {position: [0.684, 0.0, 1.722], scale: 0.663127, rig_variant: r045}
+      ferrum: {position: [1.734096, 0.0, -1.34538], scale: 1.909091, rig_variant: staff}
+  - id: cog_close_blank
+    set_ref: reliquary_v1
+    camera_pos: [0.0, -8.0, 1.35]
+    camera_rotation: [90.0, 0.0, 0.0]
+    camera_lens_mm: 146.285714
+    camera_shift: [0.4285714, 0.2619048]
+    framing: closeup
+    cast_marks:
+      nine: {position: [2.561818, 0.08, 2.362115], scale: 0.363089, rig_variant: r045}
+      ferrum: {position: [1.932464, 0.0, -0.150493], scale: 1.297585, rig_variant: staff}
+
+beats:
+  - id: b001
+    t_start: 0.0
+    t_end: 2.5
+    frame_start: 0
+    frame_end: 60
+    actor_id: nine
+    setup_id: cog_wide_blank
+    actions: {pose: rest}
+    transition: {cut_type: hard_cut, flush_rig_history: true, allow_axis_cross: true}
+  - id: b002
+    t_start: 2.5
+    t_end: 5.0
+    frame_start: 60
+    frame_end: 120
+    actor_id: ferrum
+    setup_id: cog_close_blank
+    actions: {pose: rest}
+    transition: {cut_type: hard_cut, flush_rig_history: false, allow_axis_cross: true}
+  - id: b003
+    t_start: 5.0
+    t_end: 7.5
+    frame_start: 120
+    frame_end: 180
+    actor_id: nine
+    setup_id: cog_wide_blank
+    actions: {pose: rest}
+    transition: {cut_type: hard_cut, flush_rig_history: false, allow_axis_cross: true}
+  - id: b004
+    t_start: 7.5
+    t_end: 10.0
+    frame_start: 180
+    frame_end: 240
+    actor_id: ferrum
+    setup_id: cog_close_blank
+    actions: {pose: rest}
+    transition: {cut_type: hard_cut, flush_rig_history: true, allow_axis_cross: true}
+
+audio:
+  stems: []
+  cues_ref: cues.json

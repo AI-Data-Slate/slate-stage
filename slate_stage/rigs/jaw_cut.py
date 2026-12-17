@@ -1,10 +1,10 @@
-"""Opt-in port of the warp rig's jaw ``cut`` onto the Nine card rig.
+"""Port of the warp rig's jaw ``cut`` onto the Nine card rig (on by default).
 
 The rig JSON's ``cut`` block marks a bite seam: the upper teeth stay fixed and
 the paint under the seam drops, with a dark mouth behind the teeth in the
-moving layer. The card port ignored it, so both tooth rows moved together.
-Pillow only (Blender's embedded Python has no numpy). Off unless
-``SLATE_NINE_JAW_CUT=1``; global rig defaults are unchanged.
+moving layer. Pillow only (Blender's embedded Python has no numpy). A rig with
+a ``cut`` block gets the fixed upper-teeth card unless ``SLATE_NINE_JAW_CUT=0``
+or the rig sets ``"jaw_cut": false``; ``SLATE_NINE_JAW_CUT=1`` forces it on.
 """
 
 from __future__ import annotations
@@ -19,7 +19,14 @@ ENV_FLAG = "SLATE_NINE_JAW_CUT"
 
 
 def jaw_cut_enabled(rig: dict) -> bool:
-    return bool(rig.get("cut")) and os.environ.get(ENV_FLAG, "") == "1"
+    if not rig.get("cut"):
+        return False
+    flag = os.environ.get(ENV_FLAG, "")
+    if flag == "1":
+        return True
+    if flag == "0":
+        return False
+    return bool(rig.get("jaw_cut", True))
 
 
 def _smooth(t: float) -> float:
