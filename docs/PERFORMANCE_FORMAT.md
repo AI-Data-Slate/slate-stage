@@ -78,3 +78,21 @@ Mood presets (additive offsets from neutral, clamped per channel) from
 
 No RNG: idle motion uses sine waves with a phase derived from a stable hash of the actor
 id, so two runs produce byte-identical output.
+
+## Continuity across cuts
+
+Performance curves are sampled on scene time, so a cut inside a scene never restarts
+a channel: baking a window and slicing a longer bake agree to `1e-4` on every channel
+(`blender/perform_continuity.py: compare_full_vs_sliced_curves`, synthetic 240-frame
+two-host corpus in `tests/fixtures/perform_continuity/`).
+
+- Rig easing history is carried across a cut when the entering beat sets
+  `transition.flush_rig_history: false`, and flushed on `true` (true reset boundaries).
+- Nine's fixed upper-teeth card is on by default for rigs with a `cut` block.
+  `SLATE_NINE_JAW_CUT=0` turns it off, `=1` forces it on, and the rig key
+  `"jaw_cut": false` opts a single rig out.
+- Checks: jaw onset within 1 frame of the cue, silent jaw `<= 0.01` (`< 3 px`),
+  upper-teeth offsets exactly 0, Ferrum monocle drift/step `<= 2.5 px` (steps at
+  `{cut, cut+1}` excluded), Nine scale within `[0.85, 1.15]` of the calibrated mark.
+  `blender/measure_monocle.py` is the QA-only Blender observer
+  (`slate-stage/monocle-measure/v1`).

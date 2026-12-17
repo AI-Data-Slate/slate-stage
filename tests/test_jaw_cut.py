@@ -71,14 +71,18 @@ def test_cut_pngs_split_teeth_from_jaw(tmp_path):
         assert up.getpixel((60, 95))[3] == 0
 
 
-def test_cut_disabled_by_default(monkeypatch):
+def test_cut_enabled_by_default_with_overrides(monkeypatch):
     from slate_stage.rigs.jaw_cut import jaw_cut_enabled
 
     monkeypatch.delenv("SLATE_NINE_JAW_CUT", raising=False)
-    assert jaw_cut_enabled({"cut": CUT}) is False
-    monkeypatch.setenv("SLATE_NINE_JAW_CUT", "1")
-    assert jaw_cut_enabled({"cut": CUT}) is True
+    assert jaw_cut_enabled({"cut": CUT}) is True  # default on
     assert jaw_cut_enabled({}) is False  # no cut block, nothing to do
+    assert jaw_cut_enabled({"cut": CUT, "jaw_cut": False}) is False  # rig opt-out
+    monkeypatch.setenv("SLATE_NINE_JAW_CUT", "0")
+    assert jaw_cut_enabled({"cut": CUT}) is False  # env kill switch
+    monkeypatch.setenv("SLATE_NINE_JAW_CUT", "1")
+    assert jaw_cut_enabled({"cut": CUT, "jaw_cut": False}) is True  # env forces on
+    assert jaw_cut_enabled({}) is False
 
 
 def _gradient_src() -> Image.Image:
