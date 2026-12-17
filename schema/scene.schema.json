@@ -156,6 +156,10 @@
           "glass_ref": {
             "type": ["string", "null"],
             "description": "Glass PNG for this setup (repo-relative or absolute); null = default still"
+          },
+          "glass_sha256": {
+            "type": ["string", "null"],
+            "description": "SHA-256 of the glass PNG bytes (long-manifest imports)"
           }
         }
       }
@@ -184,6 +188,16 @@
           "actor_id": {
             "type": "string",
             "description": "Which actor performs actions in this beat"
+          },
+          "frame_start": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "description": "Scene-relative first frame; all beats or none must carry frames"
+          },
+          "frame_end": {
+            "type": ["integer", "null"],
+            "exclusiveMinimum": 0,
+            "description": "Scene-relative end frame (exclusive); frame_end - frame_start >= 2"
           },
           "actions": {
             "type": "object",

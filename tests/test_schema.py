@@ -96,3 +96,121 @@ def test_json_schema_file_documents_the_new_fields():
     assert set(placement["properties"]) == {"position", "scale", "rig_variant"}
     assert placement["properties"]["scale"]["exclusiveMinimum"] == 0
     assert "setup_id" in schema["properties"]["beats"]["items"]["properties"]
+
+
+def _framed(sample_yaml, framed: bool):
+    fps = sample_yaml["meta"]["fps"]
+    for b in sample_yaml["beats"]:
+        if framed:
+            b["frame_start"] = round(b["t_start"] * fps)
+            b["frame_end"] = round(b["t_end"] * fps)
+    return sample_yaml
+
+
+def test_extra_keys_rejected_on_every_model(sample_yaml):
+    import pytest
+    from pydantic import ValidationError
+
+    from slate_stage.schema import Scene
+
+    d = copy_deepcopy(sample_yaml)
+    d["setups"][0]["cast_marks"] = {"nine": {"position": [0.0, 0.0, 0.0]}}
+    d["beats"][0]["transition"] = {"cut_type": "hold"}
+    paths = [
+        [],
+        ["meta"],
+        ["cast", 0],
+        ["setups", 0],
+        ["setups", 0, "cast_marks", "nine"],
+        ["beats", 0],
+        ["beats", 0, "actions"],
+        ["beats", 0, "transition"],
+        ["camera_moves", 0],
+        ["fx", 0],
+        ["audio"],
+    ]
+    assert len(paths) == 11
+    for path in paths:
+        dd = copy_deepcopy(d)
+        node = dd
+        for k in path:
+            node = node[k]
+        node["bogus_key"] = 1
+        with pytest.raises(ValidationError):
+            Scene.model_validate(dd)
+
+
+def test_all_committed_scenes_load_under_extra_forbid():
+    from pathlib import Path
+
+    from slate_stage.validate import load_scene
+
+    paths = sorted((Path(__file__).resolve().parents[1] / "scenes").glob("*.yaml"))
+    assert len(paths) == 11
+    for path in paths:
+        scene, errors = load_scene(path)
+        assert not errors and scene is not None, (path.name, errors)
+
+
+def test_uniform_modes_pass_validate_semantics(sample_yaml, sample_scene_path):
+    from slate_stage.schema import Scene
+    from slate_stage.validate import validate_semantics
+
+    for framed in (False, True):
+        scene = Scene.model_validate(_framed(copy_deepcopy(sample_yaml), framed))
+        assert validate_semantics(scene, sample_scene_path) == []
+
+
+def copy_deepcopy(x):
+    import copy
+
+    return copy.deepcopy(x)
+
+
+def test_beat_frame_span_must_be_at_least_two(sample_yaml):
+    import pytest
+    from pydantic import ValidationError
+
+    from slate_stage.schema import Beat
+
+    b = dict(sample_yaml["beats"][0], frame_start=10, frame_end=11)
+    with pytest.raises(ValidationError):
+        Beat.model_validate(b)
+
+
+def test_scene_accepts_uniformly_framed_beats(sample_yaml):
+    from slate_stage.schema import Scene
+
+    Scene.model_validate(_framed(copy_deepcopy(sample_yaml), True))
+
+
+def test_scene_rejects_mixed_framed_and_unframed_beats(sample_yaml):
+    import pytest
+    from pydantic import ValidationError
+
+    from slate_stage.schema import Scene
+
+    d = _framed(copy_deepcopy(sample_yaml), True)
+    del d["beats"][0]["frame_start"], d["beats"][0]["frame_end"]
+    with pytest.raises(ValidationError):
+        Scene.model_validate(d)
+
+
+def test_scene_rejects_frames_disagreeing_with_time(sample_yaml):
+    import pytest
+    from pydantic import ValidationError
+
+    from slate_stage.schema import Scene
+
+    d = _framed(copy_deepcopy(sample_yaml), True)
+    d["beats"][0]["frame_end"] += 1
+    with pytest.raises(ValidationError):
+        Scene.model_validate(d)
+
+
+def test_setup_rejects_malformed_glass_sha256(sample_yaml):
+    sample_yaml["setups"][0]["glass_sha256"] = "notahash"
+    with pytest.raises(ValidationError):
+        Scene.model_validate(sample_yaml)
+    sample_yaml["setups"][0]["glass_sha256"] = "a" * 64
+    Scene.model_validate(sample_yaml)

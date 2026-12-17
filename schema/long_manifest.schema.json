@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AI-Data-Slate/slate-stage/schema/long_manifest.schema.json",
+  "title": "slate-stage long-manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "episode", "fps_num", "fps_den", "sample_rate", "total_frames",
+    "total_samples", "audio_master", "inputs", "windows", "speech_turns", "bookends",
+    "exceptions", "manifest_sha256"
+  ],
+  "$defs": {
+    "relpath": {"type": "string", "minLength": 1, "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\\\]+$"},
+    "relpath_or_null": {"anyOf": [{"$ref": "#/$defs/relpath"}, {"type": "null"}]},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "sha256_or_null": {"anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]},
+    "posint": {"type": "integer", "minimum": 1},
+    "nnint": {"type": "integer", "minimum": 0}
+  },
+  "properties": {
+    "schema_version": {"const": "slate-stage/long-manifest/v1"},
+    "episode": {"type": "string", "minLength": 1},
+    "fps_num": {"$ref": "#/$defs/posint"},
+    "fps_den": {"$ref": "#/$defs/posint"},
+    "sample_rate": {"$ref": "#/$defs/posint"},
+    "total_frames": {"$ref": "#/$defs/posint"},
+    "total_samples": {"$ref": "#/$defs/posint"},
+    "audio_master": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rel_path", "sha256", "samples", "channels", "sample_rate"],
+      "properties": {
+        "rel_path": {"$ref": "#/$defs/relpath"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "samples": {"$ref": "#/$defs/posint"},
+        "channels": {"$ref": "#/$defs/posint"},
+        "sample_rate": {"$ref": "#/$defs/posint"}
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/relpath"},
+      "additionalProperties": {"$ref": "#/$defs/sha256"}
+    },
+    "windows": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "window_id", "scene_id", "shot_index", "kind", "setup", "camera", "route", "renderer",
+          "start_frame", "end_frame", "start_sample", "end_sample", "display", "glass_spec",
+          "controls", "reset_rig_history", "assets"
+        ],
+        "properties": {
+          "window_id": {"type": "string", "minLength": 1},
+          "scene_id": {"type": "string", "minLength": 1},
+          "shot_index": {"$ref": "#/$defs/posint"},
+          "kind": {"enum": ["host", "insert", "specialist", "bookend"]},
+          "setup": {"type": "string", "minLength": 1},
+          "camera": {"enum": ["cog_wide", "cog_feed", "cog_close", "cog_gap", null]},
+          "route": {"enum": ["candidate_stage", "retained_compositor"]},
+          "renderer": {"$ref": "#/$defs/relpath_or_null"},
+          "start_frame": {"$ref": "#/$defs/nnint"},
+          "end_frame": {"$ref": "#/$defs/posint"},
+          "start_sample": {"$ref": "#/$defs/nnint"},
+          "end_sample": {"$ref": "#/$defs/posint"},
+          "display": {"enum": ["none", "copy", "receipt", "copy+ask", "clip", "feed"]},
+          "glass_spec": {
+            "anyOf": [
+              {"type": "null"},
+              {
+                "type": "object",
+                "required": ["layout_kind", "spec_sha256"],
+                "properties": {
+                  "layout_kind": {"enum": ["ordinary_copy", "attributed_quote", "emblem", "image"]},
+                  "spec_sha256": {"$ref": "#/$defs/sha256"}
+                }
+              }
+            ]
+          },
+          "controls": {"type": "object"},
+          "reset_rig_history": {"type": "boolean"},
+          "assets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["rel_path", "sha256"],
+              "properties": {"rel_path": {"$ref": "#/$defs/relpath"}, "sha256": {"$ref": "#/$defs/sha256"}}
+            }
+          }
+        }
+      }
+    },
+    "speech_turns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "turn_id", "scene_id", "turn_index", "speaker", "actor_id", "start_frame", "end_frame",
+          "scene_start_frame", "scene_end_frame", "scene_start_s", "scene_end_s", "raw_start_s",
+          "raw_end_s", "start_sample", "end_sample", "stem_rel_path", "stem_sha256",
+          "words_rel_path", "words_sha256", "rhubarb_rel_path", "rhubarb_sha256"
+        ],
+        "properties": {
+          "turn_id": {"type": "string", "minLength": 1},
+          "scene_id": {"type": "string", "minLength": 1},
+          "turn_index": {"$ref": "#/$defs/nnint"},
+          "speaker": {"type": "string"},
+          "actor_id": {"enum": ["ferrum", "nine", null]},
+          "start_frame": {"$ref": "#/$defs/nnint"},
+          "end_frame": {"$ref": "#/$defs/posint"},
+          "scene_start_frame": {"$ref": "#/$defs/nnint"},
+          "scene_end_frame": {"$ref": "#/$defs/posint"},
+          "scene_start_s": {"type": "number", "minimum": 0},
+          "scene_end_s": {"type": "number", "minimum": 0},
+          "raw_start_s": {"type": "number", "minimum": 0},
+          "raw_end_s": {"type": "number", "minimum": 0},
+          "start_sample": {"$ref": "#/$defs/nnint"},
+          "end_sample": {"$ref": "#/$defs/posint"},
+          "stem_rel_path": {"$ref": "#/$defs/relpath"},
+          "stem_sha256": {"$ref": "#/$defs/sha256"},
+          "words_rel_path": {"$ref": "#/$defs/relpath_or_null"},
+          "words_sha256": {"$ref": "#/$defs/sha256_or_null"},
+          "rhubarb_rel_path": {"$ref": "#/$defs/relpath_or_null"},
+          "rhubarb_sha256": {"$ref": "#/$defs/sha256_or_null"}
+        }
+      }
+    },
+    "bookends": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "part", "kind", "in_cut", "declared_seconds", "expected_frames", "expected_samples",
+          "start_frame", "end_frame"
+        ],
+        "properties": {
+          "part": {"type": "string"},
+          "kind": {"enum": ["section", "outro", "intro"]},
+          "in_cut": {"type": "boolean"},
+          "declared_seconds": {"type": "number", "minimum": 0},
+          "expected_frames": {"$ref": "#/$defs/nnint"},
+          "expected_samples": {"$ref": "#/$defs/nnint"},
+          "start_frame": {"anyOf": [{"$ref": "#/$defs/nnint"}, {"type": "null"}]},
+          "end_frame": {"anyOf": [{"$ref": "#/$defs/nnint"}, {"type": "null"}]}
+        }
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "scope", "reason", "digest"],
+        "properties": {
+          "id": {"type": "string"}, "scope": {"type": "string"},
+          "reason": {"type": "string"}, "digest": {"type": "string"}
+        }
+      }
+    },
+    "manifest_sha256": {"$ref": "#/$defs/sha256"}
+  }
+}

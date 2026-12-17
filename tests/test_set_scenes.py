@@ -83,3 +83,50 @@ def test_wide_boxes_inside_safe_area():
         assert b.y0 >= 0.05 * H and b.y1 <= 0.95 * H
     assert boxes["nine"].x0 == pytest.approx(127, abs=1)
     assert boxes["ferrum"].x1 == pytest.approx(1793, abs=1)
+
+
+GLASS_RECTS = {
+    "cog_wide": (314, 206, 1084, 790),
+    "cog_feed": (102, 90, 1334, 1024),
+    "cog_close": (-2974, 262, -628, 2042),
+    "cog_gap": (-2904, -176, 176, 2160),
+}
+TEXT_CARDS = {
+    "cog_wide": (343, 235, 1055, 761),
+    "cog_feed": (148, 137, 1288, 977),
+    "cog_close": (-2886, 351, -716, 1953),
+}
+
+
+@pytest.mark.parametrize("cam", GLASS_RECTS)
+def test_glass_rect_in_camera_exact(cam):
+    assert rm.glass_rect_in_camera(cam) == GLASS_RECTS[cam]
+
+
+@pytest.mark.parametrize("cam", TEXT_CARDS)
+def test_text_card_rect_in_camera_exact(cam):
+    assert rm.text_card_rect_in_camera(cam) == TEXT_CARDS[cam]
+
+
+def test_phone_size_glass_rect_for_close_and_gap():
+    assert rm.glass_rect_in_camera("cog_close", (390, 219)) == (-604, 53, -128, 415)
+    assert rm.text_card_rect_in_camera("cog_close", (390, 219)) == (-586, 71, -146, 397)
+    gx0, _, gx1, _ = rm.glass_rect_in_camera("cog_gap")
+    assert gx0 < 0 < gx1 == 176  # only a left 176 px strip is visible
+
+
+def test_cast_marks_for_all_four_cameras_have_both_actors():
+    for cam in rm.BOXES:
+        marks = rm.cast_marks_for(cam)
+        assert set(marks) == {"nine", "ferrum"}
+        marks["nine"]["position"][0] = 99.0  # callers get copies
+        assert rm.cast_marks_for(cam)["nine"]["position"][0] != 99.0
+
+
+def test_cast_marks_match_committed_excerpt_scene():
+    import yaml
+
+    raw = yaml.safe_load((SCENES_DIR / "ep09_s02_excerpt.yaml").read_text())
+    seen = [s["cast_marks"] for s in raw["setups"] if s.get("cast_marks")]
+    matched = sum(any(m == rm.cast_marks_for(cam) for m in seen) for cam in rm.BOXES)
+    assert matched >= 3  # feed, close and gap are committed there
