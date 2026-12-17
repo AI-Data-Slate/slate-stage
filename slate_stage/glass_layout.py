@@ -59,6 +59,13 @@ SPARSE_FILL = 0.6
 SPARSE_MAX_FILL = 0.86
 SPARSE_EXTRA = 36
 MONO_SPARSE_MAX = 72
+# Short-tail cog_feed attributed_quote: a quote with a stranded final line (see _stranded_tail)
+# and at most SHORT_TAIL_MAX_LINES lines whose
+# floor plan uses <= SHORT_TAIL_FILL may grow its tag/source/status (one shared size, < the
+# quote size) and quote within SPARSE_MAX_FILL, without re-wrapping or merging any line.
+SHORT_TAIL_MAX_LINES = 5
+SHORT_TAIL_FILL = 0.75
+STRANDED_TAIL_RATIO = 0.25  # last line <= this share of the mean preceding line advance
 
 # camera -> role floors (em px) and the max ordinary-copy body lines
 FLOORS = {
@@ -384,7 +391,9 @@ def _draw_emblem(d, cx, h, y):
 # ----------------------------------------------------------------------------- planners
 
 
-def _plan(kind, spec, fl: _Flow, floor: dict, bump: int, mono: int | None = None) -> int:
+def _plan(
+    kind, spec, fl: _Flow, floor: dict, bump: int, mono: int | None = None, attr: int | None = None
+) -> int:
     status = _opt_str(spec.get("status"), "status")
     tone = _tone(spec.get("status_tone", "green"))
     mono = floor["mono"] if mono is None else mono
@@ -435,7 +444,15 @@ def _plan(kind, spec, fl: _Flow, floor: dict, bump: int, mono: int | None = None
             colors=[AMBER if i in hot else BONE for i in range(len(quote))],
         )  # fmt: skip
         if source:
-            fl.add("mono", floor["attr"], [f"— {source}"], CHROME, 1.3, 16, "attr")
+            fl.add(
+                "mono",
+                floor["attr"] if attr is None else attr,
+                [f"— {source}"],
+                CHROME,
+                1.3,
+                16,
+                "attr",
+            )
         if metrics:
             f = fl.font("mono", mono)
             rows = len(_metric_rows(metrics, f, fl.x0, fl.x1))
@@ -491,6 +508,49 @@ def _grow_sparse(spec, fonts, floor, base: _Flow) -> tuple[_Flow, int] | None:
     return None
 
 
+def _stranded_tail(spec, fonts, floor) -> bool:
+    """True when the quote's final wrapped line is a stranded orphan.
+
+    General rule on unscaled glyph advance at the floor quote size: the last line is at most
+    ``STRANDED_TAIL_RATIO`` of the mean advance of the preceding lines (needs >= 2 lines).
+    """
+    rc = spec.get("receipt", {})
+    if not isinstance(rc, dict):
+        return False
+    quote = _strs(rc.get("quote", spec.get("quote")), "receipt.quote")
+    fl = _Flow(fonts)
+    f = _load(fl.fonts["body"], floor["quote"])
+    try:
+        lines = [ln for t in quote for ln in fl.wrap(t, f)]
+    except GlassOversetError:
+        return False
+    if len(lines) < 2:
+        return False
+    widths = [f.getlength(ln) for ln in lines]
+    prior = sum(widths[:-1]) / (len(widths) - 1)
+    return prior > 0 and widths[-1] <= STRANDED_TAIL_RATIO * prior
+
+
+def _grow_short_tail(spec, fonts, floor, base_n: int) -> tuple[_Flow, int] | None:
+    """Deterministic bounded growth for a short feed attributed quote (see SHORT_TAIL_MAX_LINES).
+
+    Largest shared tag/source/status size first, then the largest quote bump; keeps the first
+    plan that fits in ``SPARSE_MAX_FILL``, keeps the line count and mono == attr == status < quote.
+    """
+    for mono in range(MONO_SPARSE_MAX, floor["mono"], -2):
+        for bump in range(HEADROOM + SPARSE_EXTRA, HEADROOM - 1, -2):
+            if mono >= floor["quote"] + bump:
+                continue
+            fl = _Flow(fonts)
+            try:
+                n = _plan("attributed_quote", spec, fl, floor, bump, mono, mono)
+            except GlassOversetError:
+                continue
+            if n == base_n and _used(fl) <= SPARSE_MAX_FILL:
+                return fl, n
+    return None
+
+
 def _fit(kind, spec, fonts, floor, camera=None):
     last: GlassOversetError | None = None
     for bump in range(HEADROOM, -1, -2):
@@ -507,6 +567,17 @@ def _fit(kind, spec, fonts, floor, camera=None):
             and _used(fl) <= SPARSE_FILL
         ):
             grown = _grow_sparse(spec, fonts, floor, fl)
+            if grown is not None:
+                return grown
+        if (
+            kind == "attributed_quote"
+            and camera == "cog_feed"
+            and bump == HEADROOM
+            and n <= SHORT_TAIL_MAX_LINES
+            and _used(fl) <= SHORT_TAIL_FILL
+            and _stranded_tail(spec, fonts, floor)
+        ):
+            grown = _grow_short_tail(spec, fonts, floor, n)
             if grown is not None:
                 return grown
         return fl, n
