@@ -198,3 +198,14 @@ Audio/loudness QA stays in youtube-pilot.
 `stage_build --merge-qa OUT_DIR [--json PATH]` merges `render_metrics.json` and `qa_*.json` into
 `OUT_DIR/qa.json` (fails closed: no receipts, an unreadable receipt or a non-`true` `passed`
 is a failure).
+
+## Glass text layout and readability
+
+Public card renderer (no private `cogitator`): `uv run python -m slate_stage.glass_layout --manifest M.json --scene-id S --out-dir glass [--font-dir D] [--asset-root R]`, or `tools/glass_export.py --engine public` for one spec. Fonts resolve `--font-dir` → `$SLATE_FONT_DIR` → `assets/fonts/`. Copy under the per-camera floor (`cog_feed` body 38 / quote 36 / attr 34, max 8 lines; `cog_wide` 58 / 54 / 52, max 4 lines) raises `GlassOversetError`; a missing font raises `FontNotFoundError`; bad `spec_sha256` or image path escapes exit 2.
+
+```
+uv run python -m slate_stage.qa.glass --frame F.png --camera cog_wide [--tone green|receipt|image] [--require-visible] [--json]
+uv run python -m slate_stage.qa.text_readability --frame F.png --camera cog_wide --display copy --layout-kind ordinary_copy [--json]
+```
+
+`--require-visible` turns the off-screen skip into a failure (exit 1). `text_readability` checks 1920x1080 and 390x219 renditions: WCAG contrast ≥ 4.5, occupancy 0.05–0.65, empty outer 2 px ring, line-band height ≥ 24 px (22 for quotes); `image` cards use luma mean/std/range; `display none` skips off-screen `cog_close` and requires `cog_gap` to stay blank. Exit 0 pass/skipped, 1 fail, 2 usage. These are fixture-level simulations, not Blender acceptance.

@@ -1,0 +1,44 @@
+{
+  "ordinary_copy": {
+    "kicker": "SYNTHETIC NOTICE",
+    "title": ["TEST HEADLINE", "SECOND LINE"],
+    "lines": [
+      "alpha beta gamma delta epsilon zeta eta theta iota kappa",
+      "lambda mu nu xi omicron pi rho sigma tau upsilon phi"
+    ],
+    "status": "SYNTHETIC",
+    "status_tone": "green"
+  },
+  "ordinary_copy_dense": {
+    "title": "DENSE",
+    "lines": [
+      "alpha beta gamma delta epsilon zeta eta theta iota kappa",
+      "lambda mu nu xi omicron pi rho sigma tau upsilon phi",
+      "chi psi omega alpha beta gamma delta epsilon zeta eta",
+      "theta iota kappa lambda mu nu xi omicron pi rho sigma"
+    ],
+    "status": "SYNTHETIC",
+    "status_tone": "green"
+  },
+  "attributed_quote": {
+    "receipt": {
+      "tag": "SYNTHETIC RECEIPT",
+      "quote": [
+        "A synthetic quote line that runs long enough to wrap across the glass for testing",
+        "second line with more synthetic words to fill the space"
+      ],
+      "hot": [1, 9],
+      "source": "Synthetic Source",
+      "metrics": [["A", "1", "ok"], ["B", "2", "alert"]]
+    },
+    "status": "SYNTHETIC",
+    "status_tone": "amber"
+  },
+  "emblem": {
+    "emblem": true,
+    "kicker": "SYNTHETIC SET",
+    "title": ["EMBLEM", "TEST"],
+    "status": "STANDBY",
+    "status_tone": "amber"
+  }
+}

@@ -176,3 +176,30 @@ def test_plain_name_is_accepted():
         ["--source", "/tmp/src", "--out-dir", "/tmp/out", "--name", "shot2_amber"]
     )
     assert ge.resolve_export_config(args, parser)[3] == "shot2_amber"
+
+
+def test_engine_defaults(tmp_path):
+    parser = ge.build_parser()
+    args = parser.parse_args(["--out-dir", str(tmp_path)])
+    source, _, _, _, size = ge.resolve_export_config(args, parser)
+    assert source is None and size == (1280, 960)
+    args = parser.parse_args(["--source", str(tmp_path), "--out", str(tmp_path / "x.png")])
+    assert ge.resolve_export_config(args, parser)[4] == (770, 584)
+
+
+def test_engine_cogitator_requires_source(tmp_path):
+    parser = ge.build_parser()
+    args = parser.parse_args(["--engine", "cogitator", "--out-dir", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        ge.resolve_export_config(args, parser)
+
+
+def test_public_engine_writes_png_and_spec(tmp_path):
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"title": "T", "lines": ["a b c"], "status": "S"}))
+    out = tmp_path / "out"
+    rc = ge.main(["--out-dir", str(out), "--spec-file", str(spec), "--name", "card"])
+    assert rc == 0 and (out / "card.png").is_file() and (out / "card.spec.json").is_file()
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"title": "T", "lines": [f"l{i}" for i in range(9)]}))
+    assert ge.main(["--out-dir", str(out), "--spec-file", str(bad), "--camera", "cog_feed"]) == 2
