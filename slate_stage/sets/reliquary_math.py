@@ -48,6 +48,84 @@ GLASS_BOX: tuple[float, float, float, float] = (314.0, 206.0, 1084.0, 790.0)
 GLASS_Y = LAYERS["housing"] - 0.02
 
 
+# CRT text canvas (px) and the safe box inside it that glass text must stay within.
+CRT_CANVAS: tuple[int, int] = (1280, 960)
+CRT_SAFE_BOX: tuple[int, int, int, int] = (48, 48, 1232, 912)
+
+# Calibrated actor marks per camera (public, numeric; matches scenes/ep09_s02_excerpt.yaml).
+CALIBRATED_CAST_MARKS: dict[str, dict[str, dict]] = {
+    "cog_wide": {
+        "nine": {"position": [0.684, 0.0, 1.722], "scale": 0.663127, "rig_variant": "r045"},
+        "ferrum": {
+            "position": [1.734096, 0.0, -1.34538],
+            "scale": 1.909091,
+            "rig_variant": "staff",
+        },
+    },
+    "cog_feed": {
+        "nine": {"position": [0.643388, -0.02, 1.275188], "scale": 0.417013, "rig_variant": "r045"},
+        "ferrum": {
+            "position": [1.159793, 0.0, -0.43062],
+            "scale": 0.818182,
+            "rig_variant": "nostaff",
+        },
+    },
+    "cog_close": {
+        "nine": {"position": [2.561818, 0.08, 2.362115], "scale": 0.363089, "rig_variant": "r045"},
+        "ferrum": {
+            "position": [1.932464, 0.0, -0.150493],
+            "scale": 1.297585,
+            "rig_variant": "staff",
+        },
+    },
+    "cog_gap": {
+        "nine": {"position": [0.795, 0.0, 1.845], "scale": 0.547801, "rig_variant": "r045"},
+        "ferrum": {
+            "position": [1.346221, 0.08, 0.730517],
+            "scale": 0.688636,
+            "rig_variant": "staff",
+        },
+    },
+}
+
+
+def cast_marks_for(camera: str) -> dict[str, dict]:
+    """Deep copy of the calibrated ``cast_marks`` (nine + ferrum) of one set camera."""
+    return {
+        k: {**v, "position": list(v["position"])} for k, v in CALIBRATED_CAST_MARKS[camera].items()
+    }
+
+
+def glass_rect_in_camera(
+    camera: str, size: tuple[int, int] = (FRAME_W, FRAME_H)
+) -> tuple[int, int, int, int]:
+    """Glass rect in camera-frame px at ``size`` (may be off-screen / negative)."""
+    x0, y0, x1, y1 = BOXES[camera]
+    scale = size[0] / (x1 - x0)
+    gx0, gy0, gx1, gy1 = GLASS_BOX
+    return (
+        round((gx0 - x0) * scale),
+        round((gy0 - y0) * scale),
+        round((gx1 - x0) * scale),
+        round((gy1 - y0) * scale),
+    )
+
+
+def text_card_rect_in_camera(
+    camera: str, size: tuple[int, int] = (FRAME_W, FRAME_H)
+) -> tuple[int, int, int, int]:
+    """``CRT_SAFE_BOX`` projected linearly into the camera-frame glass rect."""
+    gx0, gy0, gx1, gy1 = glass_rect_in_camera(camera, size)
+    sx0, sy0, sx1, sy1 = CRT_SAFE_BOX
+    cw, ch = CRT_CANVAS
+    return (
+        gx0 + round((gx1 - gx0) * sx0 / cw),
+        gy0 + round((gy1 - gy0) * sy0 / ch),
+        gx0 + round((gx1 - gx0) * sx1 / cw),
+        gy0 + round((gy1 - gy0) * sy1 / ch),
+    )
+
+
 def optics_for_box(box) -> dict:
     """Lens and lens shift that reproduce the frame crop ``box``."""
     x0, y0, x1, y1 = box
