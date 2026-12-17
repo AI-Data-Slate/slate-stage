@@ -96,3 +96,75 @@ def test_json_schema_file_documents_the_new_fields():
     assert set(placement["properties"]) == {"position", "scale", "rig_variant"}
     assert placement["properties"]["scale"]["exclusiveMinimum"] == 0
     assert "setup_id" in schema["properties"]["beats"]["items"]["properties"]
+
+
+def _framed(sample_yaml, framed: bool):
+    fps = sample_yaml["meta"]["fps"]
+    for b in sample_yaml["beats"]:
+        if framed:
+            b["frame_start"] = round(b["t_start"] * fps)
+            b["frame_end"] = round(b["t_end"] * fps)
+    return sample_yaml
+
+
+def test_extra_keys_rejected_on_every_model(sample_yaml):
+    import pytest
+    from pydantic import ValidationError
+
+    from slate_stage.schema import Scene
+
+    for path in (["meta"], ["setups", 0], ["beats", 0], ["beats", 0, "actions"], ["audio"]):
+        d = copy_deepcopy(sample_yaml)
+        node = d
+        for k in path:
+            node = node[k]
+        node["bogus_key"] = 1
+        with pytest.raises(ValidationError):
+            Scene.model_validate(d)
+
+
+def copy_deepcopy(x):
+    import copy
+
+    return copy.deepcopy(x)
+
+
+def test_beat_frame_span_must_be_at_least_two(sample_yaml):
+    import pytest
+    from pydantic import ValidationError
+
+    from slate_stage.schema import Beat
+
+    b = dict(sample_yaml["beats"][0], frame_start=10, frame_end=11)
+    with pytest.raises(ValidationError):
+        Beat.model_validate(b)
+
+
+def test_scene_accepts_uniformly_framed_beats(sample_yaml):
+    from slate_stage.schema import Scene
+
+    Scene.model_validate(_framed(copy_deepcopy(sample_yaml), True))
+
+
+def test_scene_rejects_mixed_framed_and_unframed_beats(sample_yaml):
+    import pytest
+    from pydantic import ValidationError
+
+    from slate_stage.schema import Scene
+
+    d = _framed(copy_deepcopy(sample_yaml), True)
+    del d["beats"][0]["frame_start"], d["beats"][0]["frame_end"]
+    with pytest.raises(ValidationError):
+        Scene.model_validate(d)
+
+
+def test_scene_rejects_frames_disagreeing_with_time(sample_yaml):
+    import pytest
+    from pydantic import ValidationError
+
+    from slate_stage.schema import Scene
+
+    d = _framed(copy_deepcopy(sample_yaml), True)
+    d["beats"][0]["frame_end"] += 1
+    with pytest.raises(ValidationError):
+        Scene.model_validate(d)

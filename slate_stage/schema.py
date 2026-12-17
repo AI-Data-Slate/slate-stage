@@ -9,7 +9,14 @@ from __future__ import annotations
 import enum
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel as _BaseModel
+from pydantic import ConfigDict, Field, model_validator
+
+
+class BaseModel(_BaseModel):
+    """Strict base: unknown keys are rejected on every scene model."""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class Aspect(enum.Enum):
@@ -98,6 +105,9 @@ class Setup(BaseModel):
         default=None,
         description="Glass PNG for this setup (repo-relative or absolute); null = default still",
     )
+    glass_sha256: str | None = Field(
+        default=None, description="SHA-256 of the glass PNG bytes (long-manifest imports)"
+    )
 
     @model_validator(mode="after")
     def check_dof_focus(self) -> Setup:
@@ -177,10 +187,21 @@ class Beat(BaseModel):
         description="Optional shot-entry transition contract; inferred from setup changes if null",
     )
 
+    frame_start: int | None = Field(
+        default=None, ge=0, description="Scene-relative first frame (long-manifest scenes)"
+    )
+    frame_end: int | None = Field(
+        default=None, gt=0, description="Scene-relative end frame, exclusive"
+    )
+
     @model_validator(mode="after")
     def check_duration(self) -> Beat:
         if self.t_end <= self.t_start:
             raise ValueError(f"Beat '{self.id}': t_end must be > t_start")
+        if (self.frame_start is None) != (self.frame_end is None):
+            raise ValueError(f"Beat '{self.id}': frame_start and frame_end go together")
+        if self.frame_start is not None and self.frame_end - self.frame_start < 2:
+            raise ValueError(f"Beat '{self.id}': frame_end - frame_start must be >= 2")
         return self
 
 
@@ -241,4 +262,24 @@ class Scene(BaseModel):
         ids = [c.id for c in self.cast]
         if len(ids) != len(set(ids)):
             raise ValueError("Cast entries must have unique ids")
+        return self
+
+    @model_validator(mode="after")
+    def check_frame_invariants(self) -> Scene:
+        """All-or-none frame indexing; framed scenes must agree with t/fps and not overlap."""
+        framed = [b for b in self.beats if b.frame_start is not None]
+        if not framed:
+            return self
+        if len(framed) != len(self.beats):
+            raise ValueError("beats must all carry frame_start/frame_end or none may")
+        fps = self.meta.fps
+        for b in self.beats:
+            if abs(b.t_start - b.frame_start / fps) > 1e-6:
+                raise ValueError(f"Beat '{b.id}': t_start disagrees with frame_start/fps")
+            if abs(b.t_end - b.frame_end / fps) > 1e-6:
+                raise ValueError(f"Beat '{b.id}': t_end disagrees with frame_end/fps")
+        ordered = sorted(self.beats, key=lambda b: (b.frame_start, b.frame_end))
+        for a, b in zip(ordered, ordered[1:], strict=False):
+            if a.frame_end > b.frame_start:
+                raise ValueError(f"Beats '{a.id}' and '{b.id}' overlap in frames")
         return self
