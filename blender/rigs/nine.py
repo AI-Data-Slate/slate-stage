@@ -180,23 +180,39 @@ def scale_from_push(value: float) -> tuple[float, float, float]:
 
 
 def _jaw_opening(keys, video_frame: int, drive: float) -> float:
-    """Largest slope-limited opening no higher than the driven cue.
+    """Driven cue rate-limited to +/-JAW_STEP per frame (causal, no lookahead).
 
-    Each nearby sample bounds both approach and release. Beyond five frames
-    even a closure cannot constrain a full opening. Don't invent pre-roll
-    silence for a window starting inside a held vowel.
+    Each frame renders the driven cue clamped to within JAW_STEP of the
+    previous rendered opening, so held values render at their own drive.
+    A cue of exactly 0 is a closure and always renders closed. The series
+    starts at the first key's driven cue (no invented pre-roll silence).
     """
-    if not keys:
+    if not keys or video_frame < keys[0][0]:
         return 0.0
-    radius = math.floor(1 / JAW_STEP)
-    start = max(keys[0][0], video_frame - radius)
-    if video_frame < start:
-        return 0.0
-    return min(
-        min(1.0, drive * clamp_channel("jaw", _held_value(keys, f, 0.0)))
-        + JAW_STEP * abs(f - video_frame)
-        for f in range(start, video_frame + radius + 1)
-    )
+
+    def driven(f: int) -> float:
+        return min(1.0, drive * clamp_channel("jaw", _held_value(keys, f, 0.0)))
+
+    sig = (id(keys), len(keys), drive)
+    cached = _JAW_CACHE.get(sig)
+    if cached and cached[0] <= video_frame:
+        frame, value = cached
+    else:
+        frame, value = keys[0][0], driven(keys[0][0])
+    while frame < video_frame:
+        frame += 1
+        target = driven(frame)
+        value = (
+            0.0
+            if target == 0.0
+            else min(max(target, value - JAW_STEP), value + JAW_STEP)
+        )
+    _JAW_CACHE.clear()
+    _JAW_CACHE[sig] = (frame, value)
+    return value
+
+
+_JAW_CACHE: dict = {}
 
 
 def _jaw_alpha_mask(

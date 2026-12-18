@@ -391,7 +391,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except RuntimeError as exc:
+    except Exception as exc:
         # Blender can otherwise exit successfully after a Python exception.
         print(f"Director failed: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

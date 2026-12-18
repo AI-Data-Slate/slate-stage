@@ -72,9 +72,32 @@ def test_calibrated_hinge_limits_both_slopes_without_moving_closures():
     plan = {"jaw": list(enumerate(values))}
     poses = [pose_for_frame(plan, 0, i + 1) for i in range(len(values))]
     assert [p.jaw for p in poses] == values
+    # driven cue (1.2x) clamped to +/-0.199 per frame; closures stay closed
     assert [p.jaw_angle_deg / 8 for p in poses] == pytest.approx(
-        [0, 0.199, 0.398, 0.597, 0.6, 0.6, 0.6, 0.597, 0.398, 0.199, 0, 0.199, 0]
+        [0, 0.199, 0.398, 0.597, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0, 0.199, 0]
     )
+
+
+def test_held_vowel_renders_at_its_own_drive_and_is_causal():
+    from rigs.nine import pose_for_frame
+
+    held = {"jaw": [(i, 0.5) for i in range(30)]}
+    opens = [pose_for_frame(held, 0, i + 1).jaw_angle_deg / 8 for i in range(30)]
+    assert opens == pytest.approx([0.6] * 30)  # no pre-roll, no attenuation
+    # sustained low vowel from silence is not lifted by lookahead
+    low = {"jaw": [(i, 0.0 if i < 3 else 0.10) for i in range(12)]}
+    lo = [pose_for_frame(low, 0, i + 1).jaw_angle_deg / 8 for i in range(12)]
+    assert lo[:3] == [0, 0, 0] and lo[3:] == pytest.approx([0.12] * 9)
+    # a closure in the future never changes earlier frames
+    a = {"jaw": [(i, 0.5) for i in range(10)] + [(10, 0.0)]}
+    b = {"jaw": [(i, 0.5) for i in range(10)]}
+    for i in range(10):
+        assert pose_for_frame(a, 0, i + 1).jaw_angle_deg == pose_for_frame(
+            b, 0, i + 1
+        ).jaw_angle_deg
+    # non-monotonic query order still matches the sequential result
+    seq = [pose_for_frame(a, 0, i + 1).jaw_angle_deg for i in range(11)]
+    assert pose_for_frame(a, 0, 5).jaw_angle_deg == seq[4]
 
 
 def test_cavity_right_corner_fades_inside_the_fixed_teeth():
@@ -137,7 +160,10 @@ def test_jaw_drive_scales_angle_and_clamps_without_changing_jaw_channel():
     p = pose_for_frame(plan, start_frame=1, frame=1, jaw_drive=2.0)
     assert p.jaw == pytest.approx(0.5)  # cue channel untouched (sync)
     assert p.jaw_angle_deg == pytest.approx(8.0)
-    assert pose_for_frame(plan, 1, 8, jaw_drive=2.0).jaw_angle_deg == pytest.approx(4.0)
+    # cue drops 1.0 -> 0.5 in one frame; render falls at most 0.199 per frame
+    assert pose_for_frame(plan, 1, 8, jaw_drive=2.0).jaw_angle_deg == pytest.approx(
+        0.801 * 8
+    )
     assert pose_for_frame(plan, 1, 15, jaw_drive=2.0).jaw_angle_deg == 0.0
     # never exceeds the rig's full-open angle
     big = pose_for_frame({"jaw": [(1, 1.0)]}, 1, 1, jaw_drive=3.0)
