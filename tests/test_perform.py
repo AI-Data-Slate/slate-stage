@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -151,7 +152,10 @@ def test_mood_selection(tmp_path):
     ferrum_turn = next(t for t in cues["turns"] if t["actor"] == "ferrum" and t["i"] == 1)
     f = frame_at(ferrum_turn["start_s"], cues["fps"], cues["lead_s"])
     assert value_at(alarm["actors"]["ferrum"]["servo_b"], f) > 0.0
-    assert value_at(neutral["actors"]["ferrum"]["servo_b"], f) == 0.0
+    # Neutral carries only the idle sway; alarm adds its mood offset on top of it.
+    sway = value_at(neutral["actors"]["ferrum"]["servo_b"], f)
+    assert abs(sway) <= 1.5
+    assert abs(value_at(alarm["actors"]["ferrum"]["servo_b"], f) - sway - 6.0) < 1e-3
     assert mood_for("ALARM") == mood_for("alarm")
     assert mood_for("unknown") == mood_for(None)
 
@@ -450,6 +454,50 @@ def test_ferrum_moves_in_short_listening_window():
         assert len({value_at(perf[name], f) for f in window}) > 1, name
         spec = CHANNEL_SPECS["ferrum"][name]
         assert all(spec["min"] <= v <= spec["max"] for _, v in perf[name])
+
+
+def test_ferrum_sway_has_no_snap_at_turn_edges():
+    cues = _two_host_cues((0.0, 6.0), (6.0, 12.0), 14.0)
+    perf = build_performance(cues)["actors"]["ferrum"]
+    last = frame_at(14.0, 24, 0.0)
+    for name, amp in (("servo_a", 1.0), ("servo_b", 1.5)):
+        steps = [abs(value_at(perf[name], f + 1) - value_at(perf[name], f)) for f in range(0, last)]
+        assert max(steps) <= amp * 2 * math.pi / (5.0 * 24) + 3e-4, name  # + 4-decimal rounding
+
+
+def test_ferrum_sway_under_mood_continues_across_turn_edge():
+    cues = _two_host_cues((0.0, 6.0), (6.0, 12.0), 14.0)
+    perf = build_performance(cues, {1: "alarm"})["actors"]["ferrum"]
+    offset = mood_for("alarm")["servo_b"]
+    start = frame_at(6.0, 24, 0.0)
+    step = value_at(perf["servo_b"], start) - value_at(perf["servo_b"], start - 1)
+    assert abs(step - offset) <= 0.1  # only the mood offset, no sway reset
+
+
+def test_idle_blink_not_keyed_at_scene_start():
+    cues = _two_host_cues((0.0, 10.0), (10.0, 20.0), 22.0)
+    perf = build_performance(cues)["actors"]["ferrum"]
+    for name in ("monocle_iris", "monocle_lid"):
+        rest = CHANNEL_SPECS["ferrum"][name]["rest"]
+        assert {value_at(perf[name], f) for f in range(0, 4 * 24)} == {rest}, name
+
+
+def test_scene_span_uses_duration_beyond_last_turn():
+    from slate_stage.perform.actors import scene_span
+
+    cues = _two_host_cues((0.0, 2.0), (2.0, 3.0), 9.0)
+    assert scene_span(cues) == (0, frame_at(9.0, 24, 0.0))
+    cues["duration"] = 1.0  # shorter than the turns: last turn end wins
+    assert scene_span(cues) == (0, frame_at(3.0, 24, 0.0))
+
+
+def test_scene_span_ignores_non_finite_duration():
+    from slate_stage.perform.actors import scene_span
+
+    for bad in (float("nan"), float("inf"), -1.0, True, None, "9"):
+        cues = _two_host_cues((0.0, 2.0), (2.0, 3.0), 9.0)
+        cues["duration"] = bad
+        assert scene_span(cues) == (0, frame_at(3.0, 24, 0.0)), bad
 
 
 def test_full_scene_idle_deterministic():

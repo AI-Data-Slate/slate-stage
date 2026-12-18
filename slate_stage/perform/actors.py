@@ -70,7 +70,12 @@ def scene_span(cues: dict) -> tuple[int, int]:
     ends = [frame_at(t["end_s"], fps, lead) for t in cues["turns"]]
     starts = [frame_at(t["start_s"], fps, lead) for t in cues["turns"]]
     duration = cues.get("duration")
-    if isinstance(duration, int | float) and not isinstance(duration, bool) and duration > 0:
+    if (
+        isinstance(duration, int | float)
+        and not isinstance(duration, bool)
+        and math.isfinite(duration)
+        and duration > 0
+    ):
         ends.append(frame_at(duration, fps, lead))
     first = max(0, min([0, *starts]))
     last = max([first, *ends])
@@ -310,10 +315,12 @@ class FerrumActor(ActorRules):
         if turn is not None:
             emotion = self.emotions.get(turn["i"], "neutral")
             value = rest + mood_for(emotion).get(channel, 0.0)
-        elif blink and frame > 0 and frame / self.fps % 4.0 < 0.1:
+        elif blink and frame / self.fps >= 4.0 and frame / self.fps % 4.0 < 0.1:
             # Idle blink: Ferrum blinks while listening, independent of mood.
+            # The first blink period is skipped so frame 0..N start at rest.
             value += blink
-        if turn is None and channel in IDLE_SWAY:
+        if channel in IDLE_SWAY:
+            # Continuous sway, also under a turn's mood, so there is no snap at turn edges.
             amplitude = IDLE_SWAY[channel]
             t = frame / self.fps
             value += amplitude * math.sin(2 * math.pi * t / FERRUM_SWAY_PERIOD_S + self._ph)
