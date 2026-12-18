@@ -12,6 +12,9 @@ from collections.abc import Iterable
 from .channels import (
     ACCENT_RELEASE_FRAMES,
     CHANNEL_SPECS,
+    FERRUM_SWAY_PERIOD_S,
+    FERRUM_SWAY_SERVO_A_DEG,
+    FERRUM_SWAY_SERVO_B_DEG,
     GRILLE_ATTACK_S,
     GRILLE_RELEASE_S,
     JAW_EASE_FRAMES,
@@ -29,6 +32,10 @@ from .channels import (
 )
 from .curves import compress, ease_to, frame_at, held, phase
 
+IDLE_SWAY = {
+    "servo_a": FERRUM_SWAY_SERVO_A_DEG,
+    "servo_b": FERRUM_SWAY_SERVO_B_DEG,
+}
 REST_SPECS = {"jaw": "nine", "optic": "nine", "grille": "ferrum", "head_lift": "ferrum"}
 
 
@@ -40,6 +47,8 @@ class ActorRules:
     turns: list[dict]
     first_frame: int
     last_frame: int
+    scene_first: int
+    scene_last: int
 
     def turn_starts(self) -> set[int]:
         return {frame_at(t["start_s"], self.fps, self.lead) for t in self.turns}
@@ -49,6 +58,28 @@ class ActorRules:
 
     def rest_frames(self) -> set[int]:
         return self.turn_starts() | self.turn_ends() | {self.first_frame, self.last_frame}
+
+
+def scene_span(cues: dict) -> tuple[int, int]:
+    """Frame span of the whole scene: frame 0 to the last turn end or cue duration.
+
+    Idle channels (hover, blinks, sway) run across this span for every actor so a
+    visible host never freezes before its first turn or after its last one.
+    """
+    fps, lead = cues["fps"], cues["lead_s"]
+    ends = [frame_at(t["end_s"], fps, lead) for t in cues["turns"]]
+    starts = [frame_at(t["start_s"], fps, lead) for t in cues["turns"]]
+    duration = cues.get("duration")
+    if (
+        isinstance(duration, int | float)
+        and not isinstance(duration, bool)
+        and math.isfinite(duration)
+        and duration > 0
+    ):
+        ends.append(frame_at(duration, fps, lead))
+    first = max(0, min([0, *starts]))
+    last = max([first, *ends])
+    return first, last
 
 
 def envelope_at(env: list[float], rate: int, t: float) -> float:
@@ -145,6 +176,7 @@ class NineActor(ActorRules):
         )
         self.first_frame = frame_at(self.turns[0]["start_s"], self.fps, self.lead)
         self.last_frame = frame_at(max(t["end_s"] for t in self.turns), self.fps, self.lead)
+        self.scene_first, self.scene_last = scene_span(cues)
         self._ph = phase(self.actor)
 
     def jaw(self) -> list[list]:
@@ -187,14 +219,14 @@ class NineActor(ActorRules):
 
     def hover(self) -> list[list]:
         keys: dict[int, float] = {}
-        for f in range(self.first_frame, self.last_frame + 1):
+        for f in range(self.scene_first, self.scene_last + 1):
             t = f / self.fps
             keys[f] = clamp(
                 "hover",
                 NINE_HOVER_AMPLITUDE * math.sin(2 * math.pi * t / NINE_HOVER_PERIOD_S + self._ph),
                 self.actor,
             )
-        return compress(keys, self.first_frame, self.last_frame)
+        return compress(keys, self.scene_first, self.scene_last)
 
     def tilt(self) -> list[list]:
         frames = [frame_at(word["t0"], self.fps, self.lead) for word in self.words]
@@ -233,6 +265,7 @@ class FerrumActor(ActorRules):
         )
         self.first_frame = frame_at(self.turns[0]["start_s"], self.fps, self.lead)
         self.last_frame = frame_at(max(t["end_s"] for t in self.turns), self.fps, self.lead)
+        self.scene_first, self.scene_last = scene_span(cues)
         self._ph = phase(self.actor)
         self.emotions = scene_emotions or {}
 
@@ -282,15 +315,21 @@ class FerrumActor(ActorRules):
         if turn is not None:
             emotion = self.emotions.get(turn["i"], "neutral")
             value = rest + mood_for(emotion).get(channel, 0.0)
-        elif blink and frame / self.fps % 4.0 < 0.1:
+        elif blink and frame / self.fps >= 4.0 and frame / self.fps % 4.0 < 0.1:
             # Idle blink: Ferrum blinks while listening, independent of mood.
+            # The first blink period is skipped so frame 0..N start at rest.
             value += blink
+        if channel in IDLE_SWAY:
+            # Continuous sway, also under a turn's mood, so there is no snap at turn edges.
+            amplitude = IDLE_SWAY[channel]
+            t = frame / self.fps
+            value += amplitude * math.sin(2 * math.pi * t / FERRUM_SWAY_PERIOD_S + self._ph)
         return clamp(channel, value, self.actor)
 
     def _mood_channel(self, channel: str, blink: float = 0.0) -> list[list]:
         keys: dict[int, float] = {}
         # Mood applies to the whole turn window, not just its start frame.
-        for f in range(self.first_frame, self.last_frame + 1):
+        for f in range(self.scene_first, self.scene_last + 1):
             turn = next(
                 (
                     t
@@ -302,7 +341,7 @@ class FerrumActor(ActorRules):
                 None,
             )
             keys[f] = self._mood_value(channel, turn, f, blink)
-        return compress(keys, self.first_frame, self.last_frame)
+        return compress(keys, self.scene_first, self.scene_last)
 
     def monocle_iris(self) -> list[list]:
         return self._mood_channel("monocle_iris", blink=-0.5)
