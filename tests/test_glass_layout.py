@@ -464,3 +464,117 @@ def test_short_tail_fitting_leaves_other_kinds_and_wide_alone():
         "receipt": {**SHORT_TAIL["receipt"], "quote": FIX["attributed_quote"]["receipt"]["quote"]},
     }
     assert gl.render_card(long_q, camera="cog_feed")[1].font_sizes_px["mono"] == 34
+
+
+# ---- QA follow-up: pin the short-tail plan, first-fit order and the stranded-tail boundary ----
+
+
+def _short_tail_plan(mono: int, bump: int):
+    """(fits, used) for one explicit (shared mono/attr/status size, quote bump) candidate."""
+    fonts = {r: str(gl._font_path(r, None)) for r in gl.FONT_FILES}
+    floor = gl.FLOORS["cog_feed"]
+    fl = gl._Flow(fonts)
+    try:
+        n = gl._plan("attributed_quote", SHORT_TAIL, fl, floor, bump, mono, mono)
+    except gl.GlassOversetError:
+        return False, None
+    return n == 4, gl._used(fl)
+
+
+def test_short_tail_exact_plan_and_mono_first_order_are_pinned():
+    fs = gl.render_card(SHORT_TAIL, camera="cog_feed")[1].font_sizes_px
+    # shared tag/source/status size is one value, quote is the chosen bump above the quote floor
+    assert (fs["mono"], fs["attr"], fs["status"], fs["quote"]) == (56, 56, 56, 78)
+
+    quote_floor = gl.FLOORS["cog_feed"]["quote"]
+    fits, used = _short_tail_plan(56, 78 - quote_floor)
+    assert fits and used <= gl.SPARSE_MAX_FILL  # the chosen plan really fits
+
+    # Mono-first, not quote-first: a smaller shared size with a larger quote also fits, but the
+    # documented order (largest shared size first, then largest quote bump) must not pick it.
+    alt_fits, alt_used = _short_tail_plan(42, 90 - quote_floor)
+    assert alt_fits and alt_used <= gl.SPARSE_MAX_FILL
+    assert fs["quote"] < 90 and fs["mono"] > 42
+
+    # First-fit: no larger shared size admits any quote bump that fits, so none was skipped.
+    for mono in range(fs["mono"] + 2, gl.MONO_SPARSE_MAX + 1, 2):
+        for bump in range(gl.HEADROOM + gl.SPARSE_EXTRA, gl.HEADROOM - 1, -2):
+            if mono >= quote_floor + bump:
+                continue
+            ok, u = _short_tail_plan(mono, bump)
+            assert not (ok and u <= gl.SPARSE_MAX_FILL), (mono, bump, u)
+    # Within the chosen shared size, no larger quote bump fits.
+    for bump in range(gl.HEADROOM + gl.SPARSE_EXTRA, 78 - quote_floor, -2):
+        if quote_floor + bump <= 56:
+            continue
+        ok, u = _short_tail_plan(56, bump)
+        assert not (ok and u <= gl.SPARSE_MAX_FILL), (bump, u)
+
+
+class _FixedAdvanceFont:
+    """Platform-independent stand-in: every character advances exactly ADV px."""
+
+    ADV = 10
+
+    def __init__(self, size):
+        self.size = size
+
+    def getlength(self, text):
+        return len(text) * self.ADV
+
+
+@pytest.fixture
+def fixed_advance(monkeypatch):
+    monkeypatch.setattr(gl, "_load", lambda path, size: _FixedAdvanceFont(size))
+    fonts = {r: "unused" for r in gl.FONT_FILES}
+    return fonts, gl.FLOORS["cog_feed"]
+
+
+def _first_line(n=100):
+    """A 100-char line (1000 px) built of words so that it is the greedy wrap of its words."""
+    words = ["a" * 9] * 9 + ["b" * 10]
+    line = " ".join(words)
+    assert len(line) == n
+    return line
+
+
+@pytest.mark.parametrize(
+    ("tail_chars", "expected"),
+    [(24, True), (25, True), (26, False)],  # 0.24 / exactly 0.25 / 0.26 of the 1000 px line
+)
+def test_stranded_tail_boundary_at_exact_documented_ratio(fixed_advance, tail_chars, expected):
+    fonts, floor = fixed_advance
+    assert gl.STRANDED_TAIL_RATIO == 0.25
+    tail = "c" * tail_chars
+    got = gl._stranded_tail({"receipt": {"quote": [_first_line(), tail]}}, fonts, floor)
+    assert got is expected
+
+
+@pytest.mark.parametrize("tail_chars", [8, 25, 26, 60])
+def test_explicit_break_and_wrapped_short_tail_are_equivalent(fixed_advance, tail_chars):
+    fonts, floor = fixed_advance
+    first, tail = _first_line(), "c" * tail_chars
+    explicit, wrapped = [first, tail], [f"{first} {tail}"]
+    fl = gl._Flow(fonts)
+    f = gl._load("unused", floor["quote"])
+
+    def lines(quote):
+        return [ln for t in quote for ln in fl.wrap(t, f)]
+
+    assert lines(wrapped) == lines(explicit) == [first, tail]  # same lines and content
+    pred = [gl._stranded_tail({"receipt": {"quote": q}}, fonts, floor) for q in (explicit, wrapped)]
+    assert pred[0] == pred[1] == (tail_chars <= 25)
+
+
+def test_stranded_tail_negative_controls(fixed_advance):
+    fonts, floor = fixed_advance
+    first = _first_line()
+    for quote in (
+        [first, "c" * 40],  # long tail
+        [first, first],  # balanced lines
+        [first],  # single line
+        [],  # empty
+    ):
+        assert not gl._stranded_tail({"receipt": {"quote": quote}}, fonts, floor)
+    # a stranded tail needs >= 2 lines; also true when the quote sits at spec['quote']
+    assert gl._stranded_tail({"quote": [first, "c" * 8]}, fonts, floor)
