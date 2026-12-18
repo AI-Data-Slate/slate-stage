@@ -18,6 +18,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from slate_stage import camera_moves
+
 if TYPE_CHECKING:
     from slate_stage.schema import Scene, Setup
 
@@ -94,15 +96,20 @@ def _beat_setup_id(scene: Scene, t: float) -> str | None:
 
 
 def _active_move(scene: Scene, t: float, setups: dict[str, Setup]):
-    """(start, end, alpha) of the move running at ``t``; later moves win."""
+    """(move, start, end, alpha) of the move running at ``t``; later moves win.
+
+    ``end`` is None only for named trajectories (orbit, rack, ...) without a
+    ``target_setup_id``; a plain lerp move needs both setups.
+    """
     for move in reversed(scene.camera_moves):
         if move.t_start <= t <= move.t_end:
             start = setups.get(move.setup_id)
             end = setups.get(move.target_setup_id) if move.target_setup_id else None
-            if start is None or end is None:
+            needs_end = move.move_kind in (None, "lerp")
+            if start is None or (end is None and needs_end):
                 continue
             alpha = min(1.0, max(0.0, (t - move.t_start) / (move.t_end - move.t_start)))
-            return start, end, alpha
+            return move, start, end, alpha
     return None
 
 
@@ -124,13 +131,41 @@ def active_setup(scene: Scene, t: float) -> Setup | None:
         return None
     move = _active_move(scene, t, setups)
     if move is not None:
-        start, end, alpha = move
-        return end if alpha >= 1.0 else start
+        _, start, end, alpha = move
+        return end if alpha >= 1.0 and end is not None else start
     return _beat_setup(scene, t, setups)
 
 
 def _lerp2(a: tuple[float, float], b: tuple[float, float], alpha: float):
     return (a[0] + (b[0] - a[0]) * alpha, a[1] + (b[1] - a[1]) * alpha)
+
+
+def _anchor(setup: Setup) -> camera_moves.Anchor:
+    return camera_moves.Anchor(
+        station_position(setup),
+        setup.camera_rotation,
+        setup.camera_lens_mm,
+        tuple(setup.camera_shift),
+        setup.camera_fstop,
+        setup.camera_focus_m,
+    )
+
+
+def _named_move_state(move, start, end, alpha, owner, dof) -> CameraState:
+    """State for orbit/dolly_zoom/path/rack/walk moves (see camera_moves)."""
+    smp = camera_moves.sample(
+        move.move_kind,
+        move.id,
+        move.params,
+        _anchor(start),
+        _anchor(end) if end is not None else None,
+        alpha,
+        move.t_end - move.t_start,
+    )
+    if smp.focus_m is not None:
+        dof = {**dof, "focus_m": smp.focus_m}
+    label = end.id if alpha >= 1.0 and end is not None else f"moving {alpha * 100:.0f}%"
+    return CameraState(label, smp.position, smp.rotation, alpha, smp.lens_mm, smp.shift, **dof)
 
 
 def camera_state_at(scene: Scene, t: float) -> CameraState:
@@ -147,8 +182,10 @@ def camera_state_at(scene: Scene, t: float) -> CameraState:
 
     dof = {"fstop": owner.camera_fstop, "focus_m": owner.camera_focus_m}
     move = _active_move(scene, t, setups)
+    if move is not None and move[0].move_kind not in (None, "lerp"):
+        return _named_move_state(*move, owner, dof)
     if move is not None:
-        start, end, alpha = move
+        _, start, end, alpha = move
         position = _lerp(station_position(start), station_position(end), alpha)
         rotation = _lerp(start.camera_rotation, end.camera_rotation, alpha)
         lens = start.camera_lens_mm + (end.camera_lens_mm - start.camera_lens_mm) * alpha
@@ -165,3 +202,25 @@ def camera_state_at(scene: Scene, t: float) -> CameraState:
         tuple(owner.camera_shift),
         **dof,
     )
+
+
+def rack_focus_frames(
+    scene: Scene, start_s: float = 0.0, frame_count: int = 0, fps: int = 24
+) -> set[int]:
+    """1-based render frames whose focus key ramps to the next key (``rack`` moves).
+
+    A frame qualifies while a rack move owns the camera and has not yet ended,
+    so the last frame of the move (and anything outside it) keeps CONSTANT
+    depth of field.
+    """
+    setups = {s.id: s for s in scene.setups}
+    frames: set[int] = set()
+    for frame in range(1, frame_count + 1):
+        t = start_s + (frame - 1) / fps
+        active = _active_move(scene, t, setups)
+        if active is None:
+            continue
+        move, _, _, alpha = active
+        if move.move_kind == "rack" and alpha < 1.0:
+            frames.add(frame)
+    return frames

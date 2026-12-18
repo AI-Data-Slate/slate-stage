@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import enum
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel as _BaseModel
 from pydantic import ConfigDict, Field, field_validator, model_validator
@@ -224,10 +224,25 @@ class CameraMove(BaseModel):
     t_start: float = Field(ge=0, description="Start time in seconds")
     t_end: float = Field(ge=0, description="End time in seconds")
 
+    move_kind: Literal["lerp", "orbit", "dolly_zoom", "path", "rack", "walk"] | None = Field(
+        default=None,
+        description="Trajectory kind; None/'lerp' interpolates between the two setups",
+    )
+    params: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Per-kind parameters (checked by slate_stage.validate)",
+    )
+
     @model_validator(mode="after")
     def check_duration(self) -> CameraMove:
         if self.t_end <= self.t_start:
             raise ValueError(f"Camera move '{self.id}': t_end must be > t_start")
+        return self
+
+    @model_validator(mode="after")
+    def check_params_have_kind(self) -> CameraMove:
+        if self.params and self.move_kind is None:
+            raise ValueError(f"Camera move '{self.id}': params require a move_kind")
         return self
 
 

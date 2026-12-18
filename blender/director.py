@@ -126,12 +126,15 @@ def keyframe_camera(cam, scene_model, frame_count: int, fps: int, start_s: float
         if getattr(cam, "data", None) is not None:
             camera_rig.key_optics(cam, frame)
     cuts: set[int] = set()
+    racks: set[int] = set()
     if getattr(scene_model, "setups", None):
+        from slate_stage.camera_program import rack_focus_frames
         from slate_stage.transitions import hard_cut_frames
 
-        cuts = hard_cut_frames(scene_model, start_s=start_s, frame_count=frame_count, fps=fps)
+        span = {"start_s": start_s, "frame_count": frame_count, "fps": fps}
+        racks, cuts = rack_focus_frames(scene_model, **span), hard_cut_frames(scene_model, **span)
     if getattr(cam, "data", None) is not None:
-        camera_rig.finish_optics(cam, cuts)
+        camera_rig.finish_optics(cam, cuts, racks)
     camera_rig.finish_camera_motion(cam, cuts)
 
 

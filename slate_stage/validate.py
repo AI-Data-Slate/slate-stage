@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -88,6 +89,11 @@ def validate_semantics(
             errors.append(
                 f"Camera move '{move.id}' references unknown target setup '{move.target_setup_id}'"
             )
+
+    move_errors = _camera_move_errors(scene)
+    if move_errors:
+        # Later checks sample the camera program; never feed it invalid params.
+        return [*errors, *move_errors]
 
     # Overlapping beats for the same actor
     by_actor: dict[str, list] = {}
@@ -221,6 +227,32 @@ def validate_semantics(
 
     errors.extend(check_screen_axis(scene, only_explicit=not strict_continuity))
 
+    return errors
+
+
+def _camera_move_errors(scene: Scene) -> list[str]:
+    """Fail-closed checks for named camera-move trajectories."""
+    from slate_stage import camera_moves
+    from slate_stage.camera_program import station_position
+
+    setups = {s.id: s for s in scene.setups}
+    errors: list[str] = []
+    for move in scene.camera_moves:
+        kind = move.move_kind or "lerp"
+        label = f"Camera move '{move.id}' ({kind})"
+        bad = [f"{label}: {e}" for e in camera_moves.param_errors(kind, move.params)]
+        errors.extend(bad)
+        if kind == "lerp" or bad:
+            continue
+        start = setups.get(move.setup_id)
+        if start is None:
+            continue
+        if kind == "rack" and start.camera_fstop <= 0:
+            errors.append(f"{label}: start setup '{start.id}' needs camera_fstop > 0")
+        if kind == "dolly_zoom":
+            pos, target = station_position(start), move.params["target"]
+            if math.dist(pos, tuple(target)) < 1e-6:
+                errors.append(f"{label}: start camera position coincides with target")
     return errors
 
 
