@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import NotRequired
 
 from slate_stage import budget
+from slate_stage.qa.png_integrity import verify_png_sequence
 from slate_stage.sets import mechanicus_screen_math
 from slate_stage.tools import dispatch
 from slate_stage.tools.fsutil import atomic_write_text
@@ -565,7 +566,9 @@ def _count_frames(d: Path) -> int:
     return len(list(d.glob("preview*.png"))) if d.is_dir() else 0
 
 
-def receipt_ok(final: Path, job: StageJob, digest: str | None = None) -> bool:
+def receipt_ok(
+    final: Path, job: StageJob, digest: str | None = None, size: tuple[int, int] | None = None
+) -> bool:
     try:
         rec = json.loads((final / RECEIPT).read_text())
     except (OSError, ValueError):
@@ -581,6 +584,7 @@ def receipt_ok(final: Path, job: StageJob, digest: str | None = None) -> bool:
         and rec.get("start") == dispatch.start_of(job)
         and (digest is None or rec["shot_digest"] == digest)
         and check_frames(final, job["frames"], frame_hashes=hashes) is None
+        and verify_png_sequence(final, job["frames"], size).ok  # fail closed on a corrupt PNG
     )
 
 
@@ -616,16 +620,21 @@ def promote(
     *,
     host: str = "",
     completed_at: str | None = None,
+    size: tuple[int, int] | None = None,
 ) -> None:
     """Stage -> final. The previous valid output is parked and restored if the swap fails."""
     problem = check_frames(stage, job["frames"], fresh_after)
     if problem:
         raise BuildError(f"shot_{job['shot']}: {problem}")
+    png = verify_png_sequence(stage, job["frames"], size)
+    if not png.ok:
+        raise BuildError(f"shot_{job['shot']}: PNG integrity: {png.first_error()}")
     frame_hashes = {p.name: _sha_file(p) for p in sorted(stage.glob("preview*.png"))}
     receipt = {
         "shot_id": job["shot"], "shot_digest": digest, "digest": digest,
         "frames": job["frames"], "start": dispatch.start_of(job), "frame_hashes": frame_hashes,
         "host": host, "completed_at": completed_at or datetime.now(UTC).isoformat(),
+        "qa_png": {"ok": True, "frames": png.frames, "width": png.width, "height": png.height},
     }  # fmt: skip
     atomic_write_text(stage / RECEIPT, json.dumps(receipt))  # tmp + os.replace, never a symlink
     final.parent.mkdir(parents=True, exist_ok=True)
@@ -713,7 +722,7 @@ def run_pool(
             return False
         try:
             d = shot_digests[job["shot"]] if shot_digests is not None else digest
-            promote(stage, repo / job["final_rel"], job, d, wall0, host=host)
+            promote(stage, repo / job["final_rel"], job, d, wall0, host=host, size=tuple(res))
         except BaseException as exc:  # noqa: BLE001
             note(
                 f"{tag}: {exc}"
@@ -988,7 +997,7 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
             recover_parked(repo / s["final_rel"])  # an interrupted swap never loses an output
         todo = [
             s for s in plan["shots"]
-            if not (args.resume and receipt_ok(repo / s["final_rel"], s, digests[s["shot"]]))
+            if not (args.resume and receipt_ok(repo / s["final_rel"], s, digests[s["shot"]], res))
         ]  # fmt: skip
         hosts = [h for h in targets if h != "colab"]
         if todo:
@@ -1011,7 +1020,7 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
         failed: set[int] = set()
         for s in todo:  # this run must have promoted the shot AND its output must verify
             if s["shot"] not in done or not receipt_ok(
-                repo / s["final_rel"], s, digests[s["shot"]]
+                repo / s["final_rel"], s, digests[s["shot"]], res
             ):
                 failed.add(s["shot"])
                 if not any(f"shot_{s['shot']}" in e for e in errors):
@@ -1019,7 +1028,7 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
         verified = sum(
             s["frames"]
             for s in plan["shots"]
-            if receipt_ok(repo / s["final_rel"], s, digests[s["shot"]])
+            if receipt_ok(repo / s["final_rel"], s, digests[s["shot"]], res)
         )
         if todo or not metrics_current(out, plan, verified):
             write_metrics(

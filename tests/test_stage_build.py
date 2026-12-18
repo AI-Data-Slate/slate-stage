@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from png_util import make_png
 
 from slate_stage.tools import stage_build as sb
 
@@ -25,10 +26,10 @@ def job(shot=1, frames=3, t=1.5, out="out/x") -> sb.StageJob:
     }
 
 
-def write_frames(d: Path, n: int) -> None:
+def write_frames(d: Path, n: int, size: tuple[int, int] = (2, 2)) -> None:
     d.mkdir(parents=True, exist_ok=True)
     for i in range(1, n + 1):
-        (d / f"preview{i:04d}.png").write_bytes(b"png")
+        (d / f"preview{i:04d}.png").write_bytes(make_png(*size, seed=i))
 
 
 def write_final(final: Path, j: sb.StageJob, digest: str = "") -> None:
@@ -56,8 +57,15 @@ def refresh_receipt(final: Path, j: sb.StageJob, digest: str = "") -> None:
 class Pool:
     """Fake media-run: parses the render job out of argv and writes frames into the repo."""
 
-    def __init__(self, repo: Path, fail: set[int] = frozenset(), short: set[int] = frozenset()):
+    def __init__(
+        self,
+        repo: Path,
+        fail: frozenset[int] | set[int] = frozenset(),
+        short: frozenset[int] | set[int] = frozenset(),
+        corrupt: frozenset[int] | set[int] = frozenset(),
+    ):
         self.repo, self.fail, self.short = repo, set(fail), set(short)
+        self.corrupt = set(corrupt)
         self.calls, self.sites = [], []
 
     def __call__(self, argv, **kw):
@@ -69,10 +77,17 @@ class Pool:
         rel = argv[argv.index("--pull") + 1]
         shot = int(rel.rsplit("_", 1)[1])
         frames = int(argv[argv.index("--frames") + 1])
+        w, h = (int(v) for v in argv[argv.index("--resolution") + 1].split("x"))
         if shot in self.fail:
-            write_frames(self.repo / rel, 1)  # half a render left behind
+            write_frames(self.repo / rel, 1, (w, h))  # half a render left behind
             return SimpleNamespace(returncode=3)
-        write_frames(self.repo / rel, frames - 1 if shot in self.short else frames)
+        n = frames - 1 if shot in self.short else frames
+        write_frames(self.repo / rel, n, (w, h))
+        if shot in self.corrupt:  # one flipped byte in the middle of the last frame's data
+            p = self.repo / rel / f"preview{n:04d}.png"
+            raw = bytearray(p.read_bytes())
+            raw[-20] ^= 0xFF
+            p.write_bytes(bytes(raw))
         assert target in sb.HOSTS
         return SimpleNamespace(returncode=0)
 
@@ -172,7 +187,7 @@ def test_failed_shot_recovery_preserves_prior_valid_output(tmp_path):
     j = job(1, 3)
     final = tmp_path / j["final_rel"]
     write_final(final, j)
-    (final / "preview0001.png").write_bytes(b"GOOD")
+    (final / "preview0001.png").write_bytes(make_png(2, 2, seed=99))
     refresh_receipt(final, j)
     before = {p.name: p.read_bytes() for p in final.iterdir()}
 

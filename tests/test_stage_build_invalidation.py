@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from png_util import make_png
 
 from slate_stage.tools import import_long_manifest as imp
 from slate_stage.tools import stage_build as sb
@@ -198,7 +199,8 @@ def test_receipt_roundtrip_detects_digest_and_frame_tamper(tmp_path):
     job = _job(2, 2.0)
     stage, final = tmp_path / "stage", tmp_path / "final"
     for i in (1, 2):
-        _png(stage / f"preview{i:04d}.png", str(i))
+        (stage / f"preview{i:04d}.png").parent.mkdir(parents=True, exist_ok=True)
+        (stage / f"preview{i:04d}.png").write_bytes(make_png(seed=i))
     sb.promote(stage, final, job, "digest-a", host="mbp")
     rec = json.loads((final / sb.RECEIPT).read_text())
     assert rec["shot_digest"] == "digest-a"
@@ -212,7 +214,8 @@ def test_receipt_roundtrip_detects_digest_and_frame_tamper(tmp_path):
 def test_legacy_receipt_without_shot_digest_is_rebuilt(tmp_path):
     job = _job()
     final = tmp_path / "final"
-    _png(final / "preview0001.png", "1")
+    (final).mkdir(parents=True, exist_ok=True)
+    (final / "preview0001.png").write_bytes(make_png(seed=1))
     (final / sb.RECEIPT).write_text(
         json.dumps({"frames": 1, "start": sb.dispatch.start_of(job), "digest": "d"})
     )
