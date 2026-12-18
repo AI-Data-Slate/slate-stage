@@ -91,7 +91,7 @@ def test_camera_presets_and_shape():
     assert set(msm.CAMERA_PRESETS) == {"front", "three_quarter", "dialogue", "dual"}
     for name in msm.CAMERA_PRESETS:
         cam = msm.camera_for(name)
-        assert set(cam) == {"preset", "position", "target", "lens_mm", "sensor_mm"}
+        assert set(cam) == {"preset", "position", "target", "rotation", "lens_mm", "sensor_mm"}
         assert cam["preset"] == name and cam["sensor_mm"] == 36.0
         assert len(cam["position"]) == 3 and len(cam["target"]) == 3
         assert cam["position"][1] < cam["target"][1]  # looks towards +Y at a -Y facing screen
@@ -281,3 +281,47 @@ def test_repo_files_carry_no_private_paths(builder):
     for path in (Path(builder.__file__), Path(msm.__file__)):
         text = path.read_text()
         assert "/home/" not in text and "lab/artifacts" not in text
+
+
+# ---------------------------------------------------------------------------
+# Camera rotation (matches blender/camera_rig.py ``to_track_quat("-Z", "Y")`` XYZ degrees)
+# ---------------------------------------------------------------------------
+
+
+def test_level_aim_along_plus_y_is_90_0_0():
+    assert msm.camera_rotation_deg((0.0, -5.0, 0.0), (0.0, 0.0, 0.0)) == (90.0, 0.0, 0.0)
+    assert msm.camera_for("front")["rotation"] == (90.0, 0.0, 0.0)
+
+
+def test_rotation_elevation_adds_to_x_and_yaw_turns_about_z():
+    up = msm.camera_rotation_deg((0.0, 0.0, 0.0), (0.0, 1.0, 1.0))
+    assert up == pytest.approx((135.0, 0.0, 0.0))
+    right = msm.camera_rotation_deg((0.0, 0.0, 0.0), (1.0, 1.0, 0.0))
+    assert right == pytest.approx((90.0, 0.0, -45.0))
+
+
+def _look_dir(rotation):
+    """Camera -Z axis in world space for XYZ Euler degrees (R = Rz @ Ry @ Rx)."""
+    rx, ry, rz = (math.radians(d) for d in rotation)
+    x, y, z = 0.0, 0.0, -1.0
+    y, z = y * math.cos(rx) - z * math.sin(rx), y * math.sin(rx) + z * math.cos(rx)
+    x, z = x * math.cos(ry) + z * math.sin(ry), -x * math.sin(ry) + z * math.cos(ry)
+    x, y = x * math.cos(rz) - y * math.sin(rz), x * math.sin(rz) + y * math.cos(rz)
+    return x, y, z
+
+
+@pytest.mark.parametrize("name", sorted(msm.CAMERA_PRESETS))
+def test_every_preset_rotation_aims_at_its_target(name):
+    cam = msm.camera_for(name)
+    d = [t - p for p, t in zip(cam["position"], cam["target"], strict=True)]
+    n = math.sqrt(sum(c * c for c in d))
+    assert _look_dir(cam["rotation"]) == pytest.approx([c / n for c in d], abs=1e-9)
+    assert len(cam["rotation"]) == 3 and cam["rotation"][1] == 0.0
+
+
+@pytest.mark.parametrize("target", [(0.0, 0.0, 0.0), (0.0, -1.0, 5.0)])
+def test_rotation_rejects_coincident_or_vertical_aim(target):
+    with pytest.raises(ValueError):
+        msm.camera_rotation_deg((0.0, -1.0, 0.0), target) if target[1] == -1.0 else (
+            msm.camera_rotation_deg(target, target)
+        )

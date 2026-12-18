@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import NotRequired
 
 from slate_stage import budget
+from slate_stage.sets import mechanicus_screen_math
 from slate_stage.tools import dispatch
 from slate_stage.tools.fsutil import atomic_write_text
 
@@ -59,21 +60,24 @@ SYNC_FILES = [
 RECEIPT = ".receipt.json"
 BLENDER_VERSION_PIN = "5.3"  # recorded in every shot digest; never probes a local Blender
 ABSENT = "<absent>"
+# Same names as ``blender/sets/registry.PROCEDURAL_SETS`` (that module imports bpy-side code).
+PROCEDURAL_SETS = frozenset(mechanicus_screen_math.SET_REF_VARIANTS)
 # Production renderer / rig / set / perform / layout sources a shot render executes. QA-only
 # modules (perform_continuity, measure_monocle) are deliberately not listed.
 RENDERER_FILES = sorted([
     *(f"blender/{n}.py" for n in ("camera_rig", "director", "ops_perform", "profiles", "staging")),
     *(f"blender/rigs/{n}.py" for n in ("__init__", "cards", "ferrum", "nine", "poses", "registry")),
     *(f"blender/sets/{n}.py" for n in (
-        "__init__", "atmosphere", "crt_glass", "post", "primus", "registry", "reliquary",
-        "reliquary_portrait",
+        "__init__", "atmosphere", "crt_glass", "mechanicus_screen", "post", "primus", "registry",
+        "reliquary", "reliquary_portrait",
     )),
     *(f"slate_stage/perform/{n}.py" for n in ("actors", "channels", "curves")),
     *(f"slate_stage/rigs/{n}.py" for n in (
         "ferrum_layout", "jaw_cut", "manifest", "nine_layout", "paths", "pose_specs", "poses",
     )),
     *(f"slate_stage/sets/{n}.py" for n in (
-        "atmosphere_math", "look_math", "manifest", "primus_hud", "primus_math", "reliquary_math",
+        "atmosphere_math", "look_math", "manifest", "mechanicus_screen_math", "primus_hud",
+        "primus_math", "reliquary_math",
     )),
     "slate_stage/camera_program.py",
     "slate_stage/transitions.py",
@@ -425,6 +429,8 @@ def _glass_entry(repo: Path, setup, strict: bool) -> list:
         return ["glass", path.relative_to(repo).as_posix(), sha, setup.glass_sha256 or ""]
     if strict:
         raise BuildError(f"setup {setup.id}: --strict-assets needs an explicit glass_ref", 2)
+    if setup.set_ref in PROCEDURAL_SETS:
+        return ["glass-fallback", "procedural-standby", setup.set_ref]
     still = "assets/sets/primus_math_v1/glass/standby.png"
     if setup.set_ref != "primus_math_v1":
         still = "assets/sets/reliquary_v1/glass/pict-display.png"
@@ -492,7 +498,8 @@ def shot_digest(
     else:
         files.append(["performance", perf.relative_to(repo).as_posix(), ABSENT])
     rels = [f"assets/rigs/{c.rig_ref}/manifest.yaml" for c in scene.cast]
-    rels.append(f"assets/sets/{setup.set_ref}/manifest.yaml")
+    if setup.set_ref not in PROCEDURAL_SETS:  # procedural sets have no staged-art manifest
+        rels.append(f"assets/sets/{setup.set_ref}/manifest.yaml")
     rels += RENDERER_FILES
     files += [
         ["file", *_tracked(repo, r, strict_assets, "render input")] for r in sorted(set(rels))

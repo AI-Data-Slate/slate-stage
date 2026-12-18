@@ -1,0 +1,252 @@
+"""Mechanicus screen sets wired through stage_build, the manifest importer and the director."""
+
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from slate_stage.tools import import_long_manifest as imp
+from slate_stage.tools import stage_build as sb
+from slate_stage.validate import load_scene, validate_semantics
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "blender"))
+from sets import registry  # noqa: E402
+
+FIXTURE = ROOT / "tests/fixtures/long_manifest/synthetic_ep_manifest.json"
+SCENE = "scene_01"
+PROC = ("mechanicus_screen_v1", "mechanicus_screen_compact_v1")
+RASTER = ("reliquary_v1", "primus_math_v1")  # portrait has no manifest of its own
+RES = (320, 180)
+
+
+# --- stage_build ---------------------------------------------------------------------------
+
+
+def _png(p: Path, tag: str = "x") -> Path:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"\x89PNG\r\n\x1a\nsynthetic:" + tag.encode())
+    return p
+
+
+def _repo(tmp_path: Path, set_ref: str, *, glass: bool = True):
+    repo = tmp_path / "repo"
+    for rel in [
+        *sb.RENDERER_FILES,
+        "assets/rigs/skull_mk3/manifest.yaml",
+        "assets/rigs/adept_v3/manifest.yaml",
+        *([f"assets/sets/{set_ref}/manifest.yaml"] if set_ref not in PROC else []),
+    ]:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, repo / rel)
+    _png(repo / "work/glass.png")
+    sample = yaml.safe_load((ROOT / "scenes/sample.yaml").read_text())
+    for s in sample["setups"]:
+        s["set_ref"] = set_ref
+        if glass:
+            s["glass_ref"] = "work/glass.png"
+    scenes = repo / "scenes"
+    (scenes / "audio").mkdir(parents=True)
+    (scenes / "audio/cues.json").write_text((ROOT / "scenes/audio/cues.json").read_text())
+    (scenes / "audio/performance.json").write_text("{}")
+    sf = scenes / "s.yaml"
+    sf.write_text(yaml.safe_dump(sample, sort_keys=False))
+    scene, errors = load_scene(sf)
+    assert scene is not None and not errors, errors
+    return repo, sf, scene
+
+
+def _digest(repo, sf, scene, *, strict=True):
+    shot = sb.plan_shots(scene, "work/out", "run")[0]
+    return sb.shot_digest(repo, sf, scene, shot, "show", RES, strict_assets=strict)
+
+
+def test_renderer_files_track_the_mechanicus_builder_and_math():
+    for rel in ("blender/sets/mechanicus_screen.py", "slate_stage/sets/mechanicus_screen_math.py"):
+        assert rel in sb.RENDERER_FILES and (ROOT / rel).is_file()
+
+
+@pytest.mark.parametrize("set_ref", PROC)
+def test_strict_digest_succeeds_for_procedural_sets_without_a_manifest(tmp_path, set_ref):
+    repo, sf, scene = _repo(tmp_path, set_ref)
+    assert not (repo / "assets/sets" / set_ref / "manifest.yaml").exists()
+    assert len(_digest(repo, sf, scene)) == 64
+
+
+@pytest.mark.parametrize("set_ref", RASTER)
+def test_raster_sets_still_hash_their_manifest(tmp_path, set_ref):
+    repo, sf, scene = _repo(tmp_path, set_ref)
+    a = _digest(repo, sf, scene)
+    man = repo / "assets/sets" / set_ref / "manifest.yaml"
+    man.write_text(man.read_text() + "\n# edit\n")
+    assert _digest(repo, sf, scene) != a
+    man.unlink()
+    with pytest.raises(sb.BuildError, match="missing"):
+        _digest(repo, sf, scene)
+
+
+@pytest.mark.parametrize("rel", ["blender/sets/mechanicus_screen.py",
+                                 "slate_stage/sets/mechanicus_screen_math.py"])
+def test_editing_the_builder_or_math_changes_the_digest(tmp_path, rel):
+    repo, sf, scene = _repo(tmp_path, "mechanicus_screen_v1")
+    a = _digest(repo, sf, scene)
+    p = repo / rel
+    p.write_text(p.read_text() + "\n# edit\n")
+    assert _digest(repo, sf, scene) != a
+
+
+@pytest.mark.parametrize("set_ref", PROC)
+def test_missing_glass_ref_is_a_procedural_marker_unless_strict(tmp_path, set_ref):
+    repo, sf, scene = _repo(tmp_path, set_ref, glass=False)
+    setup = scene.setups[0]
+    entry = sb._glass_entry(repo, setup, False)
+    assert entry == ["glass-fallback", "procedural-standby", set_ref]
+    assert "reliquary_v1" not in json.dumps(entry)
+    assert len(_digest(repo, sf, scene, strict=False)) == 64
+    with pytest.raises(sb.BuildError, match="glass_ref"):
+        _digest(repo, sf, scene, strict=True)
+
+
+def test_raster_glass_fallback_is_unchanged(tmp_path):
+    setup = SimpleNamespace(id="s", glass_ref=None, glass_sha256=None, set_ref="reliquary_v1")
+    entry = sb._glass_entry(tmp_path, setup, False)
+    assert entry[:2] == ["glass-fallback", "assets/sets/reliquary_v1/glass/pict-display.png"]
+
+
+# --- import_long_manifest ------------------------------------------------------------------
+
+
+@pytest.fixture
+def manifest() -> dict:
+    return json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+
+def _reseal(m: dict) -> dict:
+    for w in m["windows"]:
+        if w["glass_spec"]:
+            w["glass_spec"]["spec_sha256"] = imp.spec_digest(w["glass_spec"])
+    m["manifest_sha256"] = imp.manifest_digest(m)
+    return m
+
+
+def _build(m, **kw):
+    return imp.build_scene_model(m, SCENE, allow_placeholder_glass=True, **kw)
+
+
+def test_default_import_is_unchanged(manifest):
+    base = _build(manifest)
+    assert _build(manifest, view_screen_set=None).model_dump() == base.model_dump()
+    assert {s.set_ref for s in base.setups} == {"reliquary_v1"}
+    assert all(set(s.cast_marks) == {"nine", "ferrum"} for s in base.setups)
+
+
+@pytest.mark.parametrize("set_ref", PROC)
+def test_view_screen_set_routes_cog_feed_with_glass(manifest, set_ref):
+    scene = _build(manifest, view_screen_set=set_ref)
+    by_cam = {s.id.split("_")[0] + "_" + s.id.split("_")[1]: s for s in scene.setups}
+    feed = by_cam["cog_feed"]
+    assert feed.set_ref == set_ref and feed.cast_marks == {}
+    cam = imp.msm.camera_for("front")
+    assert feed.camera_pos == cam["position"] and feed.camera_rotation == cam["rotation"]
+    assert feed.camera_lens_mm == cam["lens_mm"] and feed.camera_shift == (0.0, 0.0)
+    assert feed.camera_rotation == (90.0, 0.0, 0.0)
+    assert by_cam["cog_wide"].set_ref == "reliquary_v1" and by_cam["cog_wide"].cast_marks
+    assert by_cam["cog_close"].set_ref == "reliquary_v1"
+
+
+def test_distinct_set_and_preset_get_distinct_deterministic_ids(manifest):
+    ids = {
+        sr: [s.id for s in _build(manifest, view_screen_set=sr).setups]
+        for sr in (None, *PROC)
+    }
+    assert ids[None] != ids[PROC[0]] != ids[PROC[1]]
+    assert len({i for v in ids.values() for i in v if i.startswith("cog_feed")}) == 3
+    assert ids[PROC[0]] == [s.id for s in _build(manifest, view_screen_set=PROC[0]).setups]
+
+
+def test_per_window_set_ref_and_preset(manifest):
+    feed = next(w for w in manifest["windows"] if w["camera"] == "cog_feed")
+    feed["set_ref"], feed["screen_preset"] = PROC[1], "dialogue"
+    _reseal(manifest)
+    scene = _build(manifest)
+    s = next(s for s in scene.setups if s.set_ref == PROC[1])
+    assert s.camera_lens_mm == imp.msm.camera_for("dialogue")["lens_mm"]
+    # a different preset on another window makes a distinct setup
+    other = copy.deepcopy(manifest)
+    next(w for w in other["windows"] if w["camera"] == "cog_feed")["screen_preset"] = "dual"
+    assert {x.id for x in _build(_reseal(other)).setups} != {x.id for x in scene.setups}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("set_ref", "nope_v1"), ("screen_preset", "selfie"), ("set_ref", 3)],
+)
+def test_unknown_window_set_or_preset_fails_closed(manifest, key, value):
+    feed = next(w for w in manifest["windows"] if w["camera"] == "cog_feed")
+    feed["set_ref"] = PROC[0]
+    feed[key] = value
+    with pytest.raises(imp.ImportErr):
+        _build(_reseal(manifest))
+
+
+def test_preset_without_a_mechanicus_set_fails_closed(manifest):
+    feed = next(w for w in manifest["windows"] if w["camera"] == "cog_feed")
+    feed["screen_preset"] = "front"
+    with pytest.raises(imp.ImportErr, match="screen_preset"):
+        _build(_reseal(manifest))
+
+
+def test_unknown_view_screen_set_fails_closed(manifest):
+    with pytest.raises(imp.ImportErr, match="view_screen_set"):
+        _build(manifest, view_screen_set="reliquary_v1")
+
+
+def test_schema_accepts_window_set_ref(manifest):
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads((ROOT / "schema/long_manifest.schema.json").read_text())
+    next(w for w in manifest["windows"] if w["camera"] == "cog_feed").update(
+        set_ref=PROC[0], screen_preset="front"
+    )
+    jsonschema.validate(manifest, schema)
+
+
+def test_cli_flag_writes_a_valid_scene(manifest, tmp_path):
+    m = tmp_path / "m.json"
+    m.write_text(json.dumps(manifest))
+    out = tmp_path / "o"
+    argv = ["--manifest", str(m), "--scene-id", SCENE, "--out-scene", str(out / "scene.yaml"),
+            "--out-cues", str(out / "cues.json"), "--allow-placeholder-glass"]
+    assert imp.main([*argv, "--view-screen-set", PROC[0]]) == 0
+    scene, errors = load_scene(out / "scene.yaml")
+    assert scene is not None and not errors
+    assert not validate_semantics(scene, out / "scene.yaml")
+    assert any(s.set_ref == PROC[0] for s in scene.setups)
+    assert imp.main([*argv, "--view-screen-set", "bogus"]) == 2
+
+
+# --- director helper -----------------------------------------------------------------------
+
+
+def _setup(set_ref, marks):
+    return SimpleNamespace(set_ref=set_ref, cast_marks=marks)
+
+
+def test_should_hide_cast():
+    assert registry.should_hide_cast(_setup(PROC[0], {}))
+    assert registry.should_hide_cast(_setup(PROC[1], {}))
+    assert not registry.should_hide_cast(_setup(PROC[0], {"nine": object()}))
+    assert not registry.should_hide_cast(_setup("reliquary_v1", {}))
+    assert not registry.should_hide_cast(None)
+
+
+def test_director_hides_cast_via_the_helper_within_budget():
+    text = (ROOT / "blender/director.py").read_text()
+    assert "args.hide_cast or should_hide_cast(setup0)" in text
+    assert len(text.splitlines()) <= 400

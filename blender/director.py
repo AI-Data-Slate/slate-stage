@@ -310,7 +310,7 @@ def main():
     # Cards per actor: marks of the setup active at --start place and scale them;
     # placeholders require explicit fixture opt-in. Host lights are linked per actor.
     import staging
-    from sets.registry import build_set, hide_cast
+    from sets.registry import build_set, hide_cast, should_hide_cast
 
     from slate_stage.camera_program import active_setup
 
@@ -366,7 +366,7 @@ def main():
     if args.resolution:
         w, h = args.resolution.lower().split("x")
         resolution = (int(w), int(h))
-    if args.hide_cast:
+    if args.hide_cast or should_hide_cast(setup0):
         hide_cast(actor_objects, bpy.data.objects)
     render_frames(out_dir, args.frames, scene.meta.fps, args.fast, resolution, args.profile)
 

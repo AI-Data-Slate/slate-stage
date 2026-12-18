@@ -114,6 +114,11 @@ def build_set(scene_model, setup, repo_root, profile, opts):
     return root
 
 
+def should_hide_cast(setup) -> bool:
+    """A standalone procedural view-screen setup (no cast marks) never shows the host cards."""
+    return setup is not None and setup.set_ref in PROCEDURAL_SETS and not setup.cast_marks
+
+
 def hide_cast(actor_objects, objects_by_name) -> None:
     """Set ``hide_render`` on every actor root, its children and its placeholder label."""
     for actor_id, root in actor_objects.items():
