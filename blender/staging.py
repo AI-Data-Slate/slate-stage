@@ -30,7 +30,9 @@ def _build_actor(*args, **kwargs):
     return build_actor(*args, **kwargs)
 
 
-def build_stage_actors(scene, setup, repo_root, placeholder_fn, art_root=None) -> dict:
+def build_stage_actors(
+    scene, setup, repo_root, placeholder_fn, art_root=None, *, allow_placeholder_rigs: bool = False
+) -> dict:
     """Build every cast member; returns ``{actor_id: root_object}``."""
     marks = getattr(setup, "cast_marks", None) or {}
     out: dict[str, object] = {}
@@ -45,7 +47,10 @@ def build_stage_actors(scene, setup, repo_root, placeholder_fn, art_root=None) -
             (0.0, 0.0, 0.0) if mark is not None else (x, 0.0, 0.0),
             variant=variant,
             art_root=art_root,
+            allow_placeholder_rigs=allow_placeholder_rigs,
         )
+        if card is None and not allow_placeholder_rigs:
+            raise RuntimeError(f"actor {actor.id}: {actor.rig_ref} returned no root")
         if card is not None:
             if mark is not None:
                 # Mark scale/position override the rig's default lift (no double lift).

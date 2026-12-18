@@ -83,7 +83,7 @@ def jaw_cut_masks(image: Image.Image, cut: dict) -> tuple[Image.Image, Image.Ima
     kp, fp = keep.load(), fill.load()
     for x in range(x0, x1):
         inx = _smooth((x - x0) / soft) * _smooth((x1 - x) / soft)
-        inx_fill = _smooth((x - x0 - soft) / soft) * _smooth((x1 - soft - x) / soft)
+        inx_fill = _smooth((x - x0 - soft) / soft)
         line = seam[x]
         # Everything above the seam in these columns is fixed: paint left in
         # the moving card above the teeth would slide down over them (a tan
@@ -94,7 +94,9 @@ def jaw_cut_masks(image: Image.Image, cut: dict) -> tuple[Image.Image, Image.Ima
             kp[x, y] = round(255 * inx * above)
             # Dark all the way to the top of the band: an opening as tall as
             # ``up`` must show only mouth, never raw skull paint.
-            fp[x, y] = round(255 * inx_fill * above * _smooth((1.02 - v) / 0.04))
+            # Widen the right feather toward the exposed upper corner only.
+            right = _smooth((x1 - soft - x) / (soft * (1 + _smooth(v))))
+            fp[x, y] = round(255 * inx_fill * right * above * _smooth((1.02 - v) / 0.04))
     return keep, fill
 
 

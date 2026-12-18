@@ -55,7 +55,8 @@ GRILLE_AMBER = (255, 130, 20)
 GRILLE_EMISSION_GAIN = 8.0
 # The bottom-up fill is revealed in registered horizontal bands: the amber mask
 # stays fixed on the real slat gaps while bands switch on from the bottom slat.
-GRILLE_BANDS = 10
+GRILLE_BANDS = 4
+GRILLE_CHANNELS = tuple(f"grille_b{i}" for i in range(GRILLE_BANDS))
 # Opt-in show calibrations (experiment, never a default). ``ep09_show`` is the
 # Trial-B grille look: a darker linear emission colour tames the peak arch and
 # spill, and the registered band fill runs ``min(1, fill_gain * value)`` so a
@@ -348,6 +349,7 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
         (pivots["body"][1] - 50.0) / 100.0 * height_m
         + arm.data.bones["body"].length
     )
+    grille_png = _grille_layer(png, rig)
     pieces = []
     for card in layout.cards:
         if card.name == "grille":
@@ -363,7 +365,7 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
             card_png = _lens_layer(png, rig, card.name)
             pivot = layout.pivots['monocle_iris']
         elif card.name == "grille":
-            card_png = _grille_layer(png, rig)
+            card_png = grille_png
         elif card.name == "body":
             card_png = body_png
         elif card.name in _BODY_KNOCKOUT_CARDS:
@@ -380,7 +382,7 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
             uv_crop=piece_crop,
         )
         if obj is None:
-            continue
+            raise RuntimeError(f"could not build Ferrum card {piece_name}")
         # Bone parenting supplies the bone transform; cancel the bone's rest
         # matrix so the authored XZ mesh stays upright at rest. Without this
         # the bone's local +Y (world +Z) maps mesh local Z into depth and the
@@ -418,6 +420,8 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
             obj["ferrum_emission_channel"] = card.channel
             overlay_names.append(obj.name)
             if band is not None:
+                _configure_well(obj, band)
+                obj["slate_channel"] = GRILLE_CHANNELS[band]
                 obj["ferrum_grille_band"] = band
                 rest = CHANNEL_SPECS["ferrum"]["grille"]["rest"]
                 obj.scale = (1.0, 1.0, _band_scale(band, rest))
@@ -428,6 +432,9 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
             if card.channel == "grille":
                 for material in obj.data.materials:
                     if material and material.use_nodes:
+                        # Keep Cycles from sampling the wells as mesh lights.
+                        if hasattr(material, "cycles"):
+                            material.cycles.emission_sampling = "NONE"
                         principled = material.node_tree.nodes.get("Principled BSDF")
                         if principled and "Emission Color" in principled.inputs:
                             principled.inputs["Emission Color"].default_value = (
@@ -438,6 +445,14 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     # Scope overlay collection to this actor's root, not all of bpy.data.
     root["ferrum_overlay_names"] = overlay_names
     return root
+
+
+def _configure_well(obj, band: int) -> None:
+    """Separate adjacent wells in depth and exclude them from scene lighting."""
+    obj.location.y = _CARD_DEPTH_Y["grille"] - band * 0.0004
+    obj.visible_camera = True
+    obj.visible_diffuse = obj.visible_glossy = obj.visible_transmission = False
+    obj.visible_volume_scatter = obj.visible_shadow = False
 
 
 def _grille_bands(card, rig):
@@ -644,11 +659,21 @@ def _apply_interpolation(root) -> None:
                 _set_interpolation(curve, "CONSTANT")
 
 
+def _overlay_channel(obj, explicit) -> str | None:
+    channel = obj.get("ferrum_emission_channel")
+    if channel == "grille":
+        band = obj.get("ferrum_grille_band")
+        if band is not None and f"grille_b{band}" in explicit:
+            return f"grille_b{band}"
+    return channel
+
+
 def _key_emission(
     root,
     channel: str,
     keyed_frames: list[tuple[int, float]],
     calibration: dict | None = None,
+    explicit: frozenset[str] = frozenset(),
 ) -> None:
     """Key Principled emission strength on this actor's overlay materials.
 
@@ -663,7 +688,7 @@ def _key_emission(
     objects = _bpy_objects()
     for name in names:
         obj = objects.get(name)
-        if obj is None or obj.get("ferrum_emission_channel") != channel:
+        if obj is None or _overlay_channel(obj, explicit) != channel:
             continue
         for material in obj.data.materials:
             principled = None
@@ -675,7 +700,7 @@ def _key_emission(
             if socket is None:
                 continue
             gain = GRILLE_EMISSION_GAIN
-            if channel == "grille":
+            if channel == "grille" or channel in explicit:
                 # Always set the colour so opting out of a prior calibrated bake
                 # restores the default instead of leaving the old tint behind.
                 colour = principled.inputs.get("Emission Color")
@@ -688,7 +713,7 @@ def _key_emission(
             for frame, value in keyed_frames:
                 if channel == "monocle_lid":
                     socket.default_value = 0.3
-                elif channel == "grille":
+                elif channel == "grille" or channel in explicit:
                     socket.default_value = value * gain
                 else:
                     socket.default_value = value
@@ -717,6 +742,7 @@ def _key_overlay_scale(
     channel: str,
     keyed_frames: list[tuple[int, float]],
     calibration: dict | None = None,
+    explicit: frozenset[str] = frozenset(),
 ) -> None:
     """Key the overlay card's scale (a GLB-exportable facial performance channel).
 
@@ -729,11 +755,14 @@ def _key_overlay_scale(
     objects = _bpy_objects()
     for name in names:
         obj = objects.get(name)
-        if obj is None or obj.get("ferrum_emission_channel") != channel:
+        if obj is None or _overlay_channel(obj, explicit) != channel:
             continue
         band = obj.get("ferrum_grille_band") if channel == "grille" else None
         for frame, value in keyed_frames:
-            if band is not None:
+            if channel in explicit:
+                # A well controls intensity, not the height of the whole stack.
+                scale = (1.0, 1.0, 1.0 if value > 0 else 1e-4)
+            elif band is not None:
                 fill = _calibrated_fill(value, calibration)
                 scale = (1.0, 1.0, _band_scale(band, fill))
             elif channel == "grille":
@@ -775,6 +804,9 @@ def bake(
     except AttributeError:  # root without .get(): default semantics
         calibration = resolve_grille_calibration(grille_calibration, {})
 
+    # Route both socket and scale keys to the same wells. An explicit curve
+    # replaces (rather than competes with) the legacy fill on that well only.
+    explicit = frozenset(ch for ch in GRILLE_CHANNELS if plan.get(ch))
     # Each channel is a step curve: sample-and-hold from its documented rest.
     for channel in CHANNELS:
         keys = plan.get(channel, [])
@@ -818,9 +850,9 @@ def bake(
                 data_path=f'["{_PROP_PREFIX}{channel}"]', frame=frame
             )
         root[f"{_PROP_PREFIX}{channel}"] = final
-        if channel in ("grille", "monocle_iris", "monocle_lid"):
-            _key_emission(root, channel, keyed_frames, calibration)
-            _key_overlay_scale(root, channel, keyed_frames, calibration)
+        if channel in ("grille", "monocle_iris", "monocle_lid") or channel in explicit:
+            _key_emission(root, channel, keyed_frames, calibration, explicit)
+            _key_overlay_scale(root, channel, keyed_frames, calibration, explicit)
 
     # head_lift is a speech channel: word onsets lift the head and shorten
     # the visible hem. Both must reach bones, not just an orphan property.

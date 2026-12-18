@@ -55,6 +55,12 @@ CHANNEL_SPECS: dict[str, dict[str, dict]] = {
     },
     "ferrum": {
         "grille": {"unit": "0..1 fill", "rest": 0.0, "min": 0.0, "max": 1.0, "speech": True},
+        **{
+            f"grille_b{i}": {
+                "unit": "0..1 strength", "rest": 0.0, "min": 0.0, "max": 1.0, "speech": True
+            }
+            for i in range(4)
+        },
         "head_lift": {"unit": "0..1 lift", "rest": 0.0, "min": 0.0, "max": 1.0, "speech": True},
         "staff_tip": {
             "unit": "degrees",

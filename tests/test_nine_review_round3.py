@@ -4,7 +4,7 @@
 2. Clip lines jaw_front / jaw_under are honoured on the moving jaw card.
 3. Layout retains clip sides so the mask code can consume them.
 4. Jaw card is bone-parented to the armature (exportable skeleton binding).
-5. Optic drives an exportable object-scale channel (GLB-visible animation).
+5. Legacy optic keys leave the painted lights steady.
 6. build() uses the declared R045 PNG variant, not the first manifest file.
 """
 
@@ -107,12 +107,29 @@ def test_build_binds_jaw_card_to_jaw_bone():
     assert 'modifiers.new(name="NineJawSkin", type="ARMATURE")' in text
 
 
-def test_bake_keys_exportable_optic_scale_channel():
-    """Material sockets do not survive GLB; optic must key object scale."""
+def test_bake_leaves_painted_lights_alone(monkeypatch):
+    from types import SimpleNamespace
+
     from rigs import nine
 
-    source = Path(nine.__file__).read_text(encoding="utf-8")
-    assert 'data_path="scale"' in source
+    class Root(dict):
+        location = SimpleNamespace(z=0)
+        rotation_euler = SimpleNamespace(y=0)
+        scale = (1, 1, 1)
+        animation_data = None
+
+        def keyframe_insert(self, **kwargs):
+            pass
+
+    root = Root()
+    light = SimpleNamespace(parent=root, get=lambda key: "optic", scale=(1, 1, 1))
+    keys = []
+    light.keyframe_insert = lambda **kw: keys.append(kw)
+    light.data = SimpleNamespace(materials=[SimpleNamespace(node_tree=SimpleNamespace(nodes=[]))])
+    monkeypatch.setattr(nine, "HAS_BPY", True)
+    monkeypatch.setattr(nine, "bpy", SimpleNamespace(data=SimpleNamespace(objects={"eye": light})))
+    nine.bake(root, {"optic": [(0, 0), (1, 1)]}, 0)
+    assert not keys
 
 
 def test_build_uses_declared_r045_variant(monkeypatch):

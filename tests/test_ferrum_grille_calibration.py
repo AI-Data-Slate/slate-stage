@@ -97,11 +97,54 @@ def test_root_property_opts_in_and_kwarg_wins():
     assert ferrum.resolve_grille_calibration("", {"ferrum_grille_calibration": "ep09_show"}) is None
 
 
+def test_independent_wells_override_legacy_fill_per_band(monkeypatch):
+    from rigs import ferrum
+
+    root, bands = _band_root(monkeypatch, ferrum)
+    sockets = []
+    for band in bands.values():
+        overlay, socket = _overlay(band.name, "grille")
+        band.data = overlay.data
+        sockets.append(socket)
+    drive = [0, 0.6, 1, 0.1]
+    plan = {f"grille_b{i}": [(12, value)] for i, value in enumerate(drive)}
+    assert plan.keys() <= set(ferrum.CHANNELS)
+    ferrum.bake(root, {"grille": [(12, 1)], **plan}, 12)
+    assert _shown(bands) == [1, 2, 3]
+    assert [s.keyed for s in sockets] == [[(1, v * ferrum.GRILLE_EMISSION_GAIN)] for v in drive]
+    ferrum.bake(root, {"grille": [(12, 0.46)]}, 12)
+    assert _shown(bands) == [0, 1]
+    assert all(s.keyed[-1] == (1, 0.46 * ferrum.GRILLE_EMISSION_GAIN) for s in sockets)
+
+
+def test_wells_have_separate_depth_and_only_camera_visibility():
+    from types import SimpleNamespace
+
+    from rigs import ferrum
+
+    wells = [SimpleNamespace(location=SimpleNamespace(y=0)) for _ in range(4)]
+    for i, well in enumerate(wells):
+        ferrum._configure_well(well, i)
+        assert well.visible_camera
+        assert not any(
+            (
+                well.visible_diffuse,
+                well.visible_glossy,
+                well.visible_transmission,
+                well.visible_volume_scatter,
+                well.visible_shadow,
+            )
+        )
+    assert [well.location.y for well in wells] == pytest.approx(
+        [ferrum._CARD_DEPTH_Y["grille"] - 0.0004 * i for i in range(4)]
+    )
+
+
 def test_band_fill_default_unchanged():
     from rigs import ferrum
 
-    assert ferrum._band_scale(4, 0.46) == 1.0
-    assert ferrum._band_scale(5, 0.46) == 1e-4
+    assert ferrum._band_scale(1, 0.46) == 1.0
+    assert ferrum._band_scale(2, 0.46) == 1e-4
     assert ferrum._calibrated_fill(0.46, None) == 0.46
 
 
@@ -126,11 +169,11 @@ def test_calibrated_bake_fills_more_bands_default_unchanged(monkeypatch, variant
 
     root, bands = _band_root(monkeypatch, ferrum, variant)
     ferrum._key_overlay_scale(root, "grille", [(1, 0.46)])
-    assert _shown(bands) == [0, 1, 2, 3, 4]  # default semantics
+    assert _shown(bands) == [0, 1]  # default semantics
     ferrum._key_overlay_scale(
         root, "grille", [(2, 0.46)], calibration=ferrum.GRILLE_CALIBRATIONS["ep09_show"]
     )
-    assert _shown(bands) == list(range(9))  # 8.97 passes bands 0..8
+    assert _shown(bands) == [0, 1, 2, 3]
     ferrum._key_overlay_scale(
         root, "grille", [(3, 0.0)], calibration=ferrum.GRILLE_CALIBRATIONS["ep09_show"]
     )

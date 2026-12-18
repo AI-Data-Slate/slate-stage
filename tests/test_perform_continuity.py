@@ -70,9 +70,11 @@ def test_flush_only_on_true_reset_boundaries(scene):
 
 def test_real_channels_cover_both_actors(full):
     specs = sum(len(v) for v in CHANNEL_SPECS.values())
-    assert specs == 14
+    assert specs == 18
     assert {c for (a, c) in full if a == "nine"} == set(CHANNEL_SPECS["nine"])
-    assert {c for (a, c) in full if a == "ferrum"} == set(CHANNEL_SPECS["ferrum"])
+    # The legacy producer does not synthesize optional well overrides.
+    wells = {f"grille_b{i}" for i in range(4)}
+    assert {c for (a, c) in full if a == "ferrum"} == set(CHANNEL_SPECS["ferrum"]) - wells
 
 
 @pytest.mark.parametrize("start,count", [(0, 60), (60, 60), (100, 80), (119, 4), (180, 60)])

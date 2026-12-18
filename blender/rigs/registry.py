@@ -1,10 +1,4 @@
-"""Lazy rig_ref -> module registry and the director's fallback-safe entry point.
-
-Importing this module does NOT import bpy or any rig module. ``build_actor``
-returns ``None`` (and logs exactly one line) when the rig module is missing,
-the manifest is absent/malformed, or staged art is missing/hash-mismatched;
-the director then uses its existing placeholder card.
-"""
+"""Lazy rig registry. Only synthetic fixtures may opt into placeholder cards."""
 
 from __future__ import annotations
 
@@ -97,29 +91,22 @@ def build_actor(
     position: tuple[float, float, float],
     art_root: Path | None = None,
     variant: str | None = None,
+    *,
+    allow_placeholder_rigs: bool = False,
 ):
-    """Build the rig root, or return None to request the placeholder fallback.
-
-    ``variant`` selects a named entry from the manifest; None uses the first
-    declared variant (the approved default, ``staff`` for Ferrum). It is passed
-    to the rig module's ``build`` so the planner can read the matching warp rig
-    JSON. Every step is guarded: the contract is one log line and a usable
-    scene, never an exception from missing art, missing Pillow, or a bpy error.
-    """
+    """Build a verified rig or raise. Only fixtures may request a fallback."""
     try:
         module = load_rig_module(rig_ref)
         staged = staged_manifest(rig_ref, art_root)
         if staged is None:
-            _log_fallback(f"actor {actor_id}: manifest or staged art for {rig_ref!r} unavailable")
-            return None
+            raise RuntimeError("manifest or staged art unavailable or invalid")
         manifest, art_dir = staged
         chosen = variant or next(iter(manifest.variants), None)
         if chosen is None or chosen not in manifest.variants:
-            _log_fallback(f"actor {actor_id}: {rig_ref} has no variant {chosen!r}")
-            return None
+            raise RuntimeError(f"no variant {chosen!r}")
         if module is None:
-            # Tickets 2/3 not landed yet: show the approved cut-out as one alpha
-            # card rather than a colored placeholder.
+            if not allow_placeholder_rigs:
+                raise RuntimeError("rig module unavailable")
             from .cards import build_card
 
             card_variant = manifest.variants[chosen]
@@ -136,12 +123,14 @@ def build_actor(
             return card
         root = module.build(actor_id, art_dir, manifest, variant=chosen)
         if root is None:
-            _log_fallback(f"actor {actor_id}: {rig_ref} build returned no root")
-            return None
+            raise RuntimeError("build returned no root")
         lift = float(root.get("slate_rest_lift_m", 0.0)) if hasattr(root, "get") else 0.0
         root.location = (position[0], position[1], position[2] + lift)
         root["slate_rig"] = rig_ref
         return root
-    except Exception as exc:  # a rig/art/bpy error must never kill the scene
-        _log_fallback(f"actor {actor_id}: {rig_ref} build failed: {exc}")
+    except Exception as exc:
+        message = f"actor {actor_id}: {rig_ref} build failed: {exc}"
+        if not allow_placeholder_rigs:
+            raise RuntimeError(message) from exc
+        _log_fallback(message)
         return None

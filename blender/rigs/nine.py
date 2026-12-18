@@ -2,8 +2,8 @@
 
 Layer plan (``slate_stage.rigs.nine_layout``) reads the approved warp rig:
 skull card, jaw region card clipped at both hand-read lines and the waist so
-the baked scroll never moves with the jaw, a scroll card for secondary sway,
-and emission quads for the optic and cranium candle. An Armature in the card
+the baked scroll never moves with the jaw, and a scroll card for secondary
+sway. An Armature in the card
 plane skins the jaw card to a bone pivoting at ``jaw_hinge``; the bone is
 rolled so local X is world depth, giving exact in-plane opening. The rest
 pose is pixel-faithful to R045.png.
@@ -13,7 +13,7 @@ Channel mapping (SS-PERF, docs/PERFORMANCE_FORMAT.md):
   clockwise in image space = positive world Y for cards in the XZ plane;
   verified with an exaggerated render). The jaw card rotates about world Y;
   the exported bone mirrors it about local X (which points towards -Y);
-- optic 0..1 -> emission strength 0..2 (warp rig ``eye_glow`` range max);
+- optic 0..1 -> accepted for compatibility; painted lens and candle stay steady;
 - hover -> root bob in world units (clamped +/-0.5);
 - tilt -> root Y rotation clamped to +/-5 deg about the feet pivot;
 - push -> uniform scale 1.0..1.05 (scale.x is always > 0, never mirrored);
@@ -22,7 +22,7 @@ Channel mapping (SS-PERF, docs/PERFORMANCE_FORMAT.md):
 
 No drivers or expressions: bake() writes plain per-frame keys for glTF.
 Depth uses world Y (camera at -Y): scroll sits behind the skull, jaw in
-front, emission quads closest. Static skull has both jaw and scroll pixels
+front, fixed teeth closest. Static skull has both jaw and scroll pixels
 cut out; the moving cards are the only source of those pixels.
 """
 
@@ -39,7 +39,6 @@ from slate_stage.rigs.manifest import RigManifest
 from slate_stage.rigs.nine_layout import (
     card_world_point,
     clamp_channel,
-    emission_quads,
     jaw_angle_deg,
     layout_for_rig,
     push_scale,
@@ -59,11 +58,9 @@ except ImportError:  # pytest / non-Blender import
 NINE_FLOAT_CLEARANCE_M = 0.6
 CHANNELS = ("jaw", "optic", "hover", "tilt", "push")
 GAIN_DEFAULT = 8.0
-JAW_DRIVE_MAX = 4.0  # render-time jaw multiplier ceiling (slice uses 1.5; rig default 1.0)
-EYE_GLOW_MAX = 2.0
-EMISSION_KEY_PATH = (
-    'nodes["Principled BSDF"].inputs["Emission Strength"].default_value'
-)
+JAW_DRIVE_DEFAULT = 1.20
+JAW_DRIVE_MAX = 4.0
+JAW_STEP = 0.199
 
 
 @dataclass(frozen=True)
@@ -80,8 +77,7 @@ class Pose:
 def _held_value(
     keys: list[tuple[int, float]], video_frame: int, rest: float
 ) -> float:
-    frames = [k for k, _ in keys]
-    idx = bisect.bisect_right(frames, video_frame) - 1
+    idx = bisect.bisect_right(keys, video_frame, key=lambda pair: pair[0]) - 1
     return float(keys[idx][1]) if idx >= 0 else rest
 
 
@@ -128,19 +124,14 @@ def _eased_value(
 
 
 def jaw_drive_from_env() -> float:
-    """Opt-in render-time jaw openness multiplier (SLATE_NINE_JAW_DRIVE); 1.0 = rig default.
-
-    The aired rig drives ``mouth`` from the voice envelope (``min(1, voice*1.15)``),
-    which sits near full on loud syllables; viseme levels (C=0.5, E=0.6) do not.
-    Applied to the rendered angle only; the cue channel (sync) is unchanged.
-    """
+    """Override calibrated render drive without changing the sync channel."""
     import os
 
     try:
-        value = float(os.environ.get("SLATE_NINE_JAW_DRIVE", "1"))
+        value = float(os.environ.get("SLATE_NINE_JAW_DRIVE", JAW_DRIVE_DEFAULT))
     except ValueError:
-        return 1.0
-    return value if math.isfinite(value) and 0 < value <= JAW_DRIVE_MAX else 1.0
+        return JAW_DRIVE_DEFAULT
+    return value if math.isfinite(value) and 0 < value <= JAW_DRIVE_MAX else JAW_DRIVE_DEFAULT
 
 
 def pose_for_frame(
@@ -148,7 +139,7 @@ def pose_for_frame(
     start_frame: int,
     frame: int,
     gain: float = GAIN_DEFAULT,
-    jaw_drive: float = 1.0,
+    jaw_drive: float = JAW_DRIVE_DEFAULT,
 ) -> Pose:
     """Sample the baked channel plan at a render frame (1 = start_frame)."""
     if not math.isfinite(jaw_drive) or not 0 < jaw_drive <= JAW_DRIVE_MAX:
@@ -175,7 +166,9 @@ def pose_for_frame(
         hover=hover,
         tilt_deg=tilt,
         push=push,
-        jaw_angle_deg=jaw_angle_deg(min(1.0, jaw * jaw_drive), gain),
+        jaw_angle_deg=jaw_angle_deg(
+            _jaw_opening(plan.get("jaw", []), video_frame, jaw_drive), gain
+        ),
         scroll_deg=scroll_sway_deg(tilt, hover),
     )
 
@@ -186,9 +179,24 @@ def scale_from_push(value: float) -> tuple[float, float, float]:
     return (s, s, s)
 
 
-def emission_strength(optic: float) -> float:
-    """Map 0..1 optic to the warp rig eye_glow range (0..2)."""
-    return clamp_channel("optic", optic) * EYE_GLOW_MAX
+def _jaw_opening(keys, video_frame: int, drive: float) -> float:
+    """Largest slope-limited opening no higher than the driven cue.
+
+    Each nearby sample bounds both approach and release. Beyond five frames
+    even a closure cannot constrain a full opening. Don't invent pre-roll
+    silence for a window starting inside a held vowel.
+    """
+    if not keys:
+        return 0.0
+    radius = math.floor(1 / JAW_STEP)
+    start = max(keys[0][0], video_frame - radius)
+    if video_frame < start:
+        return 0.0
+    return min(
+        min(1.0, drive * clamp_channel("jaw", _held_value(keys, f, 0.0)))
+        + JAW_STEP * abs(f - video_frame)
+        for f in range(start, video_frame + radius + 1)
+    )
 
 
 def _jaw_alpha_mask(
@@ -482,7 +490,7 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     bpy.ops.object.mode_set(mode="OBJECT")
 
     # Card depth is the Y axis: the camera sits at -Y. The scroll is behind
-    # the skull (positive Y), the jaw in front (negative Y), emission quads
+    # the skull (positive Y), the jaw in front (negative Y), fixed teeth
     # closest to camera. Z is vertical in the card plane; never offset Z.
     skull_png = skull_masked_png(
         png, rig, art_dir / "R045_skull_mask.png", (width_px, height_px)
@@ -499,8 +507,7 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     from slate_stage.rigs.jaw_cut import jaw_cut_enabled, jaw_cut_pngs
 
     if jaw_cut_enabled(rig):
-        # Opt-in (SLATE_NINE_JAW_CUT=1): fixed upper teeth + dark mouth fill,
-        # as in the warp rig's `cut`. Default build is unchanged.
+        # Default split: fixed upper teeth in front of the skinned mandible.
         from PIL import Image
 
         with Image.open(png) as source:
@@ -560,48 +567,7 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     plate.parent = root
     plate.matrix_parent_inverse = root.matrix_world.inverted()
 
-    # Emission quads from the manifest polygons, one per emitter.
-    emitter_spec = next((e for e in rig["emitters"] if e["name"] == "optic"), {})
-    rgb = tuple(emitter_spec.get("rgb", (1.0, 0.42, 0.14)))
-    sigma = float(emitter_spec.get("sigma", 4.5))
-    for quad in emission_quads(layout, manifest):
-        x0 = min(x for x, _ in quad.polygon)
-        x1 = max(x for x, _ in quad.polygon)
-        y0 = min(y for _, y in quad.polygon)
-        y1 = max(y for _, y in quad.polygon)
-        center = ((x0 + x1) / 2, (y0 + y1) / 2)
-        glow = glow_png(
-            art_dir / f"R045_{quad.name}_glow.png",
-            (width_px, height_px),
-            center,
-            sigma,
-            rgb,
-            uv_crop=(x0, y0, x1, y1),
-        )
-        emissive = build_card(
-            f"{actor}_{quad.name}",
-            glow,
-            height_m,
-            origin_pct=feet,
-            uv_crop=(x0, y0, x1, y1),
-            location=(0, -0.004, 0),
-        )
-        emissive.parent = root
-        emissive["emission_channel"] = quad.channel
-        emissive.hide_render = True  # visible only when optic drives strength
-        nt = emissive.data.materials[0].node_tree
-        tex_node = next((n for n in nt.nodes if n.type == "TEX_IMAGE"), None)
-        bsdf_node = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
-        if bsdf_node is not None:
-            bsdf_node.inputs["Emission Color"].default_value = (*rgb, 1.0)
-            bsdf_node.inputs["Emission Strength"].default_value = 0.0
-            if tex_node is not None:
-                scale_node = nt.nodes.new("ShaderNodeVectorMath")
-                scale_node.operation = "SCALE"
-                nt.links.new(tex_node.outputs["Color"], scale_node.inputs[0])
-                nt.links.new(tex_node.outputs["Alpha"], scale_node.inputs["Scale"])
-                nt.links.new(scale_node.outputs["Vector"], bsdf_node.inputs["Emission Color"])
-        emissive["emission_strength_path"] = "Emission Strength"
+    # Lens and candle are painted into the skull. No animated glow overlays.
 
     # The skull's 'feet' anchor sits ~29% up the card (the scroll hangs below it),
     # so a root at floor level buried the scroll and the lower skull under the
@@ -672,11 +638,10 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
     # k.h is nominal; the card is nominal * hover_fit). The actor is not shrunk.
     placed_h = float(meta.get("height_m", 1.0)) * sz / float(meta.get("hover_fit", 1.0))
     hover_m_per_unit = 2.0 * placed_h / 28.0
+    jaw_drive = jaw_drive_from_env()
     for video_frame in frames:
         render_frame = video_frame - start_frame + 1
-        pose = pose_for_frame(
-            plan, start_frame, render_frame, gain=gain, jaw_drive=jaw_drive_from_env()
-        )
+        pose = pose_for_frame(plan, start_frame, render_frame, gain=gain, jaw_drive=jaw_drive)
         # The cards lie in the XZ plane; world Y is the in-plane rotation
         # axis. Rotating about Z would yaw them edge-on (foreshortening).
         root_obj.location.z = base_z + pose.hover * hover_m_per_unit
@@ -697,27 +662,6 @@ def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -
         if scroll is not None:
             scroll.rotation_euler.y = pose.scroll_deg * 3.141592653589793 / 180.0
             scroll.keyframe_insert(data_path="rotation_euler", frame=render_frame)
-        strength = emission_strength(pose.optic)
-        for obj in bpy.data.objects.values():
-            if (
-                getattr(obj, "parent", None) == root_obj
-                and getattr(obj, "get", lambda _k: None)("emission_channel") is not None
-            ):
-                # Material socket keys do not survive glTF export. An
-                # exportable object-scale channel makes optic replayable in a
-                # GLB consumer: at zero the quad collapses to a hairline, at
-                # full strength it fills the hand-placed emitter rect.
-                s = max(1e-4, clamp_channel("optic", pose.optic))
-                obj.scale = (s, 1.0, s)
-                obj.keyframe_insert(data_path="scale", frame=render_frame)
-                obj.hide_render = strength <= 0.01
-                obj.keyframe_insert(data_path="hide_render", frame=render_frame)
-                for node in obj.data.materials[0].node_tree.nodes:
-                    if node.type == "BSDF_PRINCIPLED":
-                        node.inputs["Emission Strength"].default_value = strength
-                        obj.data.materials[0].node_tree.keyframe_insert(
-                            data_path=EMISSION_KEY_PATH, frame=render_frame,
-                        )
 
     anim = root_obj.animation_data
     if anim is not None and anim.action is not None:

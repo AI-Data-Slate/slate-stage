@@ -122,5 +122,8 @@ def test_registry_accepts_variant_argument(monkeypatch):
         "staged_manifest",
         lambda rig_ref, art_root=None: (FakeManifest(), Path("/tmp/art")),
     )
-    registry.build_actor("ferrum", "adept_v3", expected, (0, 0, 0), variant="nostaff")
+    import pytest
+
+    with pytest.raises(RuntimeError, match="no root"):
+        registry.build_actor("ferrum", "adept_v3", expected, (0, 0, 0), variant="nostaff")
     assert seen["variant"] == "nostaff"

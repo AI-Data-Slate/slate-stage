@@ -132,7 +132,10 @@ def test_speech_rest_outside_turns(tmp_path):
     perf = build_performance(cues)
     for actor, channels in perf["actors"].items():
         for name, spec in CHANNEL_SPECS[actor].items():
-            if not spec["speech"]:
+            if not spec["speech"] or (
+                name in {"grille_b0", "grille_b1", "grille_b2", "grille_b3"}
+                and name not in channels
+            ):
                 continue
             points = channels[name]
             turn = cues["turns"][0]
@@ -273,7 +276,10 @@ def test_speech_channels_rest_in_gaps(tmp_path):
     for actor, channels in perf["actors"].items():
         own = [t for t in turns if t["actor"] == actor]
         for name, spec in CHANNEL_SPECS[actor].items():
-            if not spec["speech"]:
+            if not spec["speech"] or (
+                name in {"grille_b0", "grille_b1", "grille_b2", "grille_b3"}
+                and name not in channels
+            ):
                 continue
             points = channels[name]
             for a, b in zip(own, own[1:], strict=False):
