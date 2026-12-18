@@ -395,3 +395,70 @@ def test_later_turn_ramp_stays_inside_turn():
     jaw = build_performance(cues)["actors"]["nine"]["jaw"]
     assert value_at(jaw, 239) == 0.0  # rest before turn 2
     assert value_at(jaw, 240) == 1.0
+
+
+def _two_host_cues(nine: tuple[float, float], ferrum: tuple[float, float], duration: float):
+    cues = _synthetic_cues()
+    cues["turns"] = [
+        {
+            "i": i,
+            "actor": actor,
+            "start_s": span[0],
+            "end_s": span[1],
+            "speech_start_s": span[0],
+            "speech_end_s": span[1],
+        }
+        for i, (actor, span) in enumerate((("nine", nine), ("ferrum", ferrum)))
+    ]
+    cues["duration"] = duration
+    return cues
+
+
+def _distinct(points: list[list], lo: int, hi: int) -> set[float]:
+    return {value_at(points, f) for f in range(lo, hi + 1)}
+
+
+def test_idle_curves_span_whole_scene():
+    for nine, ferrum in (((0.0, 10.0), (10.0, 20.0)), ((10.0, 20.0), (0.0, 10.0))):
+        cues = _two_host_cues(nine, ferrum, 22.0)
+        perf = build_performance(cues)["actors"]
+        last = frame_at(22.0, 24, 0.0)
+        for actor, span in (("nine", nine), ("ferrum", ferrum)):
+            first_own = frame_at(span[0], 24, 0.0)
+            last_own = frame_at(span[1], 24, 0.0)
+            idle = ["hover"] if actor == "nine" else ["servo_a", "servo_b"]
+            for name in idle:
+                points = perf[actor][name]
+                assert points[0][0] == 0 and points[-1][0] == last, (actor, name)
+                if first_own > 1:
+                    assert len(_distinct(points, 0, first_own - 1)) > 1, (actor, name, "pre")
+                assert len(_distinct(points, last_own + 1, last)) > 1, (actor, name, "post")
+            for name, spec in CHANNEL_SPECS[actor].items():
+                if not spec["speech"]:
+                    continue
+                pts = perf[actor][name]
+                for f in list(range(0, first_own)) + list(range(last_own + 1, last + 1)):
+                    if pts[0][0] <= f <= pts[-1][0]:
+                        assert value_at(pts, f) == spec["rest"], (actor, name, f)
+
+
+def test_ferrum_moves_in_short_listening_window():
+    cues = _two_host_cues((0.0, 2.0), (2.0, 3.0), 4.0)
+    perf = build_performance(cues)["actors"]["ferrum"]
+    window = range(0, frame_at(2.0, 24, 0.0) - 1)  # 47 frames, under the 4 s blink period
+    for name in ("servo_a", "servo_b"):
+        assert len({value_at(perf[name], f) for f in window}) > 1, name
+        spec = CHANNEL_SPECS["ferrum"][name]
+        assert all(spec["min"] <= v <= spec["max"] for _, v in perf[name])
+
+
+def test_full_scene_idle_deterministic():
+    cues = _two_host_cues((0.0, 10.0), (10.0, 20.0), 22.0)
+    a = json.dumps(build_performance(cues), sort_keys=True)
+    b = json.dumps(build_performance(cues), sort_keys=True)
+    assert a == b
+
+
+def test_turnless_actor_still_omitted():
+    perf = build_performance(_synthetic_cues())
+    assert list(perf["actors"]) == ["nine"]
