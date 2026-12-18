@@ -444,8 +444,8 @@ def test_idle_curves_span_whole_scene():
                     assert len(_distinct(points, 0, first_own - 1)) > 1, (actor, name, "pre")
                 assert len(_distinct(points, last_own + 1, last)) > 1, (actor, name, "post")
             for name, spec in CHANNEL_SPECS[actor].items():
-                if not spec["speech"]:
-                    continue
+                if not spec["speech"] or name not in perf[actor]:
+                    continue  # optional grille bands are only emitted when supplied
                 pts = perf[actor][name]
                 for f in list(range(0, first_own)) + list(range(last_own + 1, last + 1)):
                     if pts[0][0] <= f <= pts[-1][0]:
