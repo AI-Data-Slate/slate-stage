@@ -199,6 +199,26 @@ Audio/loudness QA stays in youtube-pilot.
 `OUT_DIR/qa.json` (fails closed: no receipts, an unreadable receipt or a non-`true` `passed`
 is a failure).
 
+## Scene health probe
+
+`director.py --qa` also writes `OUT/probe.json` (read-only: Blender version, engine, `view_transform`
+and `look`, unit system/scale, resolution/fps/frame range, active compute device, object counts,
+world bounds, missing images, unresolved image sequences, missing linked libraries, non-uniform scale
+warnings). Gate it into a receipt that `--merge-qa` picks up:
+
+```
+uv run python -m slate_stage.qa.probe_gates OUT/probe.json [--out OUT/qa_probe.json] [--allow-missing-assets] [--json]
+```
+
+Exit 0 pass, 1 gate failure, 2 unreadable or malformed input. Fails on a missing image or library,
+an unresolved sequence (waived by `--allow-missing-assets`), unit scale != 1.0, a `view_transform`/
+`look` other than `Standard`/`None`, or absent/non-finite/inverted bounds. Set
+`SLATE_STRICT_DEVICE=1` when running the director to also require a GPU compute device; software
+CI smoke runs leave it off. The receipt is `{passed, checks, reasons, probe_path}`. Run it after the
+render so the receipt is newer than `render_metrics.json`. A bare `--fast` run never applies a
+render profile, so it keeps Blender's default `AgX` and the gate fails it; pass `--profile` (for
+example `--profile preview`) for a probe that can pass.
+
 ## Glass text layout and readability
 
 Public card renderer (no private `cogitator`): `uv run python -m slate_stage.glass_layout --manifest M.json --scene-id S --out-dir glass [--font-dir D] [--asset-root R]`, or `tools/glass_export.py --engine public` for one spec. Fonts resolve `--font-dir` → `$SLATE_FONT_DIR` → `assets/fonts/`. Copy under the per-camera floor (`cog_feed` body 38 / quote 36 / attr 34, max 8 lines; `cog_wide` 58 / 54 / 52, max 4 lines) raises `GlassOversetError`; a missing font raises `FontNotFoundError`; bad `spec_sha256` or image path escapes exit 2.
