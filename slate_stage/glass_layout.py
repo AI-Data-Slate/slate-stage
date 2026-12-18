@@ -178,7 +178,9 @@ def _metrics(raw: Any) -> list[tuple[str, str, str]]:
             or not all(isinstance(x, str) for x in m)
             or m[2] not in METRIC_STYLE
         ):
-            raise GlassSpecError(f"malformed metric {m!r}; expected [label, value, 'ok'|'amber'|'alert']")
+            raise GlassSpecError(
+                f"malformed metric {m!r}; expected [label, value, 'ok'|'amber'|'alert']"
+            )
         out.append((m[0], m[1], m[2]))
     return out
 
