@@ -1,11 +1,6 @@
-"""Director stub: builds an empty Blender scene from a scene.yaml file.
+"""Build staged rigs and camera, export scene.glb and render preview frames.
 
 Runs inside Blender: blender -b --factory-startup -P blender/director.py -- scene.yaml out_dir
-
-This stub creates placeholder cards for actors, a camera from the scene, and renders N
-preview frames. Exports out_dir/scene.glb for Godot-readiness smoke testing.
-
-bpy imports are isolated so pytest runs without Blender.
 """
 
 from __future__ import annotations
@@ -231,6 +226,10 @@ def main():
     )
     parser.add_argument("--hide-cast", action="store_true", help="Hide actors in the render")
     parser.add_argument(
+        "--allow-placeholder-rigs", action="store_true",
+        help="Allow substitute cards for synthetic fixtures without staged rigs",
+    )
+    parser.add_argument(
         "--start",
         type=float,
         default=0.0,
@@ -309,14 +308,17 @@ def main():
         keyframe_camera(cam, scene, args.frames, scene.meta.fps, args.start)
 
     # Cards per actor: marks of the setup active at --start place and scale them;
-    # rigs fall back to placeholders. Host lights are light-linked per actor.
+    # placeholders require explicit fixture opt-in. Host lights are linked per actor.
     import staging
     from sets.registry import build_set, hide_cast
 
     from slate_stage.camera_program import active_setup
 
     setup0 = active_setup(scene, args.start)
-    actor_objects = staging.build_stage_actors(scene, setup0, repo_root, create_placeholder_card)
+    actor_objects = staging.build_stage_actors(
+        scene, setup0, repo_root, create_placeholder_card,
+        allow_placeholder_rigs=args.allow_placeholder_rigs,
+    )
     key_gain, rim_gain = staging.parse_host_light_gain(args.host_light_gain)
     staging.check_host_light_volume(args.host_light_volume)
     staging.add_host_lights(scene, actor_objects, setup0, None, key_gain, rim_gain,
@@ -387,4 +389,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        # Blender can otherwise exit successfully after a Python exception.
+        print(f"Director failed: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc

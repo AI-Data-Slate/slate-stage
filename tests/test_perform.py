@@ -133,7 +133,10 @@ def test_speech_rest_outside_turns(tmp_path):
     perf = build_performance(cues)
     for actor, channels in perf["actors"].items():
         for name, spec in CHANNEL_SPECS[actor].items():
-            if not spec["speech"]:
+            if not spec["speech"] or (
+                name in {"grille_b0", "grille_b1", "grille_b2", "grille_b3"}
+                and name not in channels
+            ):
                 continue
             points = channels[name]
             turn = cues["turns"][0]
@@ -277,7 +280,10 @@ def test_speech_channels_rest_in_gaps(tmp_path):
     for actor, channels in perf["actors"].items():
         own = [t for t in turns if t["actor"] == actor]
         for name, spec in CHANNEL_SPECS[actor].items():
-            if not spec["speech"]:
+            if not spec["speech"] or (
+                name in {"grille_b0", "grille_b1", "grille_b2", "grille_b3"}
+                and name not in channels
+            ):
                 continue
             points = channels[name]
             for a, b in zip(own, own[1:], strict=False):
@@ -438,8 +444,8 @@ def test_idle_curves_span_whole_scene():
                     assert len(_distinct(points, 0, first_own - 1)) > 1, (actor, name, "pre")
                 assert len(_distinct(points, last_own + 1, last)) > 1, (actor, name, "post")
             for name, spec in CHANNEL_SPECS[actor].items():
-                if not spec["speech"]:
-                    continue
+                if not spec["speech"] or name not in perf[actor]:
+                    continue  # optional grille bands are only emitted when supplied
                 pts = perf[actor][name]
                 for f in list(range(0, first_own)) + list(range(last_own + 1, last + 1)):
                     if pts[0][0] <= f <= pts[-1][0]:

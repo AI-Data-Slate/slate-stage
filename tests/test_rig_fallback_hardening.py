@@ -64,7 +64,14 @@ def test_build_actor_falls_back_when_pil_missing(monkeypatch: pytest.MonkeyPatch
     seen: list[str] = []
     monkeypatch.setattr(registry, "_log_fallback", seen.append)
     assert (
-        registry.build_actor("testcard", "_test_card", tmp_path, (0, 0, 0), art_root=tmp_path)
+        registry.build_actor(
+            "testcard",
+            "_test_card",
+            tmp_path,
+            (0, 0, 0),
+            art_root=tmp_path,
+            allow_placeholder_rigs=True,
+        )
         is None
     )
     assert seen
@@ -94,7 +101,15 @@ def test_build_actor_falls_back_when_build_card_raises(
     seen: list[str] = []
     monkeypatch.setattr(registry, "_log_fallback", seen.append)
     assert (
-        registry.build_actor("ferrum", "adept_v3", tmp_path, (0, 0, 0), art_root=tmp_path) is None
+        registry.build_actor(
+            "ferrum",
+            "adept_v3",
+            tmp_path,
+            (0, 0, 0),
+            art_root=tmp_path,
+            allow_placeholder_rigs=True,
+        )
+        is None
     )
     assert seen
 
@@ -117,12 +132,19 @@ def test_build_actor_falls_back_when_rig_root_property_assignment_fails(
             raise RuntimeError("bpy exploded")
 
     module = importlib.import_module("rigs._test_card")
-    monkeypatch.setattr(module, "build", lambda *args: BrokenRoot())
+    monkeypatch.setattr(module, "build", lambda *args, **kwargs: BrokenRoot())
     monkeypatch.setattr(registry, "load_rig_module", lambda rig_ref: module)
     seen: list[str] = []
     monkeypatch.setattr(registry, "_log_fallback", seen.append)
     assert (
-        registry.build_actor("testcard", "_test_card", tmp_path, (0, 0, 0), art_root=tmp_path)
+        registry.build_actor(
+            "testcard",
+            "_test_card",
+            tmp_path,
+            (0, 0, 0),
+            art_root=tmp_path,
+            allow_placeholder_rigs=True,
+        )
         is None
     )
     assert seen

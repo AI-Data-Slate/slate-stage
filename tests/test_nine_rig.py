@@ -65,12 +65,51 @@ def test_scale_from_push_never_mirrors():
     assert all(v > 0 for v in scale_from_push(9.0))
 
 
-def test_emission_strength_tracks_optic():
-    from rigs.nine import emission_strength
+def test_calibrated_hinge_limits_both_slopes_without_moving_closures():
+    from rigs.nine import pose_for_frame
 
-    assert emission_strength(0.0) == 0.0
-    assert emission_strength(1.0) == 2.0  # warp rig eye_glow range max
-    assert emission_strength(3.0) == 2.0
+    values = [0.0] + [0.5] * 9 + [0.0, 1.0, 0.0]
+    plan = {"jaw": list(enumerate(values))}
+    poses = [pose_for_frame(plan, 0, i + 1) for i in range(len(values))]
+    assert [p.jaw for p in poses] == values
+    # driven cue (1.2x) clamped to +/-0.199 per frame; closures stay closed
+    assert [p.jaw_angle_deg / 8 for p in poses] == pytest.approx(
+        [0, 0.199, 0.398, 0.597, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0, 0.199, 0]
+    )
+
+
+def test_held_vowel_renders_at_its_own_drive_and_is_causal():
+    from rigs.nine import pose_for_frame
+
+    held = {"jaw": [(i, 0.5) for i in range(30)]}
+    opens = [pose_for_frame(held, 0, i + 1).jaw_angle_deg / 8 for i in range(30)]
+    assert opens == pytest.approx([0.6] * 30)  # no pre-roll, no attenuation
+    # sustained low vowel from silence is not lifted by lookahead
+    low = {"jaw": [(i, 0.0 if i < 3 else 0.10) for i in range(12)]}
+    lo = [pose_for_frame(low, 0, i + 1).jaw_angle_deg / 8 for i in range(12)]
+    assert lo[:3] == [0, 0, 0] and lo[3:] == pytest.approx([0.12] * 9)
+    # a closure in the future never changes earlier frames
+    a = {"jaw": [(i, 0.5) for i in range(10)] + [(10, 0.0)]}
+    b = {"jaw": [(i, 0.5) for i in range(10)]}
+    for i in range(10):
+        assert pose_for_frame(a, 0, i + 1).jaw_angle_deg == pose_for_frame(
+            b, 0, i + 1
+        ).jaw_angle_deg
+    # non-monotonic query order still matches the sequential result
+    seq = [pose_for_frame(a, 0, i + 1).jaw_angle_deg for i in range(11)]
+    assert pose_for_frame(a, 0, 5).jaw_angle_deg == seq[4]
+
+
+def test_cavity_right_corner_fades_inside_the_fixed_teeth():
+    from PIL import Image
+
+    from slate_stage.rigs.jaw_cut import jaw_cut_masks
+
+    src = Image.new("RGBA", (100, 200), "white")
+    keep, fill = jaw_cut_masks(src, {"x": [40, 80], "search_y": [45, 50], "up": 5})
+    assert keep.getpixel((76, 82)) == 255
+    assert 0 < fill.getpixel((76, 82)) < fill.getpixel((76, 88)) <= 255
+    assert fill.getpixel((60, 82)) == 255
 
 
 def test_push_accent_eases_instead_of_stepping():
@@ -115,14 +154,17 @@ def test_hover_and_tilt_steps_are_eased():
 def test_jaw_drive_scales_angle_and_clamps_without_changing_jaw_channel():
     from rigs.nine import pose_for_frame
 
-    plan = {"jaw": [(1, 0.5), (2, 0.25), (3, 0.0)]}
+    plan = {"jaw": [(1, 0.5), (8, 0.25), (15, 0.0)]}
     base = pose_for_frame(plan, start_frame=1, frame=1)
-    assert base.jaw_angle_deg == pytest.approx(4.0)  # default drive unchanged
+    assert base.jaw_angle_deg == pytest.approx(4.8)
     p = pose_for_frame(plan, start_frame=1, frame=1, jaw_drive=2.0)
     assert p.jaw == pytest.approx(0.5)  # cue channel untouched (sync)
     assert p.jaw_angle_deg == pytest.approx(8.0)
-    assert pose_for_frame(plan, 1, 2, jaw_drive=2.0).jaw_angle_deg == pytest.approx(4.0)
-    assert pose_for_frame(plan, 1, 3, jaw_drive=2.0).jaw_angle_deg == 0.0
+    # cue drops 1.0 -> 0.5 in one frame; render falls at most 0.199 per frame
+    assert pose_for_frame(plan, 1, 8, jaw_drive=2.0).jaw_angle_deg == pytest.approx(
+        0.801 * 8
+    )
+    assert pose_for_frame(plan, 1, 15, jaw_drive=2.0).jaw_angle_deg == 0.0
     # never exceeds the rig's full-open angle
     big = pose_for_frame({"jaw": [(1, 1.0)]}, 1, 1, jaw_drive=3.0)
     assert big.jaw_angle_deg == pytest.approx(8.0)
@@ -132,13 +174,13 @@ def test_jaw_drive_from_env(monkeypatch):
     from rigs.nine import jaw_drive_from_env
 
     monkeypatch.delenv("SLATE_NINE_JAW_DRIVE", raising=False)
-    assert jaw_drive_from_env() == 1.0
+    assert jaw_drive_from_env() == 1.2
     monkeypatch.setenv("SLATE_NINE_JAW_DRIVE", "2.0")
     assert jaw_drive_from_env() == 2.0
     monkeypatch.setenv("SLATE_NINE_JAW_DRIVE", "junk")
-    assert jaw_drive_from_env() == 1.0
+    assert jaw_drive_from_env() == 1.2
     monkeypatch.setenv("SLATE_NINE_JAW_DRIVE", "-1")
-    assert jaw_drive_from_env() == 1.0
+    assert jaw_drive_from_env() == 1.2
 
 
 @pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan"), 0.0, -1.0, 99.0])
@@ -148,4 +190,4 @@ def test_jaw_drive_rejects_nonfinite_and_out_of_range(bad, monkeypatch):
     with pytest.raises(ValueError):
         pose_for_frame({"jaw": [(1, 0.0)]}, 1, 1, jaw_drive=bad)  # closed jaw must stay closed
     monkeypatch.setenv("SLATE_NINE_JAW_DRIVE", repr(bad))
-    assert jaw_drive_from_env() == 1.0
+    assert jaw_drive_from_env() == 1.2

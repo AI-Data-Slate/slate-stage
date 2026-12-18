@@ -39,10 +39,14 @@ def test_build_actor_falls_back_without_raising_when_art_is_missing(
     monkeypatch.setattr(registry, "ART_ROOT", tmp_path / "no-art")
     messages: list[str] = []
     monkeypatch.setattr(registry, "_log_fallback", lambda message: messages.append(message))
+    with pytest.raises(RuntimeError, match="testcard.*staged art"):
+        registry.build_actor("testcard", "_test_card", tmp_path, (0, 0, 0))
+    assert not messages
     result = registry.build_actor(
         "testcard",
         "_test_card",
         tmp_path,
+        allow_placeholder_rigs=True,
         position=(-2.0, 0.0, 0.0),
         art_root=tmp_path / "no-art",
     )
@@ -57,7 +61,10 @@ def test_build_actor_falls_back_for_unknown_rig_ref(monkeypatch: pytest.MonkeyPa
     seen: list[str] = []
     monkeypatch.setattr(registry, "_log_fallback", seen.append)
     assert (
-        registry.build_actor("nobody", "not_a_rig", Path("/tmp"), position=(0.0, 0.0, 0.0)) is None
+        registry.build_actor(
+            "nobody", "not_a_rig", Path("."), (0, 0, 0), allow_placeholder_rigs=True
+        )
+        is None
     )
     assert len(seen) == 1
 
@@ -90,8 +97,15 @@ def test_staged_art_without_rig_module_builds_one_alpha_card(
     import rigs.cards as cards
 
     monkeypatch.setattr(cards, "build_card", fake_build_card)
+    with pytest.raises(RuntimeError, match="module"):
+        registry.build_actor("ferrum", "adept_v3", tmp_path, (0, 0, 0))
     result = registry.build_actor(
-        "ferrum", "adept_v3", tmp_path, position=(-2.0, 0.0, 0.0), art_root=tmp_path
+        "ferrum",
+        "adept_v3",
+        tmp_path,
+        position=(-2.0, 0.0, 0.0),
+        art_root=tmp_path,
+        allow_placeholder_rigs=True,
     )
     assert result["name"] == "Actor_ferrum"
     assert result["slate_rig"] == "adept_v3"

@@ -38,8 +38,7 @@ mismatch before copying anything. Staged files land in gitignored
 `media-run run --sync cache/rig_art`. Staging flattens to basenames, so
 manifests reject duplicate basenames, and `rig_ref` allows only
 `[a-z0-9_]+`. All files are verified, including rig/view JSON that ticket 2/3
-read. A host without Pillow falls back to placeholders with one log line
-instead of crashing (`verify` needs Pillow only for pixel-size checks).
+read. Render hosts need Pillow for pixel-size verification and mask generation.
 
 ## Rig module contract
 
@@ -68,10 +67,16 @@ A rig module lives at `blender/rigs/<name>.py` and exposes:
 | `skull_mk3` | `rigs.nine` | ticket 3 |
 | `_test_card` | `rigs._test_card` | fixture (this ticket) |
 
-`registry.build_actor(...)` returns `None` with one log line when the module is
-not importable, the manifest is missing/malformed, or staged art is absent or
-hash-mismatched. The director then uses the existing placeholder card, so CI's
-`scenes/sample.yaml` smoke stays green without youtube-pilot art.
+`registry.build_actor(...)` raises `RuntimeError` for missing modules, invalid
+manifests, unverified art or failed builds. Only synthetic fixtures should pass
+`--allow-placeholder-rigs` to the director (`allow_placeholder_rigs=True` in
+Python) to permit substitute cards.
+
+Nine keeps the painted lens and candle steady; legacy `optic` is accepted but
+not rendered. The split mandible uses 1.20× drive by default, capped at full
+opening and limited to 0.199 opening per frame on either side of a closure.
+Ferrum accepts `grille_b0` (bottom) through `grille_b3` (top) as independent
+0–1 amber strengths. Omitted bands follow the legacy bottom-up `grille` fill.
 
 When an actor object carries the `slate_rig` custom property, `ops_perform`
 passes channel keys to the rig module's `bake` instead of creating proxy slabs;

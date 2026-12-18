@@ -68,7 +68,7 @@ def test_emission_quads_come_from_manifest_polygons(rig):
     layout = layout_for_rig(rig)
     quads = emission_quads(layout, manifest)
     assert [quad.name for quad in quads] == ["optic", "cranium_candle"]
-    assert all(quad.channel == "optic" for quad in quads)
+    assert all(emitter.channel is None for emitter in manifest.emitters)
     assert [tuple(p) for p in quads[0].polygon] == [tuple(p) for p in manifest.emitters[0].polygon]
     # Optic quad is centred on the rig optic point.
     cx = sum(x for x, _ in quads[0].polygon) / 4

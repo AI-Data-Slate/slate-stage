@@ -30,6 +30,7 @@ variants:
 # rig.json: boxes.grille, points.monocle + sizes.monocle_glass, regions.flame /
 # regions.candle. Never mirror this asymmetric character (scale.x > 0).
 emitters:
+  # Aggregate legacy fill; the rig divides this box bottom-up into four wells.
   - name: grille
     channel: grille
     polygon: [[55.52, 23.93], [61.10, 23.93], [61.10, 29.05], [55.52, 29.05]]

@@ -51,6 +51,10 @@ def test_ferrum_module_contract_and_channels():
 
     assert ferrum.CHANNELS == (
         "grille",
+        "grille_b0",
+        "grille_b1",
+        "grille_b2",
+        "grille_b3",
         "head_lift",
         "staff_tip",
         "staff_lift",

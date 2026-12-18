@@ -67,7 +67,7 @@ jobs:
           "$BLENDER_PY" -m pip install -q --target /tmp/slate-deps pydantic PyYAML
           SLATE_SITE_PACKAGES=/tmp/slate-deps \
           /tmp/blender/blender -b --factory-startup -P blender/director.py -- \
-            scenes/sample.yaml out --frames 2 --fast --resolution 320x180
+            scenes/sample.yaml out --frames 2 --fast --resolution 320x180 --allow-placeholder-rigs
           ls -la out/
           test -f out/scene.glb
 

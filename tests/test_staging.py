@@ -112,7 +112,14 @@ def test_build_stage_actors_uses_marks_and_placeholder(monkeypatch):
         calls.append((name, pos, actor_id, facing))
         return Card()
 
-    out = staging.build_stage_actors(scene, setup, Path("."), placeholder)
+    with pytest.raises(RuntimeError, match="nine"):
+        staging.build_stage_actors(scene, setup, Path("."), placeholder)
+    assert not calls
+    built.clear()
+    out = staging.build_stage_actors(
+        scene, setup, Path("."), placeholder, allow_placeholder_rigs=True
+    )
+    assert built["args"][1]["allow_placeholder_rigs"] is True
     assert built["args"][0][3] == (0.0, 0.0, 0.0)
     assert built["args"][1]["variant"] == "r045"
     assert calls[0][1] == pytest.approx((0.5, 0.1, 1.4))

@@ -151,7 +151,7 @@ def test_grille_bands_tile_the_card_crop_without_gaps_bottom_up(fixture):
     layout = ferrum.plan_layout(rig, "staff" if "nostaff" not in fixture else "nostaff")
     card = layout.card("grille")
     bands = ferrum._grille_bands(card, rig)
-    assert len(bands) == ferrum.GRILLE_BANDS
+    assert len(bands) == ferrum.GRILLE_BANDS == 4
     assert bands[0][0] == "grille" and [b[2] for b in bands] == list(range(len(bands)))
     cx0, cy0, cx1, cy1 = card.crop
     assert bands[0][1][3] == cy1 and bands[-1][1][1] == cy0  # margins covered
@@ -166,7 +166,7 @@ def test_band_scale_reveals_from_the_bottom_with_partial_fill():
 
     shown = lambda v: [k for k in range(ferrum.GRILLE_BANDS) if ferrum._band_scale(k, v) == 1.0]  # noqa: E731
     assert shown(0.0) == []  # zero fill: every band collapsed
-    assert shown(0.46) == [0, 1, 2, 3, 4]
+    assert shown(0.46) == [0, 1]
     assert shown(1.0) == list(range(ferrum.GRILLE_BANDS))
 
 
