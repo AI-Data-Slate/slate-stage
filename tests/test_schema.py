@@ -146,7 +146,7 @@ def test_all_committed_scenes_load_under_extra_forbid():
     from slate_stage.validate import load_scene
 
     paths = sorted((Path(__file__).resolve().parents[1] / "scenes").glob("*.yaml"))
-    assert len(paths) == 11
+    assert len(paths) == 12
     for path in paths:
         scene, errors = load_scene(path)
         assert not errors and scene is not None, (path.name, errors)

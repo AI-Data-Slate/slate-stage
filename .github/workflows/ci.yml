@@ -71,6 +71,14 @@ jobs:
           ls -la out/
           test -f out/scene.glb
 
+      - name: Render standalone Mechanicus screen setup (director hides cast)
+        run: |
+          mkdir -p out_mech
+          SLATE_SITE_PACKAGES=/tmp/slate-deps \
+          /tmp/blender/blender -b --factory-startup -P blender/director.py -- \
+            scenes/set_mechanicus_screen.yaml out_mech --frames 2 --fast --resolution 320x180 --allow-placeholder-rigs
+          ls out_mech/preview*.png
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:

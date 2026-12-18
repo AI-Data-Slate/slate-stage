@@ -147,18 +147,43 @@ CAMERA_PRESETS: dict[str, dict] = {
 }
 
 
+_AIM_EPS = 1e-9  # below this a camera aim has no direction / no defined horizon
+
+
+def camera_rotation_deg(
+    position: tuple[float, float, float], target: tuple[float, float, float]
+) -> tuple[float, float, float]:
+    """XYZ Euler degrees of a camera at ``position`` aimed at ``target`` with a level horizon.
+
+    Matches ``Vector.to_track_quat("-Z", "Y").to_euler("XYZ")`` in ``blender/camera_rig.py``
+    without Blender: a level aim along +Y is ``(90, 0, 0)``; elevation adds to X, and a
+    sideways aim turns about Z. Fails closed when the two points coincide.
+    """
+    dx, dy, dz = (float(t) - float(p) for p, t in zip(position, target, strict=True))
+    horizontal = math.hypot(dx, dy)
+    if math.hypot(horizontal, dz) < _AIM_EPS:
+        raise ValueError("camera position and target coincide")
+    if horizontal < _AIM_EPS:
+        raise ValueError("camera aimed straight up or down has no defined horizon")
+    pitch = 90.0 + math.degrees(math.atan2(dz, horizontal))
+    yaw = -math.degrees(math.atan2(dx, dy))
+    return (round(pitch, 9) + 0.0, 0.0, round(yaw, 9) + 0.0)
+
+
 def camera_for(preset: str) -> dict:
-    """``{preset, position, target, lens_mm, sensor_mm}`` for a named preset; fails closed."""
+    """``{preset, position, target, rotation, lens_mm, sensor_mm}`` for a preset; fails closed."""
     try:
         spec = CAMERA_PRESETS[preset]
     except KeyError:
         raise ValueError(
             f"unknown camera preset {preset!r}; expected one of {tuple(CAMERA_PRESETS)}"
         ) from None
+    position, target = tuple(spec["position"]), tuple(spec["target"])
     return {
         "preset": preset,
-        "position": tuple(spec["position"]),
-        "target": tuple(spec["target"]),
+        "position": position,
+        "target": target,
+        "rotation": camera_rotation_deg(position, target),
         "lens_mm": spec["lens_mm"],
         "sensor_mm": SENSOR_MM,
     }

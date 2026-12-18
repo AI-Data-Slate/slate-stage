@@ -101,7 +101,7 @@ def test_digest_is_stable_and_blender_version_is_recorded(world):
     assert a == digests(repo, sf)
     assert len(set(a.values())) == len(a)
     assert changed(a, digests(repo, sf, blender_version="5.4")) == set(a)
-    assert sb.BLENDER_VERSION_PIN == "5.3" and len(sb.RENDERER_FILES) == 37
+    assert sb.BLENDER_VERSION_PIN == "5.3" and len(sb.RENDERER_FILES) == 39
 
 
 def test_one_glass_change_rerenders_only_that_shot(world):

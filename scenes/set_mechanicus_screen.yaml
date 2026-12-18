@@ -1,0 +1,33 @@
+# Standalone procedural Mechanicus view-screen scene (CI smoke for the director hide-cast path).
+# Camera numbers come from slate_stage.sets.mechanicus_screen_math.camera_for("front").
+
+meta:
+  fps: 24
+  resolution: [1920, 1080]
+  aspect: "16:9"
+
+cast:
+  - id: ferrum
+    rig_ref: adept_v3
+    setup_id: screen_front
+    facing: left
+    mirror: false
+
+setups:
+  - id: screen_front
+    set_ref: mechanicus_screen_v1
+    camera_pos: [0.0, -5.70, 0.02]
+    camera_rotation: [90.0, 0.0, 0.0]
+    camera_lens_mm: 45.0
+    glass_ref: assets/sets/primus_math_v1/glass/standby.png
+    framing: medium
+
+beats:
+  - id: ferrum_hold
+    t_start: 0.0
+    t_end: 1.0
+    actor_id: ferrum
+    actions: {}
+audio:
+  stems: []
+  cues_ref: set_mechanicus_screen/cues.json
