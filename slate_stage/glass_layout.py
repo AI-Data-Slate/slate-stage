@@ -38,6 +38,7 @@ BLANK_BASE = (8, 28, 12)
 TONES = {"amber": AMBER, "green": CHROME, "red": RED, "bone": BONE}
 METRIC_STYLE = {  # tone -> (border, value colour, fill)
     "ok": (CHROME, CORE, BASE),
+    "amber": (AMBER, BONE, (44, 32, 8)),
     "alert": (RED, AMBER, (48, 14, 14)),
 }
 KINDS = ("ordinary_copy", "attributed_quote", "emblem", "image")
@@ -177,7 +178,7 @@ def _metrics(raw: Any) -> list[tuple[str, str, str]]:
             or not all(isinstance(x, str) for x in m)
             or m[2] not in METRIC_STYLE
         ):
-            raise GlassSpecError(f"malformed metric {m!r}; expected [label, value, 'ok'|'alert']")
+            raise GlassSpecError(f"malformed metric {m!r}; expected [label, value, 'ok'|'amber'|'alert']")
         out.append((m[0], m[1], m[2]))
     return out
 

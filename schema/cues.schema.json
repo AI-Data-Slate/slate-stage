@@ -21,7 +21,7 @@
     },
     "cast_map": {
       "type": "object",
-      "description": "Speaker id -> actor id (DRONE: nine, ADEPT: ferrum)",
+      "description": "Speaker id -> actor id (default: DRONE: nine, ADEPT: ferrum, SCUM: scum, INQUISITOR: inquisitor)",
       "additionalProperties": {"type": "string"}
     },
     "turns": {

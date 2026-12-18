@@ -73,14 +73,14 @@ def _check_receipt(receipt: Any, m: dict) -> None:
     hot = receipt.get("hot", [])
     if not isinstance(hot, list) or any(isinstance(i, bool) or not isinstance(i, int) for i in hot):
         _fail("over.glass.receipt.hot must be a list of 0-based ints")
+    if "metrics" in receipt and not isinstance(receipt["metrics"], list):
+        _fail("over.glass.receipt.metrics must be a list")
     for item in receipt.get("metrics", []):
         if not (isinstance(item, list | tuple) and len(item) == 3):
             _fail("over.glass.receipt.metrics items must be [label, value, tone]")
         if not all(isinstance(x, str) for x in item):
             _fail("over.glass.receipt.metrics items must be strings")
         _check_enum("metric tone", item[2], m["enums"]["metric_tone"])
-    if "metrics" in receipt and not isinstance(receipt["metrics"], list):
-        _fail("over.glass.receipt.metrics must be a list")
 
 
 def _check_glass(glass: Any, spec: dict, m: dict) -> None:
