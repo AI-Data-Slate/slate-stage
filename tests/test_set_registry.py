@@ -266,3 +266,97 @@ def test_build_set_forwards_an_opts_glass_ref(calls, tmp_path: Path):
         None, Setup("reliquary_v1"), tmp_path, "preview", {"art_root": art, "glass_ref": "g.png"}
     )
     assert dict(calls)["crt_glass"]["opts"]["glass_ref"] == "g.png"
+
+
+# --- procedural Mechanicus screen sets ----------------------------------------------------
+
+PROCEDURAL = ("mechanicus_screen_v1", "mechanicus_screen_compact_v1")
+
+
+@pytest.fixture
+def procedural_calls(monkeypatch: pytest.MonkeyPatch):
+    log: list[tuple[str, dict]] = []
+    root = object()
+
+    def builder(ctx):
+        log.append(("mechanicus_screen", dict(ctx)))
+        return root
+
+    _module(monkeypatch, "sets.mechanicus_screen", builder)
+    for hook in ("atmosphere", "crt_glass", "post"):
+        _module(monkeypatch, f"sets.{hook}", lambda ctx, hook=hook: log.append((hook, ctx)))
+    return log, root
+
+
+def test_procedural_sets_are_registered_and_flagged():
+    assert frozenset(PROCEDURAL) == registry.PROCEDURAL_SETS
+    for set_ref in PROCEDURAL:
+        assert registry.BUILDER_BY_SET[set_ref] == "sets.mechanicus_screen"
+    for set_ref in ("reliquary_v1", "reliquary_portrait_v1", "primus_math_v1"):
+        assert set_ref not in registry.PROCEDURAL_SETS
+
+
+@pytest.mark.parametrize("set_ref", PROCEDURAL)
+def test_procedural_set_builds_without_any_staged_art(procedural_calls, tmp_path: Path, set_ref):
+    log, root = procedural_calls
+    opts = {"art_root": tmp_path / "no_art_here"}
+    assert registry.build_set(None, Setup(set_ref), WORKTREE, "preview", opts) is root
+    assert [name for name, _ in log] == ["mechanicus_screen"]
+    ctx = log[0][1]
+    assert ctx["set_ref"] == set_ref and ctx["profile"] == "preview"
+
+
+@pytest.mark.parametrize("set_ref", PROCEDURAL)
+def test_procedural_set_never_reads_a_manifest(
+    procedural_calls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, set_ref
+):
+    def boom(*args, **kwargs):
+        raise AssertionError("procedural sets must not touch the staged-art manifest")
+
+    monkeypatch.setattr(registry, "load_manifest", boom)
+    monkeypatch.setattr(registry, "_staged_art", boom)
+    assert registry.build_set(None, Setup(set_ref), WORKTREE, None, {}) is not None
+
+
+@pytest.mark.parametrize("set_ref", PROCEDURAL)
+@pytest.mark.parametrize(
+    ("profile", "expected"),
+    [
+        (None, ["mechanicus_screen"]),
+        ("preview", ["mechanicus_screen"]),
+        ("show", ["mechanicus_screen", "post"]),
+        ("hero", ["mechanicus_screen", "post"]),
+    ],
+)
+def test_procedural_set_skips_raster_hooks_but_keeps_post(
+    procedural_calls, tmp_path: Path, set_ref, profile, expected
+):
+    log, _ = procedural_calls
+    registry.build_set(None, Setup(set_ref), WORKTREE, profile, {"art_root": tmp_path})
+    assert [name for name, _ in log] == expected
+
+
+def test_procedural_set_with_hooks_off_runs_only_the_builder(
+    procedural_calls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("SLATE_SET_HOOKS", "off")
+    log, root = procedural_calls
+    assert registry.build_set(None, Setup(PROCEDURAL[0]), WORKTREE, "show", {}) is root
+    assert [name for name, _ in log] == ["mechanicus_screen"]
+
+
+def test_procedural_builder_without_a_root_builds_nothing(monkeypatch: pytest.MonkeyPatch):
+    _module(monkeypatch, "sets.mechanicus_screen", lambda ctx: None)
+    assert registry.build_set(None, Setup(PROCEDURAL[0]), WORKTREE, None, {}) is None
+
+
+def test_raster_sets_still_require_staged_art_and_keep_their_hooks(calls, tmp_path: Path):
+    for set_ref in ("reliquary_v1",):
+        assert (
+            registry.build_set(None, Setup(set_ref), WORKTREE, "show", {"art_root": tmp_path})
+            is None
+        )
+    registry.build_set(
+        None, Setup("reliquary_v1"), WORKTREE, "show", {"art_root": _stage(tmp_path / "a")}
+    )
+    assert [name for name, _ in calls[1:]] == ["reliquary", "atmosphere", "crt_glass", "post"]
