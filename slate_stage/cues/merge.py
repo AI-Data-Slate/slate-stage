@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-DEFAULT_CAST_MAP = {"DRONE": "nine", "ADEPT": "ferrum"}
+DEFAULT_CAST_MAP = {
+    "DRONE": "nine",
+    "ADEPT": "ferrum",
+    "SCUM": "scum",
+    "INQUISITOR": "inquisitor",
+}
 VISEME_SHAPES = frozenset("ABCDEFGHX")
 
 

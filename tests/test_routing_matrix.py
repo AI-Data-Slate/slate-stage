@@ -16,6 +16,7 @@ def test_matrix_file_is_versioned_and_covers_every_setup():
     assert set(m["setups"]) == {
         "cog_writ", "cog_intercept", "cog_sermon", "cog_skull_cam", "exhibit", "section",
         "outro", "intro", "intrusion", "cog_intrusion", "cog_primus", "cog_understudy", "cog_drz",
+        "cog_inquisitor",
     }  # fmt: skip
 
 
