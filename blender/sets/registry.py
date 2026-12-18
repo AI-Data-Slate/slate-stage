@@ -19,7 +19,14 @@ BUILDER_BY_SET: dict[str, str] = {
     "reliquary_v1": "sets.reliquary",
     "reliquary_portrait_v1": "sets.reliquary_portrait",
     "primus_math_v1": "sets.primus",
+    "mechanicus_screen_v1": "sets.mechanicus_screen",
+    "mechanicus_screen_compact_v1": "sets.mechanicus_screen",
 }
+# Sets built from code alone: no staged raster plates, and no raster-only hooks.
+PROCEDURAL_SETS: frozenset[str] = frozenset(
+    {"mechanicus_screen_v1", "mechanicus_screen_compact_v1"}
+)
+PROCEDURAL_SKIPPED_HOOKS = ("atmosphere", "crt_glass")
 # Sets that reuse another set's staged art (manifest, layers, flames) instead of their own.
 ART_REF_BY_SET: dict[str, str] = {"reliquary_portrait_v1": "reliquary_v1"}
 HOOKS = ("atmosphere", "crt_glass", "post")
@@ -71,7 +78,8 @@ def build_set(scene_model, setup, repo_root, profile, opts):
     opts = dict(opts or {})
     art_root = Path(opts.get("art_root") or DEFAULT_ART_ROOT)
     art_ref = ART_REF_BY_SET.get(setup.set_ref, setup.set_ref)
-    if not _staged_art(art_ref, repo_root, art_root):
+    procedural = setup.set_ref in PROCEDURAL_SETS
+    if not procedural and not _staged_art(art_ref, repo_root, art_root):
         return None
     opts.setdefault("lights", DEFAULT_LIGHTS)
     ctx = {
@@ -97,6 +105,8 @@ def build_set(scene_model, setup, repo_root, profile, opts):
         return root
     for name in HOOKS:
         if name == "post" and profile not in POST_PROFILES:
+            continue
+        if procedural and name in PROCEDURAL_SKIPPED_HOOKS:
             continue
         hook = _load_hook(name)
         if hook is not None:
