@@ -203,6 +203,60 @@ def test_preset_without_a_mechanicus_set_fails_closed(manifest):
         _build(_reseal(manifest))
 
 
+def test_procedural_set_names_agree_between_build_and_registry():
+    assert set(registry.PROCEDURAL_SETS) == set(sb.PROCEDURAL_SETS)
+
+
+def test_explicit_set_ref_on_feed_without_glass_spec(manifest):
+    feed = next(w for w in manifest["windows"] if w["camera"] == "cog_feed")
+    feed["glass_spec"], feed["set_ref"] = None, PROC[0]
+    scene = _build(_reseal(manifest))
+    s = next(s for s in scene.setups if s.set_ref == PROC[0])
+    assert s.id.startswith("cog_feed_blank_") and s.cast_marks == {}
+
+
+def test_view_screen_set_leaves_blank_feed_on_reliquary(manifest):
+    next(w for w in manifest["windows"] if w["camera"] == "cog_feed")["glass_spec"] = None
+    scene = _build(_reseal(manifest), view_screen_set=PROC[0])
+    assert all(s.set_ref == "reliquary_v1" for s in scene.setups)
+
+
+def test_null_screen_preset_means_default(manifest):
+    feed = next(w for w in manifest["windows"] if w["camera"] == "cog_feed")
+    feed["set_ref"], feed["screen_preset"] = PROC[0], None
+    s = next(s for s in _build(_reseal(manifest)).setups if s.set_ref == PROC[0])
+    assert s.camera_rotation == imp.msm.camera_for("front")["rotation"]
+
+
+@pytest.mark.parametrize("cam", ["cog_wide", "cog_close"])
+def test_mechanicus_set_ref_on_non_feed_window_fails_closed(manifest, cam):
+    w = next((w for w in manifest["windows"] if w["camera"] == cam), None)
+    if w is None:
+        pytest.skip(f"fixture has no {cam} window")
+    w["set_ref"] = PROC[0]
+    with pytest.raises(imp.ImportErr, match="cog_feed"):
+        _build(_reseal(manifest))
+
+
+def test_view_screen_set_never_routes_non_feed_windows(manifest):
+    scene = _build(manifest, view_screen_set=PROC[0])
+    assert [s.set_ref for s in scene.setups if s.id.startswith(("cog_wide", "cog_close"))] == [
+        "reliquary_v1"
+    ] * sum(1 for s in scene.setups if s.id.startswith(("cog_wide", "cog_close")))
+
+
+def test_smoke_scene_matches_front_preset_and_hides_cast():
+    scene, errors = load_scene(ROOT / "scenes/set_mechanicus_screen.yaml")
+    assert scene is not None and not errors
+    s = scene.setups[0]
+    cam = imp.msm.camera_for("front")
+    assert s.set_ref in PROC and registry.should_hide_cast(s)
+    assert (s.camera_pos, s.camera_rotation, s.camera_lens_mm) == (
+        cam["position"], cam["rotation"], cam["lens_mm"],
+    )  # fmt: skip
+    assert s.glass_ref is not None and (ROOT / s.glass_ref).is_file()
+
+
 def test_unknown_view_screen_set_fails_closed(manifest):
     with pytest.raises(imp.ImportErr, match="view_screen_set"):
         _build(manifest, view_screen_set="reliquary_v1")

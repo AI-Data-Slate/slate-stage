@@ -147,6 +147,9 @@ CAMERA_PRESETS: dict[str, dict] = {
 }
 
 
+_AIM_EPS = 1e-9  # below this a camera aim has no direction / no defined horizon
+
+
 def camera_rotation_deg(
     position: tuple[float, float, float], target: tuple[float, float, float]
 ) -> tuple[float, float, float]:
@@ -158,9 +161,9 @@ def camera_rotation_deg(
     """
     dx, dy, dz = (float(t) - float(p) for p, t in zip(position, target, strict=True))
     horizontal = math.hypot(dx, dy)
-    if math.hypot(horizontal, dz) < 1e-9:
+    if math.hypot(horizontal, dz) < _AIM_EPS:
         raise ValueError("camera position and target coincide")
-    if horizontal < 1e-9:
+    if horizontal < _AIM_EPS:
         raise ValueError("camera aimed straight up or down has no defined horizon")
     pitch = 90.0 + math.degrees(math.atan2(dz, horizontal))
     yaw = -math.degrees(math.atan2(dx, dy))

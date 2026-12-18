@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from slate_stage.qa.geometry import camera_basis
 from slate_stage.sets import mechanicus_screen_math as msm
 
 WORKTREE = Path(__file__).resolve().parents[1]
@@ -316,6 +317,10 @@ def test_every_preset_rotation_aims_at_its_target(name):
     d = [t - p for p, t in zip(cam["position"], cam["target"], strict=True)]
     n = math.sqrt(sum(c * c for c in d))
     assert _look_dir(cam["rotation"]) == pytest.approx([c / n for c in d], abs=1e-9)
+    # cross-check against the renderer/QA basis, not only the local helper
+    _right, up, fwd = camera_basis(cam["position"], cam["rotation"])
+    assert fwd == pytest.approx([c / n for c in d], abs=1e-9)
+    assert up[2] > 0.0  # level horizon: camera up stays in the upper hemisphere
     assert len(cam["rotation"]) == 3 and cam["rotation"][1] == 0.0
 
 

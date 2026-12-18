@@ -219,7 +219,11 @@ def _setup_target(w: dict, cam: str, view_screen_set: str | None) -> tuple[str, 
         return DEFAULT_SET_REF, ""
     if set_ref not in msm.SET_REF_VARIANTS:
         _fail(f"{wid}: unknown set_ref {set_ref!r}")
-    preset = w.get("screen_preset", DEFAULT_SCREEN_PRESET)
+    if cam != "cog_feed":  # the screen set replaces only the feed view, never the wide crop
+        _fail(f"{wid}: mechanicus set_ref {set_ref!r} is only valid on a cog_feed window")
+    preset = w.get("screen_preset")
+    if preset is None:
+        preset = DEFAULT_SCREEN_PRESET
     if not isinstance(preset, str) or preset not in msm.CAMERA_PRESETS:
         _fail(f"{wid}: unknown screen_preset {preset!r}")
     return set_ref, preset
