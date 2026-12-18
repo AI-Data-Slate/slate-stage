@@ -46,8 +46,11 @@ maps them to video time when the scene WAV is laid into the rendered mix.
 
 ## `cast_map`
 
-`{"DRONE": "nine", "ADEPT": "ferrum"}` — speaker ids from youtube-pilot mapped to stage
-actor ids. Nine = Os Capitis IX (`skull_mk3`); Ferrum = Adept Ferrum Vox (`adept_v3`).
+`{"DRONE": "nine", "ADEPT": "ferrum", "SCUM": "scum", "INQUISITOR": "inquisitor"}` — speaker
+ids from youtube-pilot mapped to stage actor ids. Nine = Os Capitis IX (`skull_mk3`); Ferrum =
+Adept Ferrum Vox (`adept_v3`). `scum` and `inquisitor` are guest speakers: the cue pipeline
+accepts them by default, but rigs for them ship separately. Pass an explicit `cast_map` to
+override the whole default (a two-speaker map stays valid).
 
 ## `turns[]`
 

@@ -53,26 +53,34 @@ def _check_enum(name: str, value: Any, allowed: list[str]) -> None:
         _fail(f"{name}={value!r} not in {allowed}")
 
 
+def _text_or_lines(value: Any) -> bool:
+    return isinstance(value, str) or (
+        isinstance(value, list) and bool(value) and all(isinstance(line, str) for line in value)
+    )
+
+
 def _check_receipt(receipt: Any, m: dict) -> None:
     if not isinstance(receipt, dict):
         _fail("over.glass.receipt must be an object")
     extra = set(receipt) - set(m["receipt_keys"])
     if extra:
         _fail(f"unknown over.glass.receipt keys {sorted(extra)}")
-    for k in ("tag", "quote", "source"):
+    if "quote" in receipt and not _text_or_lines(receipt["quote"]):
+        _fail("over.glass.receipt.quote must be a string or a non-empty list of strings")
+    for k in ("tag", "source"):
         if k in receipt and not isinstance(receipt[k], str):
             _fail(f"over.glass.receipt.{k} must be a string")
     hot = receipt.get("hot", [])
     if not isinstance(hot, list) or any(isinstance(i, bool) or not isinstance(i, int) for i in hot):
         _fail("over.glass.receipt.hot must be a list of 0-based ints")
+    if "metrics" in receipt and not isinstance(receipt["metrics"], list):
+        _fail("over.glass.receipt.metrics must be a list")
     for item in receipt.get("metrics", []):
         if not (isinstance(item, list | tuple) and len(item) == 3):
             _fail("over.glass.receipt.metrics items must be [label, value, tone]")
         if not all(isinstance(x, str) for x in item):
             _fail("over.glass.receipt.metrics items must be strings")
         _check_enum("metric tone", item[2], m["enums"]["metric_tone"])
-    if "metrics" in receipt and not isinstance(receipt["metrics"], list):
-        _fail("over.glass.receipt.metrics must be a list")
 
 
 def _check_glass(glass: Any, spec: dict, m: dict) -> None:
@@ -115,7 +123,7 @@ _OVER_CHECKS = {
     "mask_charges": lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0,
     "mask_shatter_at": lambda v: _num(v) and v >= 0,
     "credit": lambda v: isinstance(v, str),
-    "caption": lambda v: isinstance(v, str),
+    "caption": _text_or_lines,
 }
 _OVER_ENUMS = {
     "scum_variant": "scum_variant",

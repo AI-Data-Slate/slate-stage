@@ -2,7 +2,7 @@
   "schema_version": "slate-stage/routing-matrix/v1",
   "enums": {
     "status_tone": ["amber", "bone", "green", "red"],
-    "metric_tone": ["alert", "ok"],
+    "metric_tone": ["alert", "amber", "ok"],
     "scum_variant": ["keyboard", "point"],
     "primus_mood": ["alarm_error", "exasperated", "idle", "lecturing", "neutral", "smug"],
     "mask_state": [
@@ -73,6 +73,12 @@
       "renderer": "scripts/episode.py",
       "displays": ["none", "copy", "receipt", "copy+ask", "feed"],
       "over": ["caption", "credit", "glass", "scum_hype", "scum_variant"], "glass": null
+    },
+    "cog_inquisitor": {
+      "kind": "specialist", "camera": null, "route": "retained_compositor",
+      "renderer": "scripts/episode.py",
+      "displays": ["none", "copy", "receipt", "copy+ask", "feed"],
+      "over": ["glass"], "glass": null
     },
     "cog_primus": {
       "kind": "specialist", "camera": null, "route": "retained_compositor",
