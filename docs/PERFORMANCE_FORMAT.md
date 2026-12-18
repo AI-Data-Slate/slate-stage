@@ -76,6 +76,13 @@ Mood presets (additive offsets from neutral, clamped per channel) from
 - `slate_stage.perform.curves` — frame conversion, envelope easing, key compression.
 - `slate_stage.perform.actors` — the two actor rule sets.
 
+Idle channels span the whole scene, not just the actor's own turns: from frame 0 to the
+later of the last turn end (any actor) and `cues.duration`. Nine's `hover` and Ferrum's
+blinks, `servo_a`/`servo_b` listening sway (slow sine, 1.0/1.5 degrees, 5 s period, active
+only outside Ferrum's turns) and mood channels therefore never freeze before a host's first
+turn, after their last, or in a listening window shorter than the 4 s blink period. Speech
+channels still sit at rest outside the actor's own turns.
+
 No RNG: idle motion uses sine waves with a phase derived from a stable hash of the actor
 id, so two runs produce byte-identical output.
 
