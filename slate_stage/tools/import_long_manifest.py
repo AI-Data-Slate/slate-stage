@@ -44,6 +44,7 @@ SCHEMA_VERSION = "slate-stage/long-manifest/v1"
 TOL = 1e-6
 PATH_KEYS = ("rel_path", "stem_rel_path", "words_rel_path", "rhubarb_rel_path", "renderer")
 DEFAULT_CAST_MAP = {"DRONE": "nine", "ADEPT": "ferrum"}
+STAGE_CAST_IDS = frozenset(DEFAULT_CAST_MAP.values())
 DEFAULT_SET_REF = "reliquary_v1"
 DEFAULT_SCREEN_PRESET = "front"
 
@@ -230,10 +231,11 @@ def _setup_target(w: dict, cam: str, view_screen_set: str | None) -> tuple[str, 
 
 
 def _dominant_actor(turns: list[dict], f0: int, f1: int) -> str:
+    """Stage-cast actor with the most overlap; guest turns never own a beat (not in Scene.cast)."""
     best, best_ov = "ferrum", 0
     for t in turns:  # turn_index order: strict '>' keeps the earliest on ties
         ov = min(f1, t["scene_end_frame"]) - max(f0, t["scene_start_frame"])
-        if t.get("actor_id") and ov > best_ov:
+        if t.get("actor_id") in STAGE_CAST_IDS and ov > best_ov:
             best, best_ov = t["actor_id"], ov
     return best
 

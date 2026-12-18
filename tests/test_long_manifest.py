@@ -365,3 +365,59 @@ def test_cli_non_json_and_non_object_exit_2(tmp_path):
              "--out-cues", str(tmp_path / "c.json"), "--allow-placeholder-glass"]
         )  # fmt: skip
         assert rc == 2
+
+
+def _with_guest(manifest: dict, speaker: str, actor: str) -> dict:
+    """Turn the middle ferrum turn into a guest turn so it dominates a candidate_stage window."""
+    m = copy.deepcopy(manifest)
+    t = m["speech_turns"][1]
+    t["speaker"], t["actor_id"] = speaker, actor
+    return resealed(m)
+
+
+GUESTS = [("INQUISITOR", "inquisitor"), ("SCUM", "scum")]
+
+
+@pytest.mark.parametrize(("speaker", "actor"), GUESTS)
+def test_dominant_actor_ignores_guest_turns(manifest, speaker, actor):
+    turns = copy.deepcopy(manifest["speech_turns"][:2])
+    turns[1]["speaker"], turns[1]["actor_id"] = speaker, actor  # guest 135-195 dominates 120-180
+    assert imp._dominant_actor(turns, 120, 180) == "nine"
+    assert imp._dominant_actor(turns[1:], 150, 190) == "ferrum"  # guest only -> silent default
+    assert frozenset({"nine", "ferrum"}) == imp.STAGE_CAST_IDS
+
+
+@pytest.mark.parametrize(("speaker", "actor"), GUESTS)
+def test_guest_overlap_keeps_beats_on_stage_cast(manifest, tmp_path, speaker, actor):
+    m = _with_guest(manifest, speaker, actor)
+    art = imp.import_scene(m, SCENE, allow_placeholder_glass=True)
+    assert {b.actor_id for b in art.scene.beats} <= {"nine", "ferrum"}
+    assert {c.id for c in art.scene.cast} == {"nine", "ferrum"}
+    assert any(t["actor"] == actor for t in art.cues["turns"])
+    assert art.cues["cast_map"][speaker] == actor and actor in art.cues["envelope"]
+    assert validate_cues(art.cues) == []
+    path = tmp_path / "scene.yaml"
+    path.write_text(yaml.safe_dump(imp.scene_dict(art.scene), sort_keys=False))
+    (tmp_path / "cues.json").write_text(json.dumps(art.cues))
+    scene, errors = load_scene(path)
+    assert not errors and scene is not None
+    assert validate_semantics(scene, path) == []
+
+
+@pytest.mark.parametrize(("speaker", "actor"), GUESTS)
+def test_guest_overlap_via_cli(manifest, tmp_path, speaker, actor):
+    src = tmp_path / "m.json"
+    src.write_text(json.dumps(_with_guest(manifest, speaker, actor)))
+    out = tmp_path / "o"
+    rc = imp.main(
+        ["--manifest", str(src), "--scene-id", SCENE, "--out-scene", str(out / "scene.yaml"),
+         "--out-cues", str(out / "cues.json"), "--allow-placeholder-glass"]
+    )  # fmt: skip
+    assert rc == 0
+    scene, errors = load_scene(out / "scene.yaml")
+    assert not errors and validate_semantics(scene, out / "scene.yaml") == []
+    assert {b.actor_id for b in scene.beats} <= {"nine", "ferrum"}
+    cues = json.loads((out / "cues.json").read_text())
+    assert any(t["actor"] == actor for t in cues["turns"])
+    perf = json.loads((out / "performance.json").read_text())
+    assert set(perf["actors"]) <= {"nine", "ferrum"}
