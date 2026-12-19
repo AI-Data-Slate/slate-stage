@@ -17,6 +17,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from slate_stage import camera_moves
 from slate_stage.camera_program import active_setup, camera_state_at
 from slate_stage.rigs.poses import REST, library_for_rig
 
@@ -98,7 +99,10 @@ def inside_camera_move(scene: Scene, t: float) -> bool:
 
 
 def _vec(state) -> tuple[float, ...]:
-    return (*state.position, *state.rotation, *state.shift, state.lens_mm)
+    # A stub (all-zero) rotation is rendered aimed at the stub look-at point, so
+    # compare the rotation that is actually on screen, not the raw Euler triple.
+    rotation = camera_moves.explicit_rotation(state.position, state.rotation)
+    return (*state.position, *rotation, *state.shift, state.lens_mm)
 
 
 def _same_pose(a, b) -> bool:

@@ -305,6 +305,14 @@
             "type": "number",
             "minimum": 0,
             "description": "End time in seconds"
+          },
+          "move_kind": {
+            "enum": ["lerp", "orbit", "dolly_zoom", "path", "rack", "walk", null],
+            "description": "Trajectory kind; null/lerp interpolates between the two setups"
+          },
+          "params": {
+            "type": "object",
+            "description": "Per-kind parameters (see docs/SCENE_FORMAT.md); required/unknown keys are checked by slate_stage.validate"
           }
         }
       }

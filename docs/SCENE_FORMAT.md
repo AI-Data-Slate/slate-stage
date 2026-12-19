@@ -120,6 +120,31 @@ reads the original lip-sync curves. Every library pose is also baked to a named
 | `setup_id` | string | Starting setup |
 | `target_setup_id` | string \| null | Ending setup (null = stationary) |
 | `t_start`, `t_end` | number ≥ 0 | Move duration (`t_end > t_start`) |
+| `move_kind` | `lerp` \| `orbit` \| `dolly_zoom` \| `path` \| `rack` \| `walk` \| null | Optional trajectory (default null = `lerp`: interpolate `setup_id` → `target_setup_id`, unchanged) |
+| `params` | object | Per-kind parameters below (default `{}`); unknown or missing keys fail validation |
+
+Named trajectories are pure Python (`slate_stage/camera_moves.py`) and are baked per frame by the
+same layered-action keyframing as every other move. Every move is continuous with its neighbours:
+the pose eases from the `setup_id` station at `t_start` into the trajectory, and, when
+`target_setup_id` is set, from the trajectory into that station at `t_end` (lens and shift ease
+start → end as well; no correction is applied when the params already agree with the stations).
+Without `target_setup_id` the move ends on the trajectory's own end pose. `dolly_zoom` owns its
+lens, so it requires `lens_start_mm` to equal the start setup's `camera_lens_mm` and rejects
+`target_setup_id`. Points are `[x, y, z]` metres; `target` is a world point the camera aims at.
+Camera move ids must be unique.
+
+| `move_kind` | Required `params` | Optional `params` |
+|---|---|---|
+| `orbit` | `target`, `radius_m` > 0, `angle_deg_start`, `angle_deg_end` (must differ; 0° = +X, counter-clockwise) | `height_m` (camera height above `target`; default the start station's) |
+| `dolly_zoom` | `target`, `lens_start_mm` > 0, `lens_end_mm` > 0 | — (distance follows `lens / lens_start_mm` from the start station on a 36 mm sensor, so subject width stays constant) |
+| `path` | `waypoints` (≥ 2 points, non-zero length; Catmull-Rom through each) | `target` *or* `look_at` (one point per waypoint); neither = follow the path tangent |
+| `rack` | `focus_start_m` > 0, `focus_end_m` > 0 (must differ) | — (camera held; start setup needs `camera_fstop > 0`; smoothstep pull) |
+| `walk` | — | `amplitude_m` ≥ 0 (0.02), `rot_deg` ≥ 0 (0.4), `freq_hz` > 0 (1.5), `seed` int (default: stable hash of the move `id`) |
+
+`walk` is a deterministic damped-spring handheld offset on the base station (zero at both ends of
+the move). During a `rack` move `camera_focus_m` is replaced by the pulled distance and
+`dof.focus_distance` keys ramp linearly; hard cuts and every other DOF key stay `CONSTANT`.
+Colour grading stays in `ffmpeg`; none of these moves touch the compositor.
 
 ## `fx[]`
 

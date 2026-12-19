@@ -19,6 +19,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["blender", "tests"]
 addopts = "-q"
 
 [tool.ruff]
