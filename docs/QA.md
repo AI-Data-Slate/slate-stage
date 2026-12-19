@@ -27,6 +27,24 @@ Workflow for agents iterating on a scene before any full render.
    (360px cells, three 28px caption lines: time / beat / setup) sized for phone viewing.
    `round(t*fps)+1`, nearest available if missing.
 
+   Spatial QA add-ons (fast, Blender-side):
+
+   - `--gray-blockout`: every surface becomes one matte neutral gray (`0.5, 0.5, 0.5`,
+     roughness `0.9`, no emission), lights go white, world neutral gray, and atmosphere and
+     glass objects are hidden. Zero colour leakage for human sign-off or video-model
+     reference passes. Off by default; `preview`/`show`/`hero` are unchanged.
+   - `--off-axis`: writes `off_axis_sheet.png`, three Workbench views (elevated 3/4,
+     opposite side, rear) stacked in one phone-width column with large captions. Use it to
+     spot floating geometry and missing backs the show camera never sees. The show camera is
+     restored afterwards.
+   - `--qa` also writes `qa_clearance.json` (`passed`, `min_clearance_m`, `worst_distance_m`,
+     `violations` as `{frame, t_s, object, distance_m, cam_pos}`, `reasons`), picked up by
+     `stage_build --merge-qa`. It builds one BVH per Blender session and checks every camera
+     frame; any frame closer than 0.45 m to solid geometry fails. Atmosphere (dust, haze,
+     fog, volumes, particles), cutout cards, glass and meshes under 5 cm are ignored; pass
+     `ignore_prefixes` to `clearance_check.run` to skip more by name prefix. No solid
+     geometry or no frames also fails.
+
    Rebuild just the sheet (pure Python): `uv run python -m slate_stage.contact_sheet scenes/sample.yaml out`
 
 2. **Numeric gates** (no model needed; exit 0 pass / 1 fail, reasons printed):

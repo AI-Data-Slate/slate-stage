@@ -64,7 +64,7 @@ jobs:
           mkdir -p out
           # Blender embeds its own Python; install runtime deps for that interpreter.
           BLENDER_PY=/tmp/blender/5.3/python/bin/python3.13
-          "$BLENDER_PY" -m pip install -q --target /tmp/slate-deps pydantic PyYAML
+          "$BLENDER_PY" -m pip install -q --target /tmp/slate-deps pydantic PyYAML pillow
           SLATE_SITE_PACKAGES=/tmp/slate-deps \
           /tmp/blender/blender -b --factory-startup -P blender/director.py -- \
             scenes/sample.yaml out --frames 2 --fast --resolution 320x180 --allow-placeholder-rigs
@@ -78,6 +78,17 @@ jobs:
           /tmp/blender/blender -b --factory-startup -P blender/director.py -- \
             scenes/set_mechanicus_screen.yaml out_mech --frames 2 --fast --resolution 320x180 --allow-placeholder-rigs
           ls out_mech/preview*.png
+
+      - name: QA smoke (gray blockout, off-axis sheet, clearance receipt)
+        run: |
+          mkdir -p out_qa
+          SLATE_SITE_PACKAGES=/tmp/slate-deps \
+          /tmp/blender/blender -b --factory-startup -P blender/director.py -- \
+            scenes/set_mechanicus_screen.yaml out_qa --frames 2 --fast --resolution 320x180 \
+            --allow-placeholder-rigs --gray-blockout --off-axis --qa
+          test -f out_qa/off_axis_sheet.png
+          test -f out_qa/qa_clearance.json
+          cat out_qa/qa_clearance.json
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

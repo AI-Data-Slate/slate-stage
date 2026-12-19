@@ -214,6 +214,8 @@ def main():
         help="Also write blocking.png, bbox_overlay*.png and contact_sheet.png",
     )
     parser.add_argument("--fast", action="store_true", help="Use Workbench instead of EEVEE")
+    parser.add_argument("--gray-blockout", action="store_true", help="Flat gray clay materials")
+    parser.add_argument("--off-axis", action="store_true", help="Also write off_axis_sheet.png")
     parser.add_argument(
         "--profile", choices=("preview", "show", "hero"), default=None, help="Render profile"
     )
@@ -361,25 +363,19 @@ def main():
         resolution = (int(w), int(h))
     if args.hide_cast or should_hide_cast(setup0):
         hide_cast(actor_objects, bpy.data.objects)
+    if args.gray_blockout:
+        import profiles
+
+        print(f"Gray blockout: {profiles.apply_gray_blockout(bpy.context.scene)} objects")
     render_frames(out_dir, args.frames, scene.meta.fps, args.fast, resolution, args.profile)
+    if args.off_axis:
+        import off_axis
 
+        off_axis.render_sheet(out_dir)
     if args.qa:
-        from slate_stage.qa.blocking import build_bbox_overlays, build_blocking_image
-        from slate_stage.qa.contact_sheet import build_contact_sheet
+        from qa_stage import run_qa
 
-        build_blocking_image(scene, out_dir / "blocking.png")
-        build_bbox_overlays(scene, out_dir, args.start)
-        build_contact_sheet(
-            scene,
-            out_dir,
-            out_dir / "contact_sheet.png",
-            start_s=args.start,
-            end_s=args.start + (args.frames - 1) / scene.meta.fps,
-        )
-        import probe_scene
-
-        probe_scene.write_probe(out_dir)
-        print(f"QA artifacts written to {out_dir}")
+        run_qa(scene, out_dir, args.frames, args.start)
 
     print(f"Director complete: outputs in {out_dir}")
 
