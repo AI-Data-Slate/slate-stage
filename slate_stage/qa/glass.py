@@ -18,12 +18,12 @@ from pathlib import Path
 
 from PIL import Image, ImageStat
 
-from slate_stage.qa.plate_parity import glass_rect_in_camera
 from slate_stage.qa.ssim import UsageError
 from slate_stage.sets.reliquary_math import (
     BOXES,
     PORTRAIT_H,
     PORTRAIT_W,
+    glass_rect_for_set,
     portrait_glass_rect_in_frame,
 )
 
@@ -38,24 +38,31 @@ RECEIPT_G_OVER_R = 0.85
 INSET = 0.05
 
 
-def _rect(camera: str, size: tuple[int, int]) -> tuple[float, float, float, float]:
+def _rect(
+    camera: str, size: tuple[int, int], set_ref: str | None = None
+) -> tuple[float, float, float, float]:
     if camera == PORTRAIT_CAMERA:
         px0, py0, px1, py1 = portrait_glass_rect_in_frame()
         kx, ky = size[0] / PORTRAIT_W, size[1] / PORTRAIT_H
         return px0 * kx, py0 * ky, px1 * kx, py1 * ky
-    x0, y0, x1, y1 = glass_rect_in_camera(camera, size)
+    x0, y0, x1, y1 = glass_rect_for_set(set_ref, camera, size)
     return float(x0), float(y0), float(x1), float(y1)
 
 
 def check(
-    frame: Image.Image, camera: str, tone: str = "green", *, require_visible: bool = False
+    frame: Image.Image,
+    camera: str,
+    tone: str = "green",
+    *,
+    require_visible: bool = False,
+    set_ref: str | None = None,
 ) -> dict:
     if tone not in TONES:
         raise UsageError(f"unknown tone {tone!r}; expected one of {list(TONES)}")
     if camera not in BOXES and camera != PORTRAIT_CAMERA:
         known = sorted([*BOXES, PORTRAIT_CAMERA])
         raise UsageError(f"unknown camera {camera!r}; expected one of {known}")
-    rect = _rect(camera, frame.size)
+    rect = _rect(camera, frame.size, set_ref)
     width, height = rect[2] - rect[0], rect[3] - rect[1]
     area = width * height
     clipped = (
@@ -109,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--require-visible", action="store_true", help="fail when glass is off-screen"
     )
+    parser.add_argument("--set-ref", default=None, help="set that rendered the frame")
     parser.add_argument("--json", action="store_true")
     try:
         args = parser.parse_args(argv)
@@ -120,7 +128,13 @@ def main(argv: list[str] | None = None) -> int:
             frame.load()
         except OSError as exc:
             raise UsageError(f"cannot read {args.frame}: {exc}") from exc
-        result = check(frame, args.camera, args.tone, require_visible=args.require_visible)
+        result = check(
+            frame,
+            args.camera,
+            args.tone,
+            require_visible=args.require_visible,
+            set_ref=args.set_ref,
+        )
     except UsageError as exc:
         print(f"glass: {exc}", file=sys.stderr)
         return 2
