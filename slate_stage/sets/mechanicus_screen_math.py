@@ -11,6 +11,7 @@ Axes follow the other sets: the screen faces -Y, X is right, Z is up, metres.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 VARIANTS: tuple[str, ...] = ("reliquary", "compact")
@@ -144,7 +145,44 @@ CAMERA_PRESETS: dict[str, dict] = {
         "lens_mm": 48.0 / DIALOGUE_HEADROOM,
     },
     "dual": {"position": (0.05, -6.30, 0.10), "target": (0.05, 0.0, -0.02), "lens_mm": 42.0},
+    # Manifest camera presets: the whole housing + shrine (exhibit/delay), a tight glass shot
+    # and an off-axis mid shot, so no window ever needs the flat reliquary bezel.
+    "wide": {"position": (0.0, -7.80, 0.10), "target": (0.0, 0.0, -0.02), "lens_mm": 40.0},
+    "close": {"position": (0.0, -3.30, 0.02), "target": (0.0, 0.0, 0.02), "lens_mm": 50.0},
+    "gap": {"position": (0.90, -4.60, 0.05), "target": (0.0, 0.0, 0.0), "lens_mm": 50.0},
 }
+# Default preset of each manifest camera when its window is served by a mechanicus screen.
+CAMERA_PRESET_FOR_CAM: dict[str, str] = {
+    "cog_feed": "front",
+    "cog_wide": "wide",
+    "cog_close": "close",
+    "cog_gap": "gap",
+}
+
+_SEQ_RE = re.compile(r"_\d{4}\.png$", re.IGNORECASE)
+
+
+def sequence_settings(
+    png_name: str,
+    frame_count: int = 1,
+    fps: int = 24,
+    start_s: float = 0.0,
+    force: bool = False,
+) -> dict | None:
+    """Blender image-sequence settings for an animated glass, ``None`` for a still.
+
+    Mirrors ``crt_glass.py``: sequences are 1-indexed (``<prefix>_0001.png`` at t=0 s), so the
+    first shown frame is ``1 + round(start_s * fps)`` via ``frame_offset``.
+    """
+    count = max(1, int(frame_count))
+    if not (force or (count > 1 and _SEQ_RE.search(png_name))):
+        return None
+    return {
+        "frame_duration": count,
+        "frame_start": 1,
+        "frame_offset": int(round(float(start_s) * max(1, int(fps)))),
+        "use_auto_refresh": True,
+    }
 
 
 _AIM_EPS = 1e-9  # below this a camera aim has no direction / no defined horizon

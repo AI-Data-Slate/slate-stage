@@ -36,12 +36,14 @@ except ImportError:  # pragma: no cover - exercised only outside Blender
     bmesh = bpy = Matrix = Vector = None  # type: ignore
 
 from slate_stage.sets.mechanicus_screen_math import (
+    _SEQ_RE,  # noqa: F401  (same pattern as crt_glass.py; used via sequence_settings)
     DEFAULT_DESK_Z,
     DEFAULT_SCREEN_SIZES,
     chamfer_rect_ring,
     convex_crt_grid,
     lancet_points,
     screen_dimensions,
+    sequence_settings,
     variant_for_set_ref,
 )
 
@@ -559,6 +561,7 @@ def make_crt_materials(
     scanline_freq: float = 480.0,
     scanline_depth: float = 0.11,
     tint_rgb: tuple[float, float, float] = (0.95, 1.0, 0.96),
+    sequence: dict | None = None,
 ):
     """Dual-layer convex CRT phosphor + anti-glare smoked specular glass shaders."""
     # 1. Phosphor screen
@@ -625,11 +628,17 @@ def make_crt_materials(
 
     if image_path is not None and image_path.is_file():
         tex = nodes.new("ShaderNodeTexImage")
-        img = bpy.data.images.load(str(image_path), check_existing=True)
+        img = bpy.data.images.load(str(image_path), check_existing=not sequence)
         img.colorspace_settings.name = "sRGB"
         tex.image = img
         tex.extension = "EXTEND"
         tex.interpolation = "Linear"
+        if sequence:  # same playback as crt_glass.py (1-indexed <prefix>_0001.png)
+            img.source = "SEQUENCE"
+            tex.image_user.frame_duration = sequence["frame_duration"]
+            tex.image_user.frame_start = sequence["frame_start"]
+            tex.image_user.frame_offset = sequence["frame_offset"]
+            tex.image_user.use_auto_refresh = sequence["use_auto_refresh"]
         links.new(tc.outputs["UV"], tex.inputs["Vector"])
         src_col = tex.outputs["Color"]
     else:
@@ -1814,6 +1823,7 @@ def build_mechanicus_screen(
     rotation_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
     desk_z: float = DEFAULT_DESK_Z,
     col=None,
+    sequence: dict | None = None,
 ):
     root = bpy.data.objects.new(name, None)
     root.location = location
@@ -1926,7 +1936,11 @@ def build_mechanicus_screen(
 
     # 5. Dual-Layer Convex CRT (Phosphor + Anti-Glare Smoked Specular Glass)
     p_mat, g_mat = make_crt_materials(
-        name, image_path=image_path, emission_strength=emission_strength, tint_rgb=tint_rgb
+        name,
+        image_path=image_path,
+        emission_strength=emission_strength,
+        tint_rgb=tint_rgb,
+        sequence=sequence,
     )
     bulge = 0.050 * min(screen_w, screen_h)
     build_convex_crt(
@@ -2463,6 +2477,7 @@ def swap_screen_texture(
     bounce_energy: float = 14.0,
     strength: float = 1.45,
     tint_rgb: tuple[float, float, float] = (0.95, 1.0, 0.96),
+    sequence: dict | None = None,
 ) -> None:
     """Re-skin an already built screen: new phosphor image and bounce light colour/energy."""
     stem = image_path.stem if image_path else "standby"
@@ -2473,6 +2488,7 @@ def swap_screen_texture(
                 image_path=image_path,
                 emission_strength=strength,
                 tint_rgb=tint_rgb,
+                sequence=sequence,
             )
             obj.data.materials[0] = p_mat
         elif obj.type == "LIGHT" and obj.name.endswith("_CRTBounce"):
@@ -2516,14 +2532,27 @@ def build(ctx: dict):
     if opts.get("shrine_env", True):
         env_root, _, _ = build_shrine_environment(mats, desk_z=desk_z, parent=root)
         env_root["slate_set_layer"] = f"{SET_LAYER}_env"
+    image = _screen_image(ctx)
+    sequence = (
+        sequence_settings(
+            image.name,
+            int(ctx.get("frame_count", 1)),
+            int(ctx.get("fps", 24)),
+            float(ctx.get("start_s", 0.0)),
+            force=bool(opts.get("glass_sequence")),
+        )
+        if image is not None
+        else None
+    )
     screen = build_mechanicus_screen(
         f"MechanicusScreen_{variant.capitalize()}",
         mats=mats,
         screen_w=width,
         screen_h=height,
         variant=variant,
-        image_path=_screen_image(ctx),
+        image_path=image,
         desk_z=desk_z,
+        sequence=sequence,
     )
     screen.parent = root
     screen["slate_set_layer"] = f"{SET_LAYER}_screen"
