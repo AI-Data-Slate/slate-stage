@@ -1,7 +1,9 @@
 """Pure-stdlib PNG integrity gate: signature, chunk lengths, every CRC, IHDR/IDAT/IEND framing.
 
 Frames pulled back from render workers can be truncated or bit-flipped in transit; this walks the
-file structure (no decoding, no Pillow, no bpy) and fails closed with a structured reason.
+file structure (no decoding, no Pillow, no bpy) and fails closed with a structured reason. It
+checks framing and CRCs only: IDAT payloads are not inflated and IHDR depth/colour type are not
+vetted, so a pass means "structurally intact", not "decodable".
 
     python -m slate_stage.qa.png_integrity DIR [--width W --height H --expected-frames N] [--json]
 
@@ -51,7 +53,7 @@ def _fail(reason: str) -> PngResult:
 
 
 def verify_png(path: Path | str, expected: tuple[int, int] | None = None) -> PngResult:
-    """Structurally verify one PNG file. Never raises for bad content; returns the reason."""
+    """Verify one PNG's framing and CRCs (not pixel data). Returns the failure reason."""
     p = Path(path)
     try:
         if p.is_symlink() or not p.is_file():

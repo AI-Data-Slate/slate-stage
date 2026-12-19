@@ -21,7 +21,7 @@ RES = (320, 180)
 
 def _png(p: Path, tag: str) -> Path:
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_bytes(b"\x89PNG\r\n\x1a\nsynthetic:" + tag.encode())
+    p.write_bytes(make_png(seed=sum(tag.encode()) % 256))
     return p
 
 
@@ -110,7 +110,7 @@ def test_one_glass_change_rerenders_only_that_shot(world):
     scene, _ = load_scene(sf)
     before = digests(repo, sf)
     feed = next(s for s in scene.setups if s.id.startswith("cog_feed"))
-    (repo / feed.glass_ref).write_bytes(b"\x89PNG\r\n\x1a\nedited")  # glass_sha256 now stale
+    (repo / feed.glass_ref).write_bytes(make_png(seed=201))  # glass_sha256 now stale
     with pytest.raises(sb.BuildError, match="glass_sha256"):
         digests(repo, sf)
 
@@ -207,8 +207,27 @@ def test_receipt_roundtrip_detects_digest_and_frame_tamper(tmp_path):
     assert set(rec["frame_hashes"]) == {"preview0001.png", "preview0002.png"}
     assert sb.receipt_ok(final, job, "digest-a")
     assert not sb.receipt_ok(final, job, "digest-b")
-    (final / "preview0002.png").write_bytes(b"swapped")
+    (final / "preview0002.png").write_bytes(make_png(seed=99))  # valid PNG, hash mismatch
     assert not sb.receipt_ok(final, job, "digest-a")
+
+
+def test_receipt_ok_rejects_refreshed_corrupt_and_wrong_size_frames(tmp_path):
+    job = _job(2, 2.0)
+    stage, final = tmp_path / "stage", tmp_path / "final"
+    stage.mkdir()
+    for i in (1, 2):
+        (stage / f"preview{i:04d}.png").write_bytes(make_png(4, 4, seed=i))
+    sb.promote(stage, final, job, "d", size=(4, 4))
+    assert sb.receipt_ok(final, job, "d", (4, 4)) and sb.receipt_ok(final, job, "d")
+    frame = final / "preview0002.png"
+    good = frame.read_bytes()
+    for bad in (make_png(8, 8, seed=2), good[:-6], good[:30] + bytes([good[30] ^ 1]) + good[31:]):
+        frame.write_bytes(bad)
+        rec = json.loads((final / sb.RECEIPT).read_text())
+        rec["frame_hashes"]["preview0002.png"] = sb._sha_file(frame)  # attacker refreshes hashes
+        (final / sb.RECEIPT).write_text(json.dumps(rec))
+        assert not sb.receipt_ok(final, job, "d", (4, 4))
+        assert not sb.receipt_ok(final, job, "d")  # recorded qa_png dims pin it without size
 
 
 def test_legacy_receipt_without_shot_digest_is_rebuilt(tmp_path):

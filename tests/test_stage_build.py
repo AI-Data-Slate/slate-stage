@@ -261,6 +261,11 @@ def test_receipt_is_bound_to_inputs_and_survives_garbage(tmp_path):
     write_final(final, j, "aaa")
     (final / "preview0001.png").write_bytes(b"")
     assert not sb.receipt_ok(final, j, "aaa")  # a corrupted frame invalidates the receipt
+    write_final(final, j, "aaa")
+    bad = make_png(2, 2, seed=1)[:-5]  # truncated, receipt hashes refreshed: PNG gate must catch it
+    (final / "preview0001.png").write_bytes(bad)
+    refresh_receipt(final, j, "aaa")
+    assert not sb.receipt_ok(final, j, "aaa", (2, 2))
 
 
 def test_interrupted_swap_never_loses_both_copies(tmp_path):

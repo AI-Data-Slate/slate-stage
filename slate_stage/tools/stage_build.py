@@ -569,6 +569,11 @@ def _count_frames(d: Path) -> int:
 def receipt_ok(
     final: Path, job: StageJob, digest: str | None = None, size: tuple[int, int] | None = None
 ) -> bool:
+    """True when the receipt matches ``job``/``digest`` and every frame still verifies on disk.
+
+    Pass ``size`` (the planned resolution) so a structurally valid frame of the wrong size is
+    rejected; without it the check pins to the receipt's recorded ``qa_png`` dimensions, else to the
+    first frame's."""
     try:
         rec = json.loads((final / RECEIPT).read_text())
     except (OSError, ValueError):
@@ -576,6 +581,11 @@ def receipt_ok(
     if not isinstance(rec, dict) or not isinstance(rec.get("shot_digest"), str):
         return False  # pre-per-shot receipts cannot vouch for a shot: rebuild it
     hashes = rec.get("frame_hashes")
+    qa = rec.get("qa_png")
+    if size is None and isinstance(qa, dict):  # no caller size: pin to the dims promote() recorded
+        w, h = qa.get("width"), qa.get("height")
+        if isinstance(w, int) and isinstance(h, int):
+            size = (w, h)
     names = {f"preview{i:04d}.png" for i in range(1, job["frames"] + 1)}
     return (
         isinstance(hashes, dict)
