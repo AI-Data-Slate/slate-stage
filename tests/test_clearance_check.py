@@ -141,3 +141,48 @@ def test_off_axis_sheet_built(tmp_path):
         assert img.size == (off_axis.TILE_W, 3 * (off_axis.TILE_H + off_axis.CAPTION_H))
     with pytest.raises(ValueError):
         off_axis.build_sheet([], tmp_path / "x.png")
+
+
+def _crossing_fn(odd_axes):
+    return lambda d: 1 if d in [cc.PARITY_DIRS[i] for i in odd_axes] else 2
+
+
+def test_parity_inside_majority_vote():
+    assert cc.parity_inside(_crossing_fn([0, 1, 2]))
+    assert cc.parity_inside(_crossing_fn([0, 2]))  # one grazing ray is outvoted
+    assert not cc.parity_inside(_crossing_fn([1]))
+    assert not cc.parity_inside(_crossing_fn([]))
+
+
+class _FakeTree:
+    """Closed unit box [-1,1]^3 centred at the origin, or an open plane when ``closed`` is False."""
+
+    def __init__(self, closed=True, dist=3.0):
+        self.closed, self.dist = closed, dist
+
+    def find_nearest(self, point):
+        return (object(), None, 0, self.dist)
+
+
+def test_nearest_reports_zero_inside_closed_solid(monkeypatch):
+    monkeypatch.setattr(cc, "_crossings", lambda tree, p, d: 1 if tree.closed else 0)
+    name, dist = cc.nearest([("Crate", _FakeTree(True, 3.0))], (0, 0, 0))
+    assert (name, dist) == ("Crate", 0.0)  # 3 m to the boundary, but the camera is inside
+    name, dist = cc.nearest([("Wall", _FakeTree(False, 3.0))], (0, 0, 0))
+    assert (name, dist) == ("Wall", 3.0)
+
+
+def test_nearest_picks_closest_outside(monkeypatch):
+    monkeypatch.setattr(cc, "_crossings", lambda tree, p, d: 0)
+    trees = [("Far", _FakeTree(False, 5.0)), ("Near", _FakeTree(False, 1.0))]
+    assert cc.nearest(trees, (0, 0, 0)) == ("Near", 1.0)
+
+
+def test_sample_frames_uses_explicit_range_and_start():
+    assert cc.sample_frames(1, 3, 24.0, 2.0) == [(1, 2.0), (2, 2.0417), (3, 2.0833)]
+    assert cc.sample_frames(5, 6, 10.0)[0] == (5, 0.0)  # t_s relative to range start
+
+
+def test_plural_tokens_explicit_not_stemmed():
+    assert cc.is_excluded_name("Cards") and cc.is_excluded_name("glass_panes")
+    assert not cc.is_excluded_name("Pass_Rail") and not cc.is_excluded_name("Boss")

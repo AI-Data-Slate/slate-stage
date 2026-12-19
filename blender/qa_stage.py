@@ -24,5 +24,5 @@ def run_qa(scene, out_dir: Path, frames: int, start_s: float) -> None:
     import probe_scene
 
     probe_scene.write_probe(out_dir)
-    clearance_check.run(out_dir, start_s=start_s)
+    clearance_check.run(out_dir, start_s=start_s, frame_start=1, frame_end=frames)
     print(f"QA artifacts written to {out_dir}")

@@ -32,7 +32,8 @@ MAX_REPORTED = 50
 IGNORE_TOKENS = frozenset(
     {
         "dust", "haze", "fog", "mist", "smoke", "volume", "volumetric", "volumetrics",
-        "particle", "particles", "cutout", "card", "glass", "pane",
+        "particle", "particles", "cutout", "cutouts", "card", "cards", "glass", "pane",
+        "panes", "dusts", "hazes", "fogs", "mists", "volumes",
     }
 )  # fmt: skip
 _SPLIT = re.compile(r"[^a-z0-9]+")
@@ -48,10 +49,7 @@ def is_excluded_name(name: str, ignore_prefixes: tuple[str, ...] = ()) -> bool:
     """True for names that are not solid set geometry (default tokens or custom prefixes)."""
     if any(p and name.startswith(p) for p in ignore_prefixes):
         return True
-    for tok in name_tokens(name):
-        if tok in IGNORE_TOKENS or (tok.endswith("s") and tok[:-1] in IGNORE_TOKENS):
-            return True
-    return False
+    return any(tok in IGNORE_TOKENS for tok in name_tokens(name))
 
 
 def is_tiny(dimensions, min_extent_m: float = MIN_EXTENT_M) -> bool:
@@ -128,10 +126,44 @@ def build_trees(depsgraph, ignore_prefixes: tuple[str, ...] = ()) -> list[tuple[
     return trees
 
 
+PARITY_DIRS = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+_EPS = 1e-4
+
+
+def parity_inside(count_hits) -> bool:
+    """Majority vote of ray-crossing parity along three axes (odd = inside a closed mesh).
+
+    ``count_hits(direction)`` returns how many surface crossings a ray from the point makes.
+    Voting across axes keeps a ray that grazes an edge from flipping the verdict.
+    """
+    odd = sum(1 for d in PARITY_DIRS if count_hits(d) % 2 == 1)
+    return odd >= 2
+
+
+def _crossings(tree, point, direction, limit: int = 256) -> int:
+    from mathutils import Vector  # type: ignore[import-not-found]
+
+    origin, vec, n = Vector(point), Vector(direction), 0
+    while n < limit:
+        hit = tree.ray_cast(origin, vec)
+        if hit is None or hit[0] is None:
+            break
+        n += 1
+        origin = hit[0] + vec * _EPS
+    return n
+
+
 def nearest(trees: list[tuple[str, object]], point) -> tuple[str | None, float | None]:
-    """``(object_name, distance)`` of the closest solid surface to ``point``."""
+    """``(object_name, distance)`` to the closest solid; ``0.0`` when inside a closed solid.
+
+    A point enclosed by a mesh (camera inside a wall block or crate) has a large unsigned
+    distance to that mesh's boundary, so containment is tested by ray parity and reported as
+    zero clearance. Open surfaces (planes) are covered by the distance query alone.
+    """
     best: tuple[str | None, float | None] = (None, None)
     for name, tree in trees:
+        if parity_inside(lambda d, t=tree: _crossings(t, point, d)):
+            return name, 0.0
         hit = tree.find_nearest(point)
         if hit is None or hit[0] is None:
             continue
@@ -140,14 +172,27 @@ def nearest(trees: list[tuple[str, object]], point) -> tuple[str | None, float |
     return best
 
 
+def sample_frames(frame_start: int, frame_end: int, fps: float, start_s: float = 0.0):
+    """``[(frame, t_s)]`` for every frame; ``t_s`` is relative to ``frame_start`` + ``start_s``."""
+    return [
+        (f, round(start_s + (f - frame_start) / fps, 4)) for f in range(frame_start, frame_end + 1)
+    ]
+
+
 def run(
     out_dir,
     scene=None,
     start_s: float = 0.0,
+    frame_start: int | None = None,
+    frame_end: int | None = None,
     min_clearance_m: float = MIN_CLEARANCE_M,
     ignore_prefixes: tuple[str, ...] = (),
 ) -> dict:
-    """Check the active camera over ``frame_start..frame_end``; write ``qa_clearance.json``."""
+    """Check the active camera over every frame; write ``qa_clearance.json``.
+
+    ``frame_start``/``frame_end`` default to the scene range; callers that know the rendered
+    range (``director.py --frames``) pass it so the check never depends on render side effects.
+    """
     if not HAS_BPY:
         raise RuntimeError("clearance_check.run needs Blender (bpy)")
     scene = scene or bpy.context.scene
@@ -155,12 +200,14 @@ def run(
     if cam is None:
         raise RuntimeError("clearance check needs an active scene camera")
     original = scene.frame_current
-    scene.frame_set(scene.frame_start)
+    f0 = scene.frame_start if frame_start is None else frame_start
+    f1 = scene.frame_end if frame_end is None else frame_end
+    scene.frame_set(f0)
     trees = build_trees(bpy.context.evaluated_depsgraph_get(), tuple(ignore_prefixes))
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
     frames: list[dict] = []
     try:
-        for frame in range(scene.frame_start, scene.frame_end + 1):
+        for frame, t_s in sample_frames(f0, f1, fps, start_s):
             scene.frame_set(frame)
             eval_cam = cam.evaluated_get(bpy.context.evaluated_depsgraph_get())
             pos = eval_cam.matrix_world.translation.copy()
@@ -168,7 +215,7 @@ def run(
             frames.append(
                 {
                     "frame": frame,
-                    "t_s": round(start_s + (frame - scene.frame_start) / fps, 4),
+                    "t_s": t_s,
                     "object": obj_name,
                     "distance_m": None if dist is None else round(dist, 4),
                     "cam_pos": [round(c, 4) for c in pos],
