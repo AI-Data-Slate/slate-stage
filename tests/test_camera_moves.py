@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import json
 import math
-import sys
 from pathlib import Path
 
 import pytest
@@ -17,7 +16,6 @@ from slate_stage.schema import Scene
 from slate_stage.validate import load_scene, validate_semantics
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tests"))
 
 
 def _scene(sample_yaml, kind, params, **extra):
@@ -42,25 +40,35 @@ def _errors(scene):
 TARGET = [0.0, 0.0, 1.5]
 
 
+LEFT = (-2.0, -8.0, 1.6)  # left_station camera after the stub pull-back
+
+
 def test_orbit_endpoints_and_midpoint(sample_yaml):
-    p = {"target": TARGET, "radius_m": 3.0, "angle_deg_start": 0, "angle_deg_end": 90}
+    # Trajectory starts exactly at the start station, so no continuity correction.
+    tgt = [0.0, 0.0, 1.35]  # the stub station's own aim point
+    a0 = math.degrees(math.atan2(LEFT[1] - tgt[1], LEFT[0] - tgt[0]))
+    radius = math.hypot(LEFT[0] - tgt[0], LEFT[1] - tgt[1])
+    p = {"target": tgt, "radius_m": radius, "angle_deg_start": a0, "angle_deg_end": a0 + 90}
     scene = _scene(sample_yaml, "orbit", p)
     start, mid, end = (camera_state_at(scene, t) for t in (2.0, 4.0, 6.0))
-    assert start.position[:2] == pytest.approx((3.0, 0.0), abs=1e-9)
-    c = 3.0 * math.cos(math.radians(45))
-    assert mid.position[:2] == pytest.approx((c, c), abs=1e-9)
-    assert end.position[:2] == pytest.approx((0.0, 3.0), abs=1e-9)
+    assert start.position == pytest.approx(LEFT, abs=1e-9)
+    a = math.radians(a0 + 45)
+    assert mid.position[:2] == pytest.approx(
+        (radius * math.cos(a), radius * math.sin(a)), abs=1e-9
+    )
+    a = math.radians(a0 + 90)
+    assert end.position[:2] == pytest.approx((radius * math.cos(a), radius * math.sin(a)), abs=1e-9)
     # Always aims at the target.
     for st in (start, mid, end):
         look = cm.forward_vector(st.rotation)
-        to_t = [TARGET[i] - st.position[i] for i in range(3)]
+        to_t = [tgt[i] - st.position[i] for i in range(3)]
         n = math.sqrt(sum(c * c for c in to_t))
         assert look == pytest.approx([c / n for c in to_t], abs=1e-9)
     assert _errors(scene) == []
 
 
 def test_dolly_zoom_holds_subject_width(sample_yaml):
-    p = {"target": TARGET, "lens_start_mm": 35, "lens_end_mm": 100}
+    p = {"target": TARGET, "lens_start_mm": 50, "lens_end_mm": 100}
     scene = _scene(sample_yaml, "dolly_zoom", p)
     widths = []
     for t in (2.0, 3.0, 4.0, 5.5, 6.0):
@@ -68,14 +76,14 @@ def test_dolly_zoom_holds_subject_width(sample_yaml):
         dist = math.dist(st.position, TARGET)
         widths.append(dist * cm.SENSOR_MM / st.lens_mm)  # subject width at the target plane
     assert widths == pytest.approx([widths[0]] * len(widths), rel=1e-9)
-    assert camera_state_at(scene, 2.0).lens_mm == pytest.approx(35)
+    assert camera_state_at(scene, 2.0).lens_mm == pytest.approx(50)
     assert camera_state_at(scene, 6.0).lens_mm == pytest.approx(100)
-    assert camera_state_at(scene, 4.0).lens_mm == pytest.approx(67.5)
+    assert camera_state_at(scene, 4.0).lens_mm == pytest.approx(75)
     assert _errors(scene) == []
 
 
 def test_path_hits_waypoints_and_aims(sample_yaml):
-    wps = [[-3, -6, 1.6], [0, -5, 2.0], [3, -6, 1.6]]
+    wps = [list(LEFT), [0, -5, 2.0], [3, -6, 1.6]]
     scene = _scene(sample_yaml, "path", {"waypoints": wps, "target": TARGET})
     assert camera_state_at(scene, 2.0).position == pytest.approx(wps[0])
     assert camera_state_at(scene, 4.0).position == pytest.approx(wps[1])
@@ -86,11 +94,15 @@ def test_path_hits_waypoints_and_aims(sample_yaml):
 def test_path_look_at_and_tangent_modes(sample_yaml):
     wps = [[0, -6, 1.6], [2, -6, 1.6]]
     look = [[0, 0, 1.5], [2, 0, 1.5]]
-    s1 = _scene(sample_yaml, "path", {"waypoints": wps, "look_at": look})
+    data = copy.deepcopy(sample_yaml)  # an explicit-rotation station at the first waypoint
+    data["setups"][0]["camera_pos"] = wps[0]
+    data["setups"][0]["camera_rotation"] = list(cm.aim_rotation(_p(wps[0]), _p(look[0])))
+    s1 = _scene(data, "path", {"waypoints": wps, "look_at": look})
     assert _errors(s1) == []
     fwd = cm.forward_vector(camera_state_at(s1, 4.0).rotation)
     assert fwd == pytest.approx((0.0, 1.0, 0.0), abs=0.05)
-    s2 = _scene(sample_yaml, "path", {"waypoints": wps})
+    data["setups"][0]["camera_rotation"] = list(cm.aim_rotation(_p(wps[0]), _p(wps[1])))
+    s2 = _scene(data, "path", {"waypoints": wps})
     fwd = cm.forward_vector(camera_state_at(s2, 4.0).rotation)
     assert fwd == pytest.approx((1.0, 0.0, 0.0), abs=1e-6)
 
@@ -207,7 +219,7 @@ def test_invalid_params_fail_closed(sample_yaml, kind, params, needle):
 
 def test_dolly_zoom_start_on_target_rejected(sample_yaml):
     # left_station camera is at (-2, -8, 1.6) after the stub pull-back.
-    p = {"target": [-2.0, -8.0, 1.6], "lens_start_mm": 35, "lens_end_mm": 70}
+    p = {"target": [-2.0, -8.0, 1.6], "lens_start_mm": 50, "lens_end_mm": 70}
     assert any("coincides" in e for e in _errors(_scene(sample_yaml, "dolly_zoom", p)))
 
 
@@ -264,3 +276,101 @@ def test_rig_ramps_focus_only_on_rack_frames(monkeypatch):
     }
     assert set(modes["dof.aperture_fstop"].values()) == {"CONSTANT"}
     assert set(modes["dof.use_dof"].values()) == {"CONSTANT"}
+
+
+def _p(v):
+    return (float(v[0]), float(v[1]), float(v[2]))
+
+
+RIGHT = (2.0, -8.0, 1.6)
+WAYPOINTS = [[0, -6, 1.6], [3, -4, 2.5], [5, -7, 1.2]]
+CONTINUITY_CASES = [
+    ("orbit", {"target": [1, 0, 1], "radius_m": 4, "angle_deg_start": 10, "angle_deg_end": 200}),
+    ("path", {"waypoints": WAYPOINTS, "target": [0, 0, 1.5]}),
+    ("path", {"waypoints": WAYPOINTS}),
+    ("walk", {"amplitude_m": 0.05, "rot_deg": 1.0, "seed": 3}),
+    ("rack", {"focus_start_m": 2.0, "focus_end_m": 5.0}),
+]
+
+
+def _fstop_scene(sample_yaml, kind, params, **extra):
+    data = copy.deepcopy(sample_yaml)
+    data["setups"][0]["camera_fstop"] = 2.8
+    data["setups"][0]["camera_focus_m"] = 4.0
+    data["setups"][1]["camera_lens_mm"] = 85
+    scene = _scene(data, kind, params, **extra)
+    return scene
+
+
+def _static(sample_yaml):
+    data = copy.deepcopy(sample_yaml)
+    data["camera_moves"] = []
+    return Scene.model_validate(data)
+
+
+def _pose_close(a, b):
+    assert a.position == pytest.approx(b.position, abs=1e-6)
+    # Compare look directions: Euler triples may differ by full turns.
+    # A stub (all-zero) station rotation means "aim at the stub look-at point".
+    fa = cm.forward_vector(cm.explicit_rotation(a.position, a.rotation))
+    fb = cm.forward_vector(cm.explicit_rotation(b.position, b.rotation))
+    assert fa == pytest.approx(fb, abs=1e-6)
+
+
+@pytest.mark.parametrize(("kind", "params"), CONTINUITY_CASES)
+def test_named_moves_start_at_start_station(sample_yaml, kind, params):
+    scene = _fstop_scene(sample_yaml, kind, params)
+    assert _errors(scene) == []
+    ref = camera_state_at(_static(sample_yaml), 1.0)  # static left_station
+    _pose_close(camera_state_at(scene, 2.0), ref)
+    _pose_close(camera_state_at(scene, 2.0 - 1e-7), ref)
+    # Slope is bounded: no frame-sized jump right after the start.
+    nxt = camera_state_at(scene, 2.0 + 1e-6)
+    assert math.dist(nxt.position, ref.position) < 1e-3
+
+
+@pytest.mark.parametrize(("kind", "params"), CONTINUITY_CASES)
+def test_named_moves_land_on_target_station(sample_yaml, kind, params):
+    scene = _fstop_scene(sample_yaml, kind, params, target_setup_id="right_station")
+    assert _errors(scene) == []
+    end = camera_state_at(scene, 6.0)
+    after = camera_state_at(scene, 6.0 + 1e-3)
+    ref = camera_state_at(_static(sample_yaml), 7.0)  # static right_station
+    assert ref.position == pytest.approx(RIGHT)
+    _pose_close(end, ref)
+    assert end.lens_mm == pytest.approx(85)
+    assert end.shift == pytest.approx(ref.shift)
+    assert math.dist(after.position, end.position) < 0.05
+    # No hard camera cut is reported at either end of the move.
+    from slate_stage.transitions import camera_cuts
+
+    assert not [c for c in camera_cuts(scene) if c.t in (2.0, 6.0)]
+
+
+def test_walk_with_target_has_no_yaw_pop(sample_yaml):
+    scene = _scene(sample_yaml, "walk", {"seed": 1}, target_setup_id="right_station")
+    before, at = camera_state_at(scene, 2.0 - 1e-6), camera_state_at(scene, 2.0)
+    _pose_close(at, before)
+
+
+def test_dolly_zoom_lens_and_target_setup_rules(sample_yaml):
+    p = {"target": TARGET, "lens_start_mm": 35, "lens_end_mm": 70}
+    errs = _errors(_scene(sample_yaml, "dolly_zoom", p))
+    assert any("lens_start_mm must equal" in e for e in errs)
+    p["lens_start_mm"] = 50
+    scene = _scene(sample_yaml, "dolly_zoom", p, target_setup_id="right_station")
+    assert any("omit target_setup_id" in e for e in _errors(scene))
+
+
+def test_duplicate_move_ids_and_combined_errors(sample_yaml):
+    data = copy.deepcopy(sample_yaml)
+    walk = {"id": "m1", "setup_id": "left_station", "t_start": 1.0, "t_end": 2.0}
+    data["camera_moves"] = [
+        {**walk, "move_kind": "walk", "params": {}},
+        {**walk, "move_kind": "walk", "params": {"freq_hz": 0}},
+    ]
+    data["beats"][1]["actor_id"] = "ghost"  # an unrelated, camera-free error
+    errs = _errors(Scene.model_validate(data))
+    assert any("Duplicate camera move id 'm1'" in e for e in errs)
+    assert any("freq_hz" in e for e in errs)
+    assert any("unknown actor 'ghost'" in e for e in errs)

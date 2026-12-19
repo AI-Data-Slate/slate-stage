@@ -91,9 +91,6 @@ def validate_semantics(
             )
 
     move_errors = _camera_move_errors(scene)
-    if move_errors:
-        # Later checks sample the camera program; never feed it invalid params.
-        return [*errors, *move_errors]
 
     # Overlapping beats for the same actor
     by_actor: dict[str, list] = {}
@@ -173,6 +170,9 @@ def validate_semantics(
     from slate_stage.transitions import check_screen_axis, extract_boundaries, inside_camera_move
 
     errors.extend(validate_scene_poses(scene))
+    if move_errors:
+        # The checks below sample the camera program; never feed it invalid params.
+        return [*errors, *move_errors]
     bounds = extract_boundaries(scene)
 
     # Shot-transition contract checks
@@ -237,9 +237,13 @@ def _camera_move_errors(scene: Scene) -> list[str]:
 
     setups = {s.id: s for s in scene.setups}
     errors: list[str] = []
+    seen: set[str] = set()
     for move in scene.camera_moves:
         kind = move.move_kind or "lerp"
         label = f"Camera move '{move.id}' ({kind})"
+        if move.id in seen:
+            errors.append(f"Duplicate camera move id '{move.id}'")
+        seen.add(move.id)
         bad = [f"{label}: {e}" for e in camera_moves.param_errors(kind, move.params)]
         errors.extend(bad)
         if kind == "lerp" or bad:
@@ -253,6 +257,13 @@ def _camera_move_errors(scene: Scene) -> list[str]:
             pos, target = station_position(start), move.params["target"]
             if math.dist(pos, tuple(target)) < 1e-6:
                 errors.append(f"{label}: start camera position coincides with target")
+            if abs(move.params["lens_start_mm"] - start.camera_lens_mm) > 1e-6:
+                errors.append(
+                    f"{label}: lens_start_mm must equal start setup '{start.id}' "
+                    f"camera_lens_mm ({start.camera_lens_mm})"
+                )
+            if move.target_setup_id:
+                errors.append(f"{label}: dolly_zoom owns its end optics; omit target_setup_id")
     return errors
 
 

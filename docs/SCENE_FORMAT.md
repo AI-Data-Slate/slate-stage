@@ -124,9 +124,14 @@ reads the original lip-sync curves. Every library pose is also baked to a named
 | `params` | object | Per-kind parameters below (default `{}`); unknown or missing keys fail validation |
 
 Named trajectories are pure Python (`slate_stage/camera_moves.py`) and are baked per frame by the
-same layered-action keyframing as every other move. `target_setup_id` is optional for them; when
-set it supplies the optics after the move ends (and the `walk` end station). Points are
-`[x, y, z]` metres; `target` is a world point the camera aims at.
+same layered-action keyframing as every other move. Every move is continuous with its neighbours:
+the pose eases from the `setup_id` station at `t_start` into the trajectory, and, when
+`target_setup_id` is set, from the trajectory into that station at `t_end` (lens and shift ease
+start → end as well; no correction is applied when the params already agree with the stations).
+Without `target_setup_id` the move ends on the trajectory's own end pose. `dolly_zoom` owns its
+lens, so it requires `lens_start_mm` to equal the start setup's `camera_lens_mm` and rejects
+`target_setup_id`. Points are `[x, y, z]` metres; `target` is a world point the camera aims at.
+Camera move ids must be unique.
 
 | `move_kind` | Required `params` | Optional `params` |
 |---|---|---|

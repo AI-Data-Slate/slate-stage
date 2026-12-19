@@ -76,7 +76,7 @@ def forward_vector(rotation: Vec3) -> Vec3:
     return (x, y, z)
 
 
-def _explicit_rotation(position: Vec3, rotation: Vec3) -> Vec3:
+def explicit_rotation(position: Vec3, rotation: Vec3) -> Vec3:
     """Stub (all-zero) rotation aims at STUB_LOOKAT; make that explicit."""
     if all(abs(r) < 1e-3 for r in rotation):
         from slate_stage.camera_program import STUB_LOOKAT
@@ -157,7 +157,8 @@ def _path(start: Anchor, p: dict, alpha: float) -> MoveSample:
 def _rack(start: Anchor, p: dict, alpha: float) -> MoveSample:
     eased = alpha * alpha * (3.0 - 2.0 * alpha)  # smoothstep
     focus = _lerp(float(p["focus_start_m"]), float(p["focus_end_m"]), eased)
-    return MoveSample(start.position, start.rotation, start.lens_mm, start.shift, focus)
+    rot = explicit_rotation(start.position, start.rotation)
+    return MoveSample(start.position, rot, start.lens_mm, start.shift, focus)
 
 
 def walk_seed(move_id: str, params: dict) -> int:
@@ -215,7 +216,50 @@ def sample(
     alpha: float,
     duration: float,
 ) -> MoveSample:
-    """Sample a non-lerp move at normalised time ``alpha``."""
+    """Sample a non-lerp move at normalised time ``alpha``.
+
+    The raw trajectory is made continuous with the cameras around it: the
+    pose eases from the start setup's pose at ``alpha=0`` into the trajectory
+    and, when ``end`` is given, from the trajectory into the end setup's pose
+    at ``alpha=1`` (the correction is zero when the params already agree with
+    the setups). Lens and shift ease start -> end as well.
+    """
+    if kind == "walk":
+        return _walk(move_id, params, start, end, alpha, duration)
+    raw = _raw(kind, start, params, alpha)
+    lens, shift = raw.lens_mm, raw.shift
+    if end is not None and kind != "dolly_zoom":
+        lens = _lerp(start.lens_mm, end.lens_mm, alpha)
+        shift = (
+            _lerp(start.shift[0], end.shift[0], alpha),
+            _lerp(start.shift[1], end.shift[1], alpha),
+        )
+    raw0, raw1 = _raw(kind, start, params, 0.0), _raw(kind, start, params, 1.0)
+    w = alpha * alpha * (3.0 - 2.0 * alpha)
+    a0_rot = explicit_rotation(start.position, start.rotation)
+    a1_pos, a1_rot = (raw1.position, raw1.rotation)
+    if end is not None:
+        a1_pos, a1_rot = end.position, explicit_rotation(end.position, end.rotation)
+    p, r = [], []
+    for i in range(3):
+        p.append(
+            raw.position[i]
+            + (start.position[i] - raw0.position[i]) * (1.0 - w)
+            + (a1_pos[i] - raw1.position[i]) * w
+        )
+        r.append(
+            raw.rotation[i]
+            + _wrap(a0_rot[i] - raw0.rotation[i]) * (1.0 - w)
+            + _wrap(a1_rot[i] - raw1.rotation[i]) * w
+        )
+    return MoveSample((p[0], p[1], p[2]), (r[0], r[1], r[2]), lens, shift, raw.focus_m)
+
+
+def _wrap(deg: float) -> float:
+    return (deg + 180.0) % 360.0 - 180.0
+
+
+def _raw(kind: str, start: Anchor, params: dict, alpha: float) -> MoveSample:
     if kind == "orbit":
         return _orbit(start, params, alpha)
     if kind == "dolly_zoom":
@@ -224,28 +268,30 @@ def sample(
         return _path(start, params, alpha)
     if kind == "rack":
         return _rack(start, params, alpha)
-    if kind == "walk":
-        # Base: hold the start station, or ease to the target station when given.
-        end = end or start
-        base_pos = _lerp3(start.position, end.position, alpha)
-        base_rot = _lerp3(
-            _explicit_rotation(start.position, start.rotation),
-            _explicit_rotation(end.position, end.rotation),
-            alpha,
-        )
-        d_pos, d_rot = _walk_offset(move_id, params, duration, alpha)
-        pos = (base_pos[0] + d_pos[0], base_pos[1] + d_pos[1], base_pos[2] + d_pos[2])
-        rot = (base_rot[0] + d_rot[0], base_rot[1] + d_rot[1], base_rot[2] + d_rot[2])
-        return MoveSample(
-            pos,
-            rot,
-            _lerp(start.lens_mm, end.lens_mm, alpha),
-            (
-                _lerp(start.shift[0], end.shift[0], alpha),
-                _lerp(start.shift[1], end.shift[1], alpha),
-            ),
-        )
     raise ValueError(f"unknown camera move kind '{kind}'")
+
+
+def _walk(
+    move_id: str,
+    params: dict,
+    start: Anchor,
+    end: Anchor | None,
+    alpha: float,
+    duration: float,
+) -> MoveSample:
+    # Base: hold the start station, or ease to the target station when given.
+    end = end or start
+    base_pos = _lerp3(start.position, end.position, alpha)
+    base_rot = _lerp3(
+        explicit_rotation(start.position, start.rotation),
+        explicit_rotation(end.position, end.rotation),
+        alpha,
+    )
+    d_pos, d_rot = _walk_offset(move_id, params, duration, alpha)
+    pos = (base_pos[0] + d_pos[0], base_pos[1] + d_pos[1], base_pos[2] + d_pos[2])
+    rot = (base_rot[0] + d_rot[0], base_rot[1] + d_rot[1], base_rot[2] + d_rot[2])
+    shift = (_lerp(start.shift[0], end.shift[0], alpha), _lerp(start.shift[1], end.shift[1], alpha))
+    return MoveSample(pos, rot, _lerp(start.lens_mm, end.lens_mm, alpha), shift)
 
 
 # --- parameter validation (fail closed) -------------------------------------
