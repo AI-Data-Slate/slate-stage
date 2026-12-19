@@ -61,7 +61,7 @@
           "setup": {"type": "string", "minLength": 1},
           "camera": {"enum": ["cog_wide", "cog_feed", "cog_close", "cog_gap", null]},
           "set_ref": {"enum": ["reliquary_v1", "mechanicus_screen_v1", "mechanicus_screen_compact_v1"]},
-          "screen_preset": {"enum": ["front", "three_quarter", "dialogue", "dual"]},
+          "screen_preset": {"enum": ["front", "three_quarter", "dialogue", "dual", "wide", "close", "gap"]},
           "route": {"enum": ["candidate_stage", "retained_compositor"]},
           "renderer": {"$ref": "#/$defs/relpath_or_null"},
           "start_frame": {"$ref": "#/$defs/nnint"},

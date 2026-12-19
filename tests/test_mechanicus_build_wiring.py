@@ -92,8 +92,9 @@ def test_raster_sets_still_hash_their_manifest(tmp_path, set_ref):
         _digest(repo, sf, scene)
 
 
-@pytest.mark.parametrize("rel", ["blender/sets/mechanicus_screen.py",
-                                 "slate_stage/sets/mechanicus_screen_math.py"])
+@pytest.mark.parametrize(
+    "rel", ["blender/sets/mechanicus_screen.py", "slate_stage/sets/mechanicus_screen_math.py"]
+)
 def test_editing_the_builder_or_math_changes_the_digest(tmp_path, rel):
     repo, sf, scene = _repo(tmp_path, "mechanicus_screen_v1")
     a = _digest(repo, sf, scene)
@@ -162,10 +163,7 @@ def test_view_screen_set_routes_cog_feed_with_glass(manifest, set_ref):
 
 
 def test_distinct_set_and_preset_get_distinct_deterministic_ids(manifest):
-    ids = {
-        sr: [s.id for s in _build(manifest, view_screen_set=sr).setups]
-        for sr in (None, *PROC)
-    }
+    ids = {sr: [s.id for s in _build(manifest, view_screen_set=sr).setups] for sr in (None, *PROC)}
     assert ids[None] != ids[PROC[0]] != ids[PROC[1]]
     assert len({i for v in ids.values() for i in v if i.startswith("cog_feed")}) == 3
     assert ids[PROC[0]] == [s.id for s in _build(manifest, view_screen_set=PROC[0]).setups]
@@ -229,13 +227,55 @@ def test_null_screen_preset_means_default(manifest):
 
 
 @pytest.mark.parametrize("cam", ["cog_wide", "cog_close"])
-def test_mechanicus_set_ref_on_non_feed_window_fails_closed(manifest, cam):
-    w = next((w for w in manifest["windows"] if w["camera"] == cam), None)
-    if w is None:
-        pytest.skip(f"fixture has no {cam} window")
+def test_mechanicus_set_ref_on_non_feed_window_uses_camera_preset(manifest, cam):
+    w = next(w for w in manifest["windows"] if w["camera"] == cam)
     w["set_ref"] = PROC[0]
-    with pytest.raises(imp.ImportErr, match="cog_feed"):
-        _build(_reseal(manifest))
+    scene = _build(_reseal(manifest))
+    s = next(s for s in scene.setups if s.set_ref == PROC[0])
+    assert s.id.startswith(cam)
+    assert s.camera_lens_mm == imp.msm.camera_for(imp.msm.CAMERA_PRESET_FOR_CAM[cam])["lens_mm"]
+
+
+@pytest.mark.parametrize("set_ref", PROC)
+def test_all_cameras_never_leaves_a_reliquary_setup(manifest, set_ref):
+    next(w for w in manifest["windows"] if w["camera"] == "cog_feed")["glass_spec"] = None
+    scene = _build(_reseal(manifest), view_screen_set=set_ref, view_screen_all_cameras=True)
+    assert {s.set_ref for s in scene.setups} == {set_ref}
+    assert all(s.cast_marks == {} for s in scene.setups)
+    cams = {s.id.split("_")[0] + "_" + s.id.split("_")[1] for s in scene.setups}
+    assert {"cog_wide", "cog_feed", "cog_close"} <= cams
+    for s in scene.setups:
+        cam = "_".join(s.id.split("_")[:2])
+        want = imp.msm.camera_for(imp.msm.CAMERA_PRESET_FOR_CAM[cam])
+        assert (s.camera_pos, s.camera_lens_mm) == (want["position"], want["lens_mm"])
+
+
+def test_all_cameras_flag_needs_a_view_screen_set(manifest):
+    assert (
+        _build(manifest, view_screen_all_cameras=True).model_dump() == _build(manifest).model_dump()
+    )
+
+
+def test_all_cameras_honours_explicit_window_preset(manifest):
+    w = next(w for w in manifest["windows"] if w["camera"] == "cog_wide")
+    w["set_ref"], w["screen_preset"] = PROC[1], "three_quarter"
+    scene = _build(_reseal(manifest), view_screen_set=PROC[0], view_screen_all_cameras=True)
+    wide = next(s for s in scene.setups if s.id.startswith("cog_wide"))
+    assert wide.set_ref == PROC[1]
+    assert wide.camera_pos == imp.msm.camera_for("three_quarter")["position"]
+
+
+def test_cli_all_cameras_flag(manifest, tmp_path):
+    m = tmp_path / "m.json"
+    m.write_text(json.dumps(manifest))
+    out = tmp_path / "o"
+    rc = imp.main([
+        "--manifest", str(m), "--scene-id", SCENE, "--out-scene", str(out / "s.yaml"),
+        "--out-cues", str(out / "c.json"), "--allow-placeholder-glass",
+        "--view-screen-set", PROC[0], "--view-screen-all-cameras",
+    ])  # fmt: skip
+    assert rc == 0
+    assert "reliquary_v1" not in (out / "s.yaml").read_text()
 
 
 def test_view_screen_set_never_routes_non_feed_windows(manifest):
@@ -243,6 +283,47 @@ def test_view_screen_set_never_routes_non_feed_windows(manifest):
     assert [s.set_ref for s in scene.setups if s.id.startswith(("cog_wide", "cog_close"))] == [
         "reliquary_v1"
     ] * sum(1 for s in scene.setups if s.id.startswith(("cog_wide", "cog_close")))
+
+
+@pytest.mark.parametrize(
+    ("name", "count", "start", "force", "want"),
+    [
+        ("grey_0001.png", 1, 0.0, False, None),
+        ("still.png", 48, 0.0, False, None),
+        ("grey_0001.png", 48, 2.0, False, (48, 48)),
+        ("grey_0001.png", 24, 0.0, False, (24, 0)),
+        ("still.png", 24, 0.5, True, (24, 12)),
+    ],
+)
+def test_sequence_settings(name, count, start, force, want):
+    got = imp.msm.sequence_settings(name, count, 24, start, force)
+    if want is None:
+        assert got is None
+    else:
+        assert got == {
+            "frame_duration": want[0], "frame_start": 1, "frame_offset": want[1],
+            "use_auto_refresh": True,
+        }  # fmt: skip
+
+
+def test_sequence_pattern_matches_crt_glass():
+    src = (ROOT / "blender/sets/crt_glass.py").read_text()
+    assert f'_SEQ_RE = re.compile(r"{imp.msm._SEQ_RE.pattern}", re.IGNORECASE)' in src
+
+
+def test_blender_builder_wires_sequence_playback():
+    """Blender-free guard on the bpy wiring (the CI scene only exercises a still)."""
+    src = (ROOT / "blender/sets/mechanicus_screen.py").read_text()
+    for needle in (
+        'img.source = "SEQUENCE"',
+        'tex.image_user.frame_duration = sequence["frame_duration"]',
+        'tex.image_user.frame_start = sequence["frame_start"]',
+        'tex.image_user.frame_offset = sequence["frame_offset"]',
+        'tex.image_user.use_auto_refresh = sequence["use_auto_refresh"]',
+        'float(ctx.get("start_s", 0.0))',
+        "sequence_settings(",
+    ):
+        assert needle in src, needle
 
 
 def test_smoke_scene_matches_front_preset_and_hides_cast():
@@ -271,12 +352,35 @@ def test_schema_accepts_window_set_ref(manifest):
     jsonschema.validate(manifest, schema)
 
 
+@pytest.mark.parametrize(
+    ("cam", "preset"), [("cog_wide", "wide"), ("cog_close", "close"), ("cog_gap", "gap")]
+)
+def test_schema_accepts_new_camera_presets(manifest, cam, preset):
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads((ROOT / "schema/long_manifest.schema.json").read_text())
+    w = next((w for w in manifest["windows"] if w["camera"] == cam), None)
+    if w is None:
+        w = next(w for w in manifest["windows"] if w["camera"] == "cog_feed")
+        w["camera"] = cam
+    w.update(set_ref=PROC[0], screen_preset=preset)
+    jsonschema.validate(manifest, schema)
+
+
 def test_cli_flag_writes_a_valid_scene(manifest, tmp_path):
     m = tmp_path / "m.json"
     m.write_text(json.dumps(manifest))
     out = tmp_path / "o"
-    argv = ["--manifest", str(m), "--scene-id", SCENE, "--out-scene", str(out / "scene.yaml"),
-            "--out-cues", str(out / "cues.json"), "--allow-placeholder-glass"]
+    argv = [
+        "--manifest",
+        str(m),
+        "--scene-id",
+        SCENE,
+        "--out-scene",
+        str(out / "scene.yaml"),
+        "--out-cues",
+        str(out / "cues.json"),
+        "--allow-placeholder-glass",
+    ]
     assert imp.main([*argv, "--view-screen-set", PROC[0]]) == 0
     scene, errors = load_scene(out / "scene.yaml")
     assert scene is not None and not errors

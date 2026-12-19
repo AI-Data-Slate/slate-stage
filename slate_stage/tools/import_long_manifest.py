@@ -204,11 +204,14 @@ def _glass_binding(
     return full.relative_to(root).as_posix(), hashlib.sha256(full.read_bytes()).hexdigest()
 
 
-def _setup_target(w: dict, cam: str, view_screen_set: str | None) -> tuple[str, str]:
+def _setup_target(
+    w: dict, cam: str, view_screen_set: str | None, all_cameras: bool = False
+) -> tuple[str, str]:
     """``(set_ref, screen_preset)`` of one window; default reliquary, fails closed otherwise."""
     wid = w.get("window_id")
     set_ref = w.get("set_ref")
-    if set_ref is None and view_screen_set and cam == "cog_feed" and w.get("glass_spec"):
+    feed_with_glass = cam == "cog_feed" and bool(w.get("glass_spec"))
+    if set_ref is None and view_screen_set and (all_cameras or feed_with_glass):
         set_ref = view_screen_set
     if set_ref is None:
         if w.get("screen_preset") is not None:
@@ -220,11 +223,9 @@ def _setup_target(w: dict, cam: str, view_screen_set: str | None) -> tuple[str, 
         return DEFAULT_SET_REF, ""
     if set_ref not in msm.SET_REF_VARIANTS:
         _fail(f"{wid}: unknown set_ref {set_ref!r}")
-    if cam != "cog_feed":  # the screen set replaces only the feed view, never the wide crop
-        _fail(f"{wid}: mechanicus set_ref {set_ref!r} is only valid on a cog_feed window")
     preset = w.get("screen_preset")
-    if preset is None:
-        preset = DEFAULT_SCREEN_PRESET
+    if preset is None:  # each camera has its own framing: wide/close/gap never need reliquary
+        preset = msm.CAMERA_PRESET_FOR_CAM.get(cam, DEFAULT_SCREEN_PRESET)
     if not isinstance(preset, str) or preset not in msm.CAMERA_PRESETS:
         _fail(f"{wid}: unknown screen_preset {preset!r}")
     return set_ref, preset
@@ -248,11 +249,14 @@ def build_scene_model(
     glass_dir: Path | None = None,
     allow_placeholder_glass: bool = False,
     view_screen_set: str | None = None,
+    view_screen_all_cameras: bool = False,
 ) -> Scene:
     """Map one scene of a validated manifest to a ``Scene`` (deterministic ``Setup.id``s).
 
     ``view_screen_set`` (a mechanicus screen ``set_ref``) routes ``cog_feed`` windows that carry
     a ``glass_spec`` to that procedural set; a per-window ``set_ref`` wins. Default: reliquary.
+    ``view_screen_all_cameras`` routes EVERY candidate window (cog_wide/close/gap, with or
+    without glass) to it using the per-camera preset in ``msm.CAMERA_PRESET_FOR_CAM``.
     """
     if view_screen_set is not None and view_screen_set not in msm.SET_REF_VARIANTS:
         _fail(f"unknown view_screen_set {view_screen_set!r}")
@@ -269,7 +273,7 @@ def build_scene_model(
         if cam not in reliquary_math.BOXES:
             _fail(f"{w['window_id']}: unknown camera {cam!r}")
         h = (w.get("glass_spec") or {}).get("spec_sha256")
-        set_ref, preset = _setup_target(w, cam, view_screen_set)
+        set_ref, preset = _setup_target(w, cam, view_screen_set, view_screen_all_cameras)
         key = (cam, h, set_ref, preset)
         if key in key_to_id:
             continue
@@ -304,7 +308,8 @@ def build_scene_model(
     for idx, w in enumerate(cand):
         f0, f1 = w["start_frame"] - origin, w["end_frame"] - origin
         h = (w.get("glass_spec") or {}).get("spec_sha256")
-        sid = key_to_id[(w["camera"], h, *_setup_target(w, w["camera"], view_screen_set))]
+        tgt = _setup_target(w, w["camera"], view_screen_set, view_screen_all_cameras)
+        sid = key_to_id[(w["camera"], h, *tgt)]
         gap_before = (idx == 0 and f0 > 0) or (idx > 0 and f0 > prev_f1)
         setup_before = first if gap_before or prev_id is None else prev_id
         ctl = w.get("controls") or {}
@@ -453,10 +458,12 @@ def import_scene(
     glass_dir: Path | None = None,
     allow_placeholder_glass: bool = False,
     view_screen_set: str | None = None,
+    view_screen_all_cameras: bool = False,
 ) -> SceneArtifacts:
     scene = build_scene_model(
         manifest, scene_id, repo_root=repo_root, glass_dir=glass_dir,
         allow_placeholder_glass=allow_placeholder_glass, view_screen_set=view_screen_set,
+        view_screen_all_cameras=view_screen_all_cameras,
     )  # fmt: skip
     cues = build_cues(manifest, scene_id, scene, cues_source)
     errs = validate_cues(cues)
@@ -489,6 +496,10 @@ def main(argv: list[str] | None = None) -> int:
         "--view-screen-set", default=None, metavar="SET_REF",
         help="route cog_feed windows with a glass_spec to a procedural mechanicus screen set",
     )  # fmt: skip
+    ap.add_argument(
+        "--view-screen-all-cameras", action="store_true",
+        help="with --view-screen-set: route every window (wide/close/gap too), no flat TV bezel",
+    )  # fmt: skip
     a = ap.parse_args(argv)
     try:
         manifest = json.loads(a.manifest.read_text(encoding="utf-8"))
@@ -497,6 +508,7 @@ def main(argv: list[str] | None = None) -> int:
             manifest, a.scene_id, cues_source=src, repo_root=a.repo_root, glass_dir=a.glass_dir,
             allow_placeholder_glass=a.allow_placeholder_glass,
             view_screen_set=a.view_screen_set,
+            view_screen_all_cameras=a.view_screen_all_cameras,
         )  # fmt: skip
         out_perf = a.out_perf or a.out_cues.parent / "performance.json"
         for p in (a.out_scene, a.out_cues, out_perf):
