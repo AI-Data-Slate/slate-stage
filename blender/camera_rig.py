@@ -153,3 +153,17 @@ def finish_camera_motion(cam, hard_cut_frames=()):
             continue
         for key in fcurve.keyframe_points:
             key.interpolation = "CONSTANT" if _key_frame(key) in cuts else "LINEAR"
+
+
+def finish_scene_camera(cam, scene_model, start_s: float, frame_count: int, fps: int):
+    """Resolve hard-cut and rack frames from the scene, then set all interpolation."""
+    cuts, racks = set(), set()
+    if getattr(scene_model, "setups", None):
+        from slate_stage.camera_program import rack_focus_frames
+        from slate_stage.transitions import hard_cut_frames
+
+        span = {"start_s": start_s, "frame_count": frame_count, "fps": fps}
+        racks, cuts = rack_focus_frames(scene_model, **span), hard_cut_frames(scene_model, **span)
+    if getattr(cam, "data", None) is not None:
+        finish_optics(cam, cuts, racks)
+    finish_camera_motion(cam, cuts)
