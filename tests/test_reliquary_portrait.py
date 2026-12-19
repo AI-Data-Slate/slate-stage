@@ -71,7 +71,7 @@ def test_glass_pyramid_takes_a_rect_and_defaults_to_the_wide_glass():
 
 def test_registry_maps_portrait_to_reliquary_art_and_builder():
     assert registry.BUILDER_BY_SET["reliquary_portrait_v1"] == "sets.reliquary_portrait"
-    assert registry.ART_REF_BY_SET == {"reliquary_portrait_v1": "reliquary_v1"}
+    assert registry.ART_REF_BY_SET["reliquary_portrait_v1"] == "reliquary_v1"
 
 
 def test_build_set_stages_art_from_the_referenced_set(monkeypatch, tmp_path):

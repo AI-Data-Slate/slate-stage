@@ -199,6 +199,27 @@ def glass_rect_world() -> dict:
     return {"y": GLASS_Y, "x": (left, right), "z": (bottom, top)}
 
 
+# --- ``reliquary_mechanicus_v1``: 3D brass Mechanicus screen over the painted housing -----------
+# The CRT of the 3D screen is the painted glass rect (same centre, 4:3 like the art); the armor
+# and bezel of the 3D housing grow outward from it and cover the flat painted bezel edge.
+HOST_SCREEN_COVER = 1.0  # CRT size relative to the painted glass rect
+
+
+def host_screen_placement() -> dict:
+    """``{center, screen_w, screen_h}`` of the 3D screen that replaces the painted glass.
+
+    ``center`` is the world point of the glass rect centre at ``GLASS_Y`` (the 3D screen's CRT
+    front sits there); ``screen_w``/``screen_h`` are metres of the CRT.
+    """
+    rect = glass_rect_world()
+    (x0, x1), (z0, z1) = rect["x"], rect["z"]
+    return {
+        "center": ((x0 + x1) / 2, rect["y"], (z0 + z1) / 2),
+        "screen_w": (x1 - x0) * HOST_SCREEN_COVER,
+        "screen_h": (z1 - z0) * HOST_SCREEN_COVER,
+    }
+
+
 # --- 9:16 Shorts portrait -----------------------------------------------------------------------
 # The portrait frame is a full-height 9:16 crop of the same plate (same station, same cards), so
 # ``reliquary_v1`` art is reused as is. It is centred on the glass; the glass itself is re-placed

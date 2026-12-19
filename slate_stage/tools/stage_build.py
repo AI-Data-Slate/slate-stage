@@ -63,6 +63,8 @@ BLENDER_VERSION_PIN = "5.3"  # recorded in every shot digest; never probes a loc
 ABSENT = "<absent>"
 # Same names as ``blender/sets/registry.PROCEDURAL_SETS`` (that module imports bpy-side code).
 PROCEDURAL_SETS = frozenset(mechanicus_screen_math.SET_REF_VARIANTS)
+# Sets that reuse another set's staged art (``registry.ART_REF_BY_SET``, portrait excluded).
+ART_REF_BY_SET = {"reliquary_mechanicus_v1": "reliquary_v1"}
 # Production renderer / rig / set / perform / layout sources a shot render executes. QA-only
 # modules (perform_continuity, measure_monocle) are deliberately not listed.
 RENDERER_FILES = sorted([
@@ -70,7 +72,7 @@ RENDERER_FILES = sorted([
     *(f"blender/rigs/{n}.py" for n in ("__init__", "cards", "ferrum", "nine", "poses", "registry")),
     *(f"blender/sets/{n}.py" for n in (
         "__init__", "atmosphere", "crt_glass", "mechanicus_screen", "post", "primus", "registry",
-        "reliquary", "reliquary_portrait",
+        "reliquary", "reliquary_mechanicus", "reliquary_portrait",
     )),
     *(f"slate_stage/perform/{n}.py" for n in ("actors", "channels", "curves")),
     *(f"slate_stage/rigs/{n}.py" for n in (
@@ -500,7 +502,8 @@ def shot_digest(
         files.append(["performance", perf.relative_to(repo).as_posix(), ABSENT])
     rels = [f"assets/rigs/{c.rig_ref}/manifest.yaml" for c in scene.cast]
     if setup.set_ref not in PROCEDURAL_SETS:  # procedural sets have no staged-art manifest
-        rels.append(f"assets/sets/{setup.set_ref}/manifest.yaml")
+        art_ref = ART_REF_BY_SET.get(setup.set_ref, setup.set_ref)
+        rels.append(f"assets/sets/{art_ref}/manifest.yaml")
     rels += RENDERER_FILES
     files += [
         ["file", *_tracked(repo, r, strict_assets, "render input")] for r in sorted(set(rels))

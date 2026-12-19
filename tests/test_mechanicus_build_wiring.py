@@ -154,7 +154,7 @@ def test_view_screen_set_routes_cog_feed_with_glass(manifest, set_ref):
     by_cam = {s.id.split("_")[0] + "_" + s.id.split("_")[1]: s for s in scene.setups}
     feed = by_cam["cog_feed"]
     assert feed.set_ref == set_ref and feed.cast_marks == {}
-    cam = imp.msm.camera_for("front")
+    cam = imp.msm.camera_for("feed")
     assert feed.camera_pos == cam["position"] and feed.camera_rotation == cam["rotation"]
     assert feed.camera_lens_mm == cam["lens_mm"] and feed.camera_shift == (0.0, 0.0)
     assert feed.camera_rotation == (90.0, 0.0, 0.0)
@@ -223,7 +223,7 @@ def test_null_screen_preset_means_default(manifest):
     feed = next(w for w in manifest["windows"] if w["camera"] == "cog_feed")
     feed["set_ref"], feed["screen_preset"] = PROC[0], None
     s = next(s for s in _build(_reseal(manifest)).setups if s.set_ref == PROC[0])
-    assert s.camera_rotation == imp.msm.camera_for("front")["rotation"]
+    assert s.camera_rotation == imp.msm.camera_for("feed")["rotation"]
 
 
 @pytest.mark.parametrize("cam", ["cog_wide", "cog_close"])
@@ -236,18 +236,101 @@ def test_mechanicus_set_ref_on_non_feed_window_uses_camera_preset(manifest, cam)
     assert s.camera_lens_mm == imp.msm.camera_for(imp.msm.CAMERA_PRESET_FOR_CAM[cam])["lens_mm"]
 
 
+HOST = "reliquary_mechanicus_v1"
+
+
+def _cam(s) -> str:
+    return "_".join(s.id.split("_")[:2])
+
+
 @pytest.mark.parametrize("set_ref", PROC)
-def test_all_cameras_never_leaves_a_reliquary_setup(manifest, set_ref):
+def test_all_cameras_never_leaves_a_flat_reliquary_setup(manifest, set_ref):
     next(w for w in manifest["windows"] if w["camera"] == "cog_feed")["glass_spec"] = None
     scene = _build(_reseal(manifest), view_screen_set=set_ref, view_screen_all_cameras=True)
-    assert {s.set_ref for s in scene.setups} == {set_ref}
-    assert all(s.cast_marks == {} for s in scene.setups)
-    cams = {s.id.split("_")[0] + "_" + s.id.split("_")[1] for s in scene.setups}
+    assert "reliquary_v1" not in {s.set_ref for s in scene.setups}
+    cams = {_cam(s) for s in scene.setups}
     assert {"cog_wide", "cog_feed", "cog_close"} <= cams
     for s in scene.setups:
-        cam = "_".join(s.id.split("_")[:2])
-        want = imp.msm.camera_for(imp.msm.CAMERA_PRESET_FOR_CAM[cam])
-        assert (s.camera_pos, s.camera_lens_mm) == (want["position"], want["lens_mm"])
+        want = imp.msm.camera_for(imp.msm.CAMERA_PRESET_FOR_CAM[_cam(s)])
+        if _cam(s) == "cog_feed":
+            assert s.set_ref == set_ref and s.cast_marks == {}
+            assert (s.camera_pos, s.camera_lens_mm) == (want["position"], want["lens_mm"])
+
+
+@pytest.mark.parametrize("set_ref", PROC)
+def test_all_cameras_keeps_hosts_on_the_host_capable_set(manifest, set_ref):
+    """P0 (EP16 stage-run-r03): host cameras once got ``cast = {}`` and lost Nine and Ferrum."""
+    scene = _build(_reseal(manifest), view_screen_set=set_ref, view_screen_all_cameras=True)
+    host = [s for s in scene.setups if _cam(s) in imp.HOST_CAMERAS]
+    assert {_cam(s) for s in host} >= {"cog_wide", "cog_close"}
+    for s in host:
+        assert s.set_ref == HOST
+        assert set(s.cast_marks) == {"nine", "ferrum"}
+        assert not registry.should_hide_cast(s)
+        cam = _cam(s)
+        want = imp.reliquary_math.cast_marks_for(cam)
+        got = {a: m.model_dump(mode="json", exclude_none=True) for a, m in s.cast_marks.items()}
+        assert got == json.loads(json.dumps(want))
+        assert s.camera_shift == tuple(imp.reliquary_math.camera_for(cam)["shift"])
+
+
+@pytest.mark.parametrize("set_ref", PROC)
+def test_all_cameras_cog_feed_stays_standalone_with_sequence_support(manifest, set_ref):
+    scene = _build(_reseal(manifest), view_screen_set=set_ref, view_screen_all_cameras=True)
+    feeds = [s for s in scene.setups if _cam(s) == "cog_feed"]
+    assert feeds
+    for s in feeds:
+        assert s.set_ref == set_ref and s.cast_marks == {} and registry.should_hide_cast(s)
+        assert (s.camera_pos, s.camera_lens_mm) == (
+            imp.msm.camera_for("feed")["position"],
+            imp.msm.camera_for("feed")["lens_mm"],
+        )
+    assert imp.msm.sequence_settings("grey_0001.png", 48, 24, 2.0) == {
+        "frame_duration": 48, "frame_start": 1, "frame_offset": 48, "use_auto_refresh": True,
+    }  # fmt: skip
+
+
+def test_host_set_is_registered_without_hiding_cast():
+    assert registry.BUILDER_BY_SET[HOST] == "sets.reliquary_mechanicus"
+    assert HOST not in registry.PROCEDURAL_SETS and HOST not in sb.PROCEDURAL_SETS
+    assert registry.ART_REF_BY_SET[HOST] == "reliquary_v1"
+    assert registry.SKIPPED_HOOKS_BY_SET[HOST] == ("crt_glass",)  # no flat painted-glass plane
+    assert not registry.should_hide_cast(_setup(HOST, {"nine": object(), "ferrum": object()}))
+
+
+def test_explicit_host_set_ref_on_window_keeps_reliquary_cameras(manifest):
+    w = next(w for w in manifest["windows"] if w["camera"] == "cog_wide")
+    w["set_ref"] = HOST
+    s = next(s for s in _build(_reseal(manifest)).setups if s.set_ref == HOST)
+    assert _cam(s) == "cog_wide" and set(s.cast_marks) == {"nine", "ferrum"}
+    assert s.camera_pos == tuple(imp.reliquary_math.camera_for("cog_wide")["position"])
+
+
+def test_host_set_placement_covers_the_painted_glass_rect():
+    from slate_stage.sets import reliquary_math as rm
+
+    p = rm.host_screen_placement()
+    rect = rm.glass_rect_world()
+    assert p["screen_w"] == pytest.approx(rect["x"][1] - rect["x"][0])
+    assert p["screen_h"] == pytest.approx(rect["z"][1] - rect["z"][0])
+    assert p["center"][1] == rect["y"]
+
+
+def test_feed_preset_is_phone_readable():
+    """The CRT glass spans 70-85 % of the frame width and stays fully inside the frame."""
+    cam = imp.msm.camera_for("feed")
+    assert imp.msm.CAMERA_PRESET_FOR_CAM["cog_feed"] == "feed"
+    dist = cam["target"][1] - cam["position"][1]
+    frame_w = dist * cam["sensor_mm"] / cam["lens_mm"]
+    frame_h = frame_w * 9 / 16
+    glass_w, glass_h = imp.msm.DEFAULT_SCREEN_SIZES["reliquary"]
+    assert 0.70 <= glass_w / frame_w <= 0.85
+    assert glass_h < frame_h
+
+
+def test_host_cameras_are_never_routed_with_empty_cast(manifest):
+    scene = _build(_reseal(manifest), view_screen_set=PROC[0], view_screen_all_cameras=True)
+    assert all(s.cast_marks for s in scene.setups if _cam(s) in imp.HOST_CAMERAS)
 
 
 def test_all_cameras_flag_needs_a_view_screen_set(manifest):
@@ -275,7 +358,10 @@ def test_cli_all_cameras_flag(manifest, tmp_path):
         "--view-screen-set", PROC[0], "--view-screen-all-cameras",
     ])  # fmt: skip
     assert rc == 0
-    assert "reliquary_v1" not in (out / "s.yaml").read_text()
+    scene_yaml = yaml.safe_load((out / "s.yaml").read_text())
+    refs = {s["set_ref"] for s in scene_yaml["setups"]}
+    assert "reliquary_v1" not in refs and "reliquary_mechanicus_v1" in refs
+    assert all(s["cast_marks"] for s in scene_yaml["setups"] if s["id"].startswith("cog_wide"))
 
 
 def test_view_screen_set_never_routes_non_feed_windows(manifest):

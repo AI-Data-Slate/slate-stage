@@ -150,10 +150,13 @@ CAMERA_PRESETS: dict[str, dict] = {
     "wide": {"position": (0.0, -7.80, 0.10), "target": (0.0, 0.0, -0.02), "lens_mm": 40.0},
     "close": {"position": (0.0, -3.30, 0.02), "target": (0.0, 0.0, 0.02), "lens_mm": 50.0},
     "gap": {"position": (0.90, -4.60, 0.05), "target": (0.0, 0.0, 0.0), "lens_mm": 50.0},
+    # Phone-readable standalone feed: the 4:3 CRT glass (1.60 m) spans 1.60 / (2.70 * 36/45)
+    # = 74.1 % of a 16:9 frame (2.70 m * 36/45 = 2.16 m wide), the whole glass height in frame.
+    "feed": {"position": (0.0, -2.70, 0.02), "target": (0.0, 0.0, 0.02), "lens_mm": 45.0},
 }
 # Default preset of each manifest camera when its window is served by a mechanicus screen.
 CAMERA_PRESET_FOR_CAM: dict[str, str] = {
-    "cog_feed": "front",
+    "cog_feed": "feed",
     "cog_wide": "wide",
     "cog_close": "close",
     "cog_gap": "gap",

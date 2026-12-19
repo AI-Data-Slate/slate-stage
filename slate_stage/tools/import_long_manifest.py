@@ -47,6 +47,11 @@ DEFAULT_CAST_MAP = {"DRONE": "nine", "ADEPT": "ferrum"}
 STAGE_CAST_IDS = frozenset(DEFAULT_CAST_MAP.values())
 DEFAULT_SET_REF = "reliquary_v1"
 DEFAULT_SCREEN_PRESET = "front"
+# Host-capable studio: the reliquary diorama (layers + calibrated cast marks) with the flat
+# painted bezel replaced by the 3D brass Mechanicus screen. Never carries ``cast = {}``.
+HOST_SCREEN_SET_REF = "reliquary_mechanicus_v1"
+HOST_SET_REFS = frozenset({DEFAULT_SET_REF, HOST_SCREEN_SET_REF})
+HOST_CAMERAS = frozenset({"cog_wide", "cog_close", "cog_gap"})
 
 
 class ImportErr(Exception):
@@ -211,16 +216,19 @@ def _setup_target(
     wid = w.get("window_id")
     set_ref = w.get("set_ref")
     feed_with_glass = cam == "cog_feed" and bool(w.get("glass_spec"))
-    if set_ref is None and view_screen_set and (all_cameras or feed_with_glass):
+    host_cam = cam in HOST_CAMERAS and w.get("screen_preset") is None
+    if set_ref is None and view_screen_set and all_cameras and host_cam:
+        set_ref = HOST_SCREEN_SET_REF  # hosts stay on stage: reliquary diorama + 3D screen
+    elif set_ref is None and view_screen_set and (all_cameras or feed_with_glass):
         set_ref = view_screen_set
     if set_ref is None:
         if w.get("screen_preset") is not None:
             _fail(f"{wid}: screen_preset needs a mechanicus screen set_ref")
         return DEFAULT_SET_REF, ""
-    if set_ref == DEFAULT_SET_REF:
+    if set_ref in HOST_SET_REFS:
         if w.get("screen_preset") is not None:
             _fail(f"{wid}: screen_preset needs a mechanicus screen set_ref")
-        return DEFAULT_SET_REF, ""
+        return set_ref, ""
     if set_ref not in msm.SET_REF_VARIANTS:
         _fail(f"{wid}: unknown set_ref {set_ref!r}")
     preset = w.get("screen_preset")
@@ -255,8 +263,10 @@ def build_scene_model(
 
     ``view_screen_set`` (a mechanicus screen ``set_ref``) routes ``cog_feed`` windows that carry
     a ``glass_spec`` to that procedural set; a per-window ``set_ref`` wins. Default: reliquary.
-    ``view_screen_all_cameras`` routes EVERY candidate window (cog_wide/close/gap, with or
-    without glass) to it using the per-camera preset in ``msm.CAMERA_PRESET_FOR_CAM``.
+    ``view_screen_all_cameras`` removes the flat TV bezel everywhere: ``cog_feed`` windows go to
+    the standalone set (per-camera preset in ``msm.CAMERA_PRESET_FOR_CAM``), while the host
+    cameras (cog_wide/close/gap) go to ``reliquary_mechanicus_v1`` which keeps the calibrated
+    cast marks, so Nine and Ferrum are never hidden.
     """
     if view_screen_set is not None and view_screen_set not in msm.SET_REF_VARIANTS:
         _fail(f"unknown view_screen_set {view_screen_set!r}")
@@ -279,9 +289,9 @@ def build_scene_model(
             continue
         sid = f"{cam}_{h[:8]}" if h else f"{cam}_blank"
         if set_ref != DEFAULT_SET_REF:
-            sid = f"{sid}_{set_ref}_{preset}"
+            sid = f"{sid}_{set_ref}" + (f"_{preset}" if preset else "")
         ref, sha = _glass_binding(h, repo_root, glass_dir, allow_placeholder_glass)
-        if set_ref == DEFAULT_SET_REF:
+        if set_ref in HOST_SET_REFS:
             cf = reliquary_math.camera_for(cam)
             cast = {
                 a: ActorPlacement(**mk) for a, mk in reliquary_math.cast_marks_for(cam).items()

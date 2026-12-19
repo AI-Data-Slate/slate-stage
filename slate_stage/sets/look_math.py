@@ -11,7 +11,9 @@ import math
 
 GRAIN_LEVELS = 13  # ffmpeg ``noise=alls=13`` on a 0..255 scale
 BLOOM_THRESHOLD = 0.8
-GRAIN_LINEAR_GAIN = 0.25  # measured on cog_feed, see the card comment
+# 0.25 speckled dark procedural/linear regions badly (EP16 stage-run-r03 review); 0.04 keeps a
+# subtle film grain that does not smudge CRT typography.
+GRAIN_LINEAR_GAIN = 0.04
 
 
 def grain_strength() -> float:
