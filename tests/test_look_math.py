@@ -15,6 +15,12 @@ def test_grain_linear_amplitude_is_a_fraction_of_grain_strength():
     assert 0 < look_math.grain_linear_amplitude() < look_math.grain_strength()
 
 
+def test_grain_linear_gain_is_subtle_on_dark_sets():
+    """EP16 review: 0.25 gave severe black speckle; the aired-look amplitude stays well under."""
+    assert 0.03 <= look_math.GRAIN_LINEAR_GAIN <= 0.05
+    assert look_math.grain_linear_amplitude() < 0.003
+
+
 def test_vignette_angle_is_pi_over_five():
     assert look_math.vignette_angle() == math.pi / 5
 

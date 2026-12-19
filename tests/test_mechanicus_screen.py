@@ -90,7 +90,7 @@ def test_set_ref_maps_to_variant_and_unknown_fails():
 
 def test_camera_presets_and_shape():
     assert set(msm.CAMERA_PRESETS) == {
-        "front", "three_quarter", "dialogue", "dual", "wide", "close", "gap",
+        "front", "three_quarter", "dialogue", "dual", "wide", "close", "gap", "feed",
     }  # fmt: skip
     for name in msm.CAMERA_PRESETS:
         cam = msm.camera_for(name)

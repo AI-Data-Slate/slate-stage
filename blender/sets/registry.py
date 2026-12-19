@@ -21,6 +21,7 @@ BUILDER_BY_SET: dict[str, str] = {
     "primus_math_v1": "sets.primus",
     "mechanicus_screen_v1": "sets.mechanicus_screen",
     "mechanicus_screen_compact_v1": "sets.mechanicus_screen",
+    "reliquary_mechanicus_v1": "sets.reliquary_mechanicus",
 }
 # Sets built from code alone: no staged raster plates, and no raster-only hooks.
 PROCEDURAL_SETS: frozenset[str] = frozenset(
@@ -28,7 +29,13 @@ PROCEDURAL_SETS: frozenset[str] = frozenset(
 )
 PROCEDURAL_SKIPPED_HOOKS = ("atmosphere", "crt_glass")
 # Sets that reuse another set's staged art (manifest, layers, flames) instead of their own.
-ART_REF_BY_SET: dict[str, str] = {"reliquary_portrait_v1": "reliquary_v1"}
+ART_REF_BY_SET: dict[str, str] = {
+    "reliquary_portrait_v1": "reliquary_v1",
+    "reliquary_mechanicus_v1": "reliquary_v1",
+}
+# Hooks a set skips on top of the procedural ones: ``reliquary_mechanicus_v1`` draws its own 3D
+# CRT, so the flat painted-bezel glass plane must not be added.
+SKIPPED_HOOKS_BY_SET: dict[str, tuple[str, ...]] = {"reliquary_mechanicus_v1": ("crt_glass",)}
 HOOKS = ("atmosphere", "crt_glass", "post")
 POST_PROFILES = ("show", "hero")
 DEFAULT_LIGHTS = 12
@@ -107,6 +114,8 @@ def build_set(scene_model, setup, repo_root, profile, opts):
         if name == "post" and profile not in POST_PROFILES:
             continue
         if procedural and name in PROCEDURAL_SKIPPED_HOOKS:
+            continue
+        if name in SKIPPED_HOOKS_BY_SET.get(setup.set_ref, ()):
             continue
         hook = _load_hook(name)
         if hook is not None:
