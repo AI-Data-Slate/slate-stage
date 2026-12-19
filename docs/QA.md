@@ -247,3 +247,47 @@ uv run python -m slate_stage.qa.text_readability --frame F.png --camera cog_wide
 ```
 
 `--require-visible` turns the off-screen skip into a failure (exit 1). `text_readability` checks 1920x1080 and 390x219 renditions: WCAG contrast ≥ 4.5, occupancy 0.05–0.65, empty outer 2 px ring, line-band height ≥ 24 px (22 for quotes); `image` cards use luma mean/std/range; `display none` skips off-screen `cog_close` and requires `cog_gap` to stay blank. Exit 0 pass/skipped, 1 fail, 2 usage. These are fixture-level simulations, not Blender acceptance.
+
+## Pair sheet (`target | render`, `prev | curr`)
+
+```
+uv run python -m slate_stage.qa.pair_sheet --left t1.png t2.png --right r1.png r2.png \
+  [--labels "target|render" "prev|curr"] --out pair_sheet.png [--cell 480x270] [--score]
+uv run python -m slate_stage.qa.pair_sheet --left-dir DIR_A --right-dir DIR_B --out pair_sheet.png
+```
+
+One row per pair, caption strip on top (`left | right`), aspect-preserving cells. `--score` adds
+luma SSIM and the mean-luma ratio (right / left) to the right caption. Directories pair by sorted
+filename. Exit 2 on mismatched counts, missing or unreadable images, a bad `--cell`, or a bad
+`--out` suffix; the sheet is written atomically (temp file, then rename).
+
+## Fresh-context visual critic
+
+The critic scores a stage from its artifacts only. It must run in a **fresh context**: a separate
+reviewer or `vision_analyze` turn, never the builder session that authored the geometry or
+lighting. The builder's reasoning is not passed along; the critic gets files and the rubric.
+
+Inputs: `probe.json`, `qa_clearance.json`, `blocking.png`, `off_axis_sheet.png`,
+`contact_sheet.png`, and `pair_sheet.png` (reference against render, or previous against current
+round). Numeric gates (`probe_gates`, clearance, `qa.gates`) must already pass; the critic is not
+a substitute for them.
+
+| Tier | Score | Judges |
+|---|---|---|
+| 1 | 0-3 | Shape and blocking: silhouettes, scale, stations, no floating or missing geometry |
+| 2 | 3-5 | Light and colour: key/fill direction, exposure, palette, white balance |
+| 3 | 5-7 | Materials: surface response, roughness, believable contrast between materials |
+| 4 | 7-9 | Detail: secondary forms, wear, edge breakup, set dressing |
+| 5 | 9-10 | Polish: no artifacts, consistent look across shots |
+
+A score belongs to the lowest tier that still has a visible defect; do not credit tier-3 materials
+while tier-1 blocking is wrong. The critic returns the score, the tier, and at most three concrete
+defects.
+
+- **Exit:** score `>= 8`, and 3-of-3 independent `vision_analyze` passes (each a separate call on
+  the same sheets) all score `>= 8`. Any single read below 8 is a fail; take the lowest as the
+  round score.
+- **Stall detection:** track the round score. If it gains `< +1` across 2 consecutive rounds, stop
+  tweaking. Make an architectural reset: change the approach, geometry or asset (for example
+  re-block, swap the asset, or restart the lighting rig) before the next round. Do not spend a
+  third round on the same approach.
