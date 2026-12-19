@@ -243,10 +243,10 @@ Public card renderer (no private `cogitator`): `uv run python -m slate_stage.gla
 
 ```
 uv run python -m slate_stage.qa.glass --frame F.png --camera cog_wide [--tone green|receipt|image] [--require-visible] [--json]
-uv run python -m slate_stage.qa.text_readability --frame F.png --camera cog_wide --display copy --layout-kind ordinary_copy [--json]
+uv run python -m slate_stage.qa.text_readability --frame F.png --camera cog_wide --display copy --layout-kind ordinary_copy [--set-ref SET] [--json]
 ```
 
-`--require-visible` turns the off-screen skip into a failure (exit 1). `text_readability` checks 1920x1080 and 390x219 renditions: WCAG contrast ≥ 4.5, occupancy 0.05–0.65, empty outer 2 px ring, line-band height ≥ 24 px (22 for quotes); `image` cards use luma mean/std/range; `display none` skips off-screen `cog_close` and requires `cog_gap` to stay blank. Exit 0 pass/skipped, 1 fail, 2 usage. These are fixture-level simulations, not Blender acceptance.
+`--require-visible` turns the off-screen skip into a failure (exit 1). `text_readability` checks 1920x1080 and 390x219 renditions: WCAG contrast ≥ 4.5, occupancy 0.05–0.65, empty outer 2 px ring, line-band height ≥ 24 px (22 for quotes); `image` cards use luma mean/std/range; `display none` skips off-screen `cog_close` and requires `cog_gap` to stay blank. Exit 0 pass/skipped, 1 fail, 2 usage. These are fixture-level simulations, not Blender acceptance. `--set-ref` (on `glass` and `text_readability`) names the set that rendered the frame: a standalone `mechanicus_screen*_v1` is measured against its own projected CRT rim (`mechanicus_screen_math.crt_rect_in_camera`), every other set (or none) against the painted-plate glass rect. Callers must pass the window's `set_ref`; thresholds are the same for every set.
 
 ## Pair sheet (`target | render`, `prev | curr`)
 

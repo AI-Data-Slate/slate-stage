@@ -111,11 +111,27 @@ def glass_rect_in_camera(
     )
 
 
+def glass_rect_for_set(
+    set_ref: str | None, camera: str, size: tuple[int, int] = (FRAME_W, FRAME_H)
+) -> tuple[int, int, int, int]:
+    """Glass rect in camera-frame px of the set that actually renders ``camera``.
+
+    The painted-plate sets (``reliquary_v1``, ``reliquary_mechanicus_v1``, ``None``) share the
+    calibrated crop of the plate; a standalone ``mechanicus_screen*_v1`` projects its own CRT
+    through the active camera preset (``mechanicus_screen_math.crt_rect_in_camera``).
+    """
+    from slate_stage.sets import mechanicus_screen_math as msm
+
+    if set_ref in msm.SET_REF_VARIANTS:
+        return msm.crt_rect_in_camera(camera, size, variant=msm.variant_for_set_ref(set_ref))
+    return glass_rect_in_camera(camera, size)
+
+
 def text_card_rect_in_camera(
-    camera: str, size: tuple[int, int] = (FRAME_W, FRAME_H)
+    camera: str, size: tuple[int, int] = (FRAME_W, FRAME_H), set_ref: str | None = None
 ) -> tuple[int, int, int, int]:
     """``CRT_SAFE_BOX`` projected linearly into the camera-frame glass rect."""
-    gx0, gy0, gx1, gy1 = glass_rect_in_camera(camera, size)
+    gx0, gy0, gx1, gy1 = glass_rect_for_set(set_ref, camera, size)
     sx0, sy0, sx1, sy1 = CRT_SAFE_BOX
     cw, ch = CRT_CANVAS
     return (
@@ -203,20 +219,33 @@ def glass_rect_world() -> dict:
 # The CRT of the 3D screen is the painted glass rect (same centre, 4:3 like the art); the armor
 # and bezel of the 3D housing grow outward from it and cover the flat painted bezel edge.
 HOST_SCREEN_COVER = 1.0  # CRT size relative to the painted glass rect
+# Pull-forward of the 3D screen from ``GLASS_Y`` (2 cm in front of the painted housing card at
+# y = LAYERS["housing"]). The CRT dome rim (0.048 x scale behind the origin, scale ~1.7) and the
+# funnel/gasket (0.054 x scale) must stay in front of the opaque painted glass of that card,
+# else the card hides everything except the dome centre: an oval that clips the glass PNG.
+HOST_SCREEN_FORWARD_M = 0.14
 
 
 def host_screen_placement() -> dict:
     """``{center, screen_w, screen_h}`` of the 3D screen that replaces the painted glass.
 
-    ``center`` is the world point of the glass rect centre at ``GLASS_Y`` (the 3D screen's CRT
-    front sits there); ``screen_w``/``screen_h`` are metres of the CRT.
+    ``center`` is the world point of the 3D screen origin, ``HOST_SCREEN_FORWARD_M`` in front of
+    ``GLASS_Y`` on the sightline through the glass rect centre; ``screen_w``/``screen_h`` are
+    metres of the CRT at that depth (same wide-frame rect as the painted glass).
     """
-    rect = glass_rect_world()
-    (x0, x1), (z0, z1) = rect["x"], rect["z"]
+    x0, y0, x1, y1 = GLASS_BOX
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    # The screen sits HOST_SCREEN_FORWARD_M in front of the painted ``housing`` card, so the
+    # whole CRT dome (rim included) and the armor face are in front of the card and are never
+    # depth-clipped by it. Size and centre are re-projected at the new depth, so the screen
+    # covers the same wide-frame rect (``GLASS_BOX``) as the painted glass.
+    y = GLASS_Y - HOST_SCREEN_FORWARD_M
+    left, _, top = frame_to_world(x0, y0, y)
+    right, _, bottom = frame_to_world(x1, y1, y)
     return {
-        "center": ((x0 + x1) / 2, rect["y"], (z0 + z1) / 2),
-        "screen_w": (x1 - x0) * HOST_SCREEN_COVER,
-        "screen_h": (z1 - z0) * HOST_SCREEN_COVER,
+        "center": frame_to_world(cx, cy, y),
+        "screen_w": (right - left) * HOST_SCREEN_COVER,
+        "screen_h": (top - bottom) * HOST_SCREEN_COVER,
     }
 
 

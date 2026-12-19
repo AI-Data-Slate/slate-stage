@@ -230,6 +230,61 @@ def camera_for(preset: str) -> dict:
     }
 
 
+# CRT phosphor rim: the dome rim sits ``CRT_RIM_Y`` (x scale) behind the screen origin and the
+# phosphor is ``CRT_OVERSIZE`` (x scale) larger than ``screen_w`` / ``screen_h`` (see
+# ``blender/sets/mechanicus_screen.py``: ``y_base=0.048 * scale``, ``screen_w + 0.012 * scale``).
+CRT_RIM_Y = 0.048
+CRT_OVERSIZE = 0.012
+
+
+def crt_rect_in_camera(
+    camera_id: str,
+    size: tuple[int, int] = (1920, 1080),
+    *,
+    variant: str = "reliquary",
+    preset: str | None = None,
+) -> tuple[int, int, int, int]:
+    """Bounding box (camera-frame px) of the CRT rim of a standalone mechanicus screen.
+
+    Pinhole projection of the four CRT rim corners through the active camera preset
+    (``preset`` or ``CAMERA_PRESET_FOR_CAM[camera_id]``): horizontal sensor fit, ``size`` px wide.
+    The screen sits at the world origin facing -Y with default dimensions of ``variant``.
+    May extend outside ``size``; fails closed when the rim is behind the camera.
+    """
+    cam = camera_for(preset or CAMERA_PRESET_FOR_CAM[camera_id])
+    dims = screen_dimensions(variant)
+    px, py, pz = cam["position"]
+    tx, ty, tz = cam["target"]
+    fwd = (tx - px, ty - py, tz - pz)
+    norm = math.sqrt(sum(c * c for c in fwd))
+    fwd = tuple(c / norm for c in fwd)
+    rx, ry_ = fwd[1], -fwd[0]  # fwd x +Z
+    rnorm = math.hypot(rx, ry_)
+    right = (rx / rnorm, ry_ / rnorm, 0.0)
+    up = (
+        right[1] * fwd[2] - right[2] * fwd[1],
+        right[2] * fwd[0] - right[0] * fwd[2],
+        right[0] * fwd[1] - right[1] * fwd[0],
+    )
+    focal_px = cam["lens_mm"] / cam["sensor_mm"] * size[0]
+    hw = (dims.screen_w + CRT_OVERSIZE * dims.scale) / 2.0
+    hh = (dims.screen_h + CRT_OVERSIZE * dims.scale) / 2.0
+    rim_y = CRT_RIM_Y * dims.scale
+    xs: list[float] = []
+    ys: list[float] = []
+    for sx in (-1.0, 1.0):
+        for sz in (-1.0, 1.0):
+            v = (sx * hw - px, rim_y - py, sz * hh - pz)
+            depth = sum(a * b for a, b in zip(v, fwd, strict=True))
+            if depth <= 1e-6:
+                raise ValueError(f"CRT rim is behind camera preset {cam['preset']!r}")
+            u = sum(a * b for a, b in zip(v, right, strict=True))
+            w = sum(a * b for a, b in zip(v, up, strict=True))
+            xs.append(size[0] / 2.0 + focal_px * u / depth)
+            ys.append(size[1] / 2.0 - focal_px * w / depth)
+    return (round(min(xs)), round(min(ys)), round(max(xs)), round(max(ys)))
+
+
 # ---------------------------------------------------------------------------
 # Mesh data helpers
 # ---------------------------------------------------------------------------

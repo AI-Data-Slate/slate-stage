@@ -306,14 +306,37 @@ def test_explicit_host_set_ref_on_window_keeps_reliquary_cameras(manifest):
     assert s.camera_pos == tuple(imp.reliquary_math.camera_for("cog_wide")["position"])
 
 
-def test_host_set_placement_covers_the_painted_glass_rect():
+def test_host_set_placement_covers_the_painted_glass_rect_in_front_of_the_housing_card():
+    from slate_stage.sets import mechanicus_screen_math as msm
     from slate_stage.sets import reliquary_math as rm
 
     p = rm.host_screen_placement()
-    rect = rm.glass_rect_world()
-    assert p["screen_w"] == pytest.approx(rect["x"][1] - rect["x"][0])
-    assert p["screen_h"] == pytest.approx(rect["z"][1] - rect["z"][0])
-    assert p["center"][1] == rect["y"]
+    cx, cy, cz = p["center"]
+    # projected from the station, the CRT rim covers exactly the painted glass rect (GLASS_BOX)
+    k = (rm.FRAME_W / rm.SCALE) / (cy + 8.0)  # wide-frame px per metre at the screen depth
+    scale = p["screen_w"] / msm.REFERENCE_SCREEN_W
+    half_w = (p["screen_w"] + msm.CRT_OVERSIZE * scale) / 2
+    rim_k = (rm.FRAME_W / rm.SCALE) / (cy + msm.CRT_RIM_Y * scale + 8.0)
+    gx0, gy0, gx1, gy1 = rm.GLASS_BOX
+    assert (gx1 - gx0) == pytest.approx(p["screen_w"] * k)
+    assert (gy1 - gy0) == pytest.approx(p["screen_h"] * k)
+    assert rm.FRAME_W / 2 + cx * k == pytest.approx((gx0 + gx1) / 2)
+    assert rm.FRAME_H / 2 - (cz - rm.STATION_Z) * k == pytest.approx((gy0 + gy1) / 2)
+    assert half_w * 2 * rim_k < (gx1 - gx0) * 1.02  # rim stays within 2 % of the painted rect
+
+
+def test_host_screen_is_entirely_in_front_of_the_painted_housing_card():
+    """Regression: the dome rim/funnel/gasket behind the opaque painted card clipped the glass
+    PNG to the oval where the dome bulges through ``housing`` (cog_wide, EP16 r04)."""
+    from slate_stage.sets import mechanicus_screen_math as msm
+    from slate_stage.sets import reliquary_math as rm
+
+    p = rm.host_screen_placement()
+    scale = p["screen_w"] / msm.REFERENCE_SCREEN_W
+    deepest = 0.054 * scale  # funnel / gasket rim: the furthest visible part behind the origin
+    assert p["center"][1] + deepest < rm.LAYERS["housing"] - 0.01
+    assert p["center"][1] + msm.CRT_RIM_Y * scale < rm.LAYERS["housing"] - 0.02
+    assert p["center"][1] > rm.LAYERS["candles"]  # still behind the candle layer
 
 
 def test_feed_preset_is_phone_readable():

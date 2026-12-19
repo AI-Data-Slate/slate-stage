@@ -303,3 +303,71 @@ def test_known_gap_phone_only_bleed_is_not_gated(camera):
     assert res["sizes"]["1080"]["ring_ink_px"] == 0
     assert res["sizes"]["390"]["ring_ink_px"] > 0
     assert res["sizes"]["390"]["ring_passed"] is True and res["passed"] is True
+
+
+# --- set-aware glass rect: standalone mechanicus_screen_v1 vs painted reliquary ---------------
+
+MS = "mechanicus_screen_v1"
+
+
+def _ms_frame(card: Image.Image, camera: str, set_ref: str = MS) -> Image.Image:
+    from slate_stage.sets.reliquary_math import glass_rect_for_set
+
+    frame = Image.new("RGB", FULL, (10, 10, 10))
+    x0, y0, x1, y1 = glass_rect_for_set(set_ref, camera)
+    frame.paste(card.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS), (x0, y0))
+    return frame
+
+
+def test_mechanicus_feed_rect_is_not_the_legacy_painted_rect():
+    from slate_stage.sets.reliquary_math import glass_rect_for_set
+
+    assert glass_rect_for_set(None, "cog_feed") == (102, 90, 1334, 1024)
+    assert glass_rect_for_set("reliquary_v1", "cog_feed") == (102, 90, 1334, 1024)
+    assert glass_rect_for_set("reliquary_mechanicus_v1", "cog_feed") == (102, 90, 1334, 1024)
+    x0, y0, x1, y1 = glass_rect_for_set(MS, "cog_feed")
+    assert (x0 + x1) // 2 == 960 and abs((y0 + y1) // 2 - 540) <= 20  # on the feed camera axis
+    assert 0.70 <= (x1 - x0) / FULL[0] <= 0.80 and y0 >= 0
+
+
+@pytest.mark.parametrize("kind", ["attributed_quote", "ordinary_copy"])
+def test_unclipped_mechanicus_feed_passes_with_its_own_rect(kind):
+    img, _ = gl.render_card(FIX[kind], camera="cog_feed")
+    res = tr.check(_ms_frame(img, "cog_feed"), "cog_feed", "receipt", kind, set_ref=MS)
+    full = res["sizes"]["1080"]
+    assert res["passed"], res
+    assert full["ring_passed"] and full["line_band_height_px"] >= 22
+
+
+def test_mechanicus_feed_judged_on_the_legacy_rect_is_the_old_false_failure():
+    img, _ = gl.render_card(FIX["attributed_quote"], camera="cog_feed")
+    frame = _ms_frame(img, "cog_feed")
+    assert tr.check(frame, "cog_feed", "receipt", "attributed_quote", set_ref=MS)["passed"]
+    legacy = tr.check(frame, "cog_feed", "receipt", "attributed_quote")  # no set_ref: painted rect
+    assert legacy["passed"] is False  # thresholds unchanged: only the rect was wrong
+
+
+def test_clipped_cog_wide_still_fails_on_the_painted_rect():
+    """A real clipped wide card (text running into the glass edge) fails; thresholds untouched."""
+    img, _ = gl.render_card(FIX["ordinary_copy"], camera="cog_wide")
+    frame = _ms_frame(img, "cog_wide", "reliquary_mechanicus_v1")
+    ok = tr.check(frame, "cog_wide", "copy", "ordinary_copy", set_ref="reliquary_mechanicus_v1")
+    assert ok["passed"], ok
+    gx0, gy0, gx1, gy1 = glass_rect_in_camera("cog_wide")
+    cy = (gy0 + gy1) // 2
+    for y in range(cy - 60, cy + 60, 30):  # three bright lines cut by both glass edges
+        _px(frame, gx0, y, gx0 + 30, y + 18, gl.CORE)
+        _px(frame, gx1 - 30, y, gx1 - 1, y + 18, gl.CORE)
+    bad = tr.check(frame, "cog_wide", "copy", "ordinary_copy", set_ref="reliquary_mechanicus_v1")
+    assert bad["passed"] is False
+    assert bad["sizes"]["1080"]["ring_passed"] is False
+
+
+def test_cli_set_ref(tmp_path):
+    img, _ = gl.render_card(FIX["attributed_quote"], camera="cog_feed")
+    ok = tmp_path / "feed.png"
+    _ms_frame(img, "cog_feed").save(ok)
+    base = ["--frame", str(ok), "--camera", "cog_feed", "--display", "receipt"]
+    base += ["--layout-kind", "attributed_quote"]
+    assert tr.main([*base, "--set-ref", MS]) == 0
+    assert tr.main(base) == 1
