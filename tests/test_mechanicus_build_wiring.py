@@ -311,6 +311,21 @@ def test_sequence_pattern_matches_crt_glass():
     assert f'_SEQ_RE = re.compile(r"{imp.msm._SEQ_RE.pattern}", re.IGNORECASE)' in src
 
 
+def test_blender_builder_wires_sequence_playback():
+    """Blender-free guard on the bpy wiring (the CI scene only exercises a still)."""
+    src = (ROOT / "blender/sets/mechanicus_screen.py").read_text()
+    for needle in (
+        'img.source = "SEQUENCE"',
+        'tex.image_user.frame_duration = sequence["frame_duration"]',
+        'tex.image_user.frame_start = sequence["frame_start"]',
+        'tex.image_user.frame_offset = sequence["frame_offset"]',
+        'tex.image_user.use_auto_refresh = sequence["use_auto_refresh"]',
+        'float(ctx.get("start_s", 0.0))',
+        "sequence_settings(",
+    ):
+        assert needle in src, needle
+
+
 def test_smoke_scene_matches_front_preset_and_hides_cast():
     scene, errors = load_scene(ROOT / "scenes/set_mechanicus_screen.yaml")
     assert scene is not None and not errors
@@ -334,6 +349,20 @@ def test_schema_accepts_window_set_ref(manifest):
     next(w for w in manifest["windows"] if w["camera"] == "cog_feed").update(
         set_ref=PROC[0], screen_preset="front"
     )
+    jsonschema.validate(manifest, schema)
+
+
+@pytest.mark.parametrize(
+    ("cam", "preset"), [("cog_wide", "wide"), ("cog_close", "close"), ("cog_gap", "gap")]
+)
+def test_schema_accepts_new_camera_presets(manifest, cam, preset):
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads((ROOT / "schema/long_manifest.schema.json").read_text())
+    w = next((w for w in manifest["windows"] if w["camera"] == cam), None)
+    if w is None:
+        w = next(w for w in manifest["windows"] if w["camera"] == "cog_feed")
+        w["camera"] = cam
+    w.update(set_ref=PROC[0], screen_preset=preset)
     jsonschema.validate(manifest, schema)
 
 
