@@ -386,6 +386,9 @@ def main():
             start_s=args.start,
             end_s=args.start + (args.frames - 1) / scene.meta.fps,
         )
+        import probe_scene
+
+        probe_scene.write_probe(out_dir)
         print(f"QA artifacts written to {out_dir}")
 
     print(f"Director complete: outputs in {out_dir}")
