@@ -69,6 +69,79 @@ def apply_color(bpy_scene) -> None:
     bpy_scene.view_settings.look = "None"
 
 
+# Opt-in clay blockout (``director.py --gray-blockout``): one matte neutral gray for every
+# surface, so a spatial sign-off or video-model reference pass carries no colour.
+GRAY_BLOCKOUT = {
+    "base_color": (0.5, 0.5, 0.5, 1.0),
+    "roughness": 0.9,
+    "metallic": 0.0,
+    "emission_strength": 0.0,
+}
+# Objects with these name tokens are hidden in the blockout: a grayed volume or glass pane
+# would turn into an opaque slab (or tinted fog) in front of the set.
+_GRAY_HIDDEN_TOKENS = frozenset(
+    {"dust", "haze", "fog", "mist", "smoke", "volume", "volumetric", "particle", "particles",
+     "glass", "pane"}
+)  # fmt: skip
+_GRAY_GEOMETRY = frozenset({"MESH", "CURVE", "SURFACE", "FONT", "META"})
+
+
+def gray_blockout_hides(name: str) -> bool:
+    """True for atmosphere/glass objects that the gray blockout hides from the render."""
+    import re
+
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", name).lower()
+    return any(t in _GRAY_HIDDEN_TOKENS for t in re.split(r"[^a-z0-9]+", spaced))
+
+
+def _gray_material(bpy):
+    mat = bpy.data.materials.new("SlateGrayBlockout")
+    mat.diffuse_color = GRAY_BLOCKOUT["base_color"]  # Workbench / viewport colour
+    mat.roughness = GRAY_BLOCKOUT["roughness"]
+    mat.metallic = GRAY_BLOCKOUT["metallic"]
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    if bsdf is not None:
+        bsdf.inputs["Base Color"].default_value = GRAY_BLOCKOUT["base_color"]
+        bsdf.inputs["Roughness"].default_value = GRAY_BLOCKOUT["roughness"]
+        bsdf.inputs["Metallic"].default_value = GRAY_BLOCKOUT["metallic"]
+        if "Emission Strength" in bsdf.inputs:
+            bsdf.inputs["Emission Strength"].default_value = GRAY_BLOCKOUT["emission_strength"]
+    return mat
+
+
+def apply_gray_blockout(bpy_scene) -> int:
+    """Override every surface with one flat gray material; return the objects overridden.
+
+    Lights go white and the world neutral gray so no colour leaks in. The view transform
+    stays Standard / look None. Not part of any profile: ``preview``/``show``/``hero``
+    are unchanged unless this is called.
+    """
+    import bpy
+
+    apply_color(bpy_scene)
+    mat = _gray_material(bpy)
+    count = 0
+    for obj in bpy.data.objects:
+        if obj.type == "LIGHT":
+            obj.data.color = (1.0, 1.0, 1.0)
+        elif obj.type in _GRAY_GEOMETRY:
+            if gray_blockout_hides(obj.name):
+                obj.hide_render = True
+                continue
+            slots = obj.material_slots
+            if len(slots) == 0:
+                obj.data.materials.append(mat)
+            for slot in slots:
+                slot.material = mat
+            count += 1
+    world = getattr(bpy_scene, "world", None)
+    if world is not None:
+        world.use_nodes = False
+        world.color = GRAY_BLOCKOUT["base_color"][:3]
+    return count
+
+
 def _eevee_engine_id(scene) -> str:
     try:
         items = {i.identifier for i in scene.render.bl_rna.properties["engine"].enum_items}
