@@ -58,6 +58,26 @@ lands; PLAN.md §4 is the routing source of truth.
    reuse youtube-pilot `audio/<ep>/scene_NN.words.json` instead of re-running Whisper; measure the audio
    lead (about 0.35 s in v2 scenes) instead of hard-coding it.
 
+## Stage isolation and grading
+- **One short-context card per stage.** Each stage (blocking, light/colour, materials, detail,
+  polish) is its own card with a fresh session. The card body carries the inputs and the exit
+  criterion; the worker does not inherit the previous stage's reasoning.
+- **Per-stage QA artifacts** (docs/QA.md): `director.py --qa --off-axis` writes `probe.json`,
+  `qa_clearance.json`, `blocking.png`, `off_axis_sheet.png`, `contact_sheet.png`. Run
+  `probe_gates` on the probe (`python -m slate_stage.qa.probe_gates OUT/probe.json`), check
+  `qa_clearance.json` (`clearance_check`, 0.45 m BVH rule), and read `off_axis_sheet.png` for
+  floating or missing geometry. Build `pair_sheet.png` with
+  `python -m slate_stage.qa.pair_sheet --left target.png --right render.png --out pair_sheet.png --score`.
+- **Critic runs in a fresh context** (separate reviewer or `vision_analyze` turn, never the
+  builder). Tiered 0-10 rubric, exit at `>= 8` on 3-of-3 reads, architectural reset when the
+  score gains `< +1` over 2 consecutive rounds. Full text: docs/QA.md.
+- **`ffmpeg`-only grading:** grade video stages with `ffmpeg`/`ffprobe` and the numeric gates
+  (extract frames, `qa.ssim`, `qa.transitions`); do not add other media tools or model calls to
+  a grading step. Vision is used only for the critic turn on the sheets above.
+- **$0-first asset intake:** try local and existing assets first; paid generation is the last
+  rung of `slate_stage.tools.asset_intake` and passes the `slate_stage.budget` gate
+  (`budget.py`, ledger `budget/ledger.jsonl`) before spending. See docs/ASSET_INTAKE.md.
+
 ## Pitfalls learned in SS-KICK
 - EEVEE factory defaults are slow and lossy: 64 TAA samples, shadow jitter on every light (EEVEE logs
   shadow-buffer overflow and may drop shadow detail), raytracing on, PNG writes inside the timed loop.
