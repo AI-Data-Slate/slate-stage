@@ -25,6 +25,7 @@ import os
 import struct
 import sys
 import time
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -43,6 +44,10 @@ EST_USD = {"local": 0.0, "fal": 0.50, "meshy": 1.00}
 FAL_QUEUE = "https://queue.fal.run"
 MESHY_API = "https://api.meshy.ai/openapi"
 CATEGORY = "3d_asset"
+# Hosts a provider response may point us at (API calls carry the key; downloads do not).
+API_HOSTS = {"fal": ("fal.run", "fal.ai"), "meshy": ("api.meshy.ai",)}
+DOWNLOAD_HOSTS = {"fal": ("fal.media", "fal.run", "fal.ai"), "meshy": ("meshy.ai",)}
+MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024
 POLL_SECONDS = 5.0
 POLL_LIMIT = 120
 
@@ -63,20 +68,51 @@ class Transport:
     download: Callable[[str], bytes]
 
 
+def check_url(url: Any, hosts: tuple[str, ...]) -> str:
+    """Accept only a clean ``https://`` URL on an allowlisted host (exact or subdomain).
+
+    Provider responses are untrusted: a hijacked one must not steer the API key or a download
+    to another host, a plaintext/``file:``/``data:`` URL, or a URL with control characters.
+    """
+    if not isinstance(url, str) or not url or any(c <= " " or c == "\x7f" for c in url):
+        raise IntakeError("refusing malformed URL from provider")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host, port = (parts.hostname or "").lower(), parts.port
+    except ValueError as exc:
+        raise IntakeError("refusing malformed URL from provider") from exc
+    if parts.scheme != "https" or parts.username or parts.password or port not in (None, 443):
+        raise IntakeError(f"refusing non-https or credentialed URL (host {host or '?'})")
+    if not any(host == h or host.endswith("." + h) for h in hosts):
+        raise IntakeError(f"refusing URL on non-allowlisted host {host!r}")
+    return url
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # never forward the key to a redirect target
+        return None
+
+
 def _urllib_request(method: str, url: str, headers: dict, body: dict | None) -> dict:
+    if urllib.parse.urlsplit(url).scheme != "https":
+        raise IntakeError("refusing non-https API URL")
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
     for key, value in {**headers, "Content-Type": "application/json"}.items():
         req.add_header(key, value)
-    with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - https URLs only
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(req, timeout=60) as resp:  # noqa: S310 - https only, no redirects
         return json.loads(resp.read().decode("utf-8"))
 
 
 def _urllib_download(url: str) -> bytes:
-    if not url.startswith("https://"):
-        raise IntakeError(f"refusing non-https download URL {url!r}")
-    with urllib.request.urlopen(url, timeout=300) as resp:  # noqa: S310
-        return resp.read()
+    if urllib.parse.urlsplit(url).scheme != "https":
+        raise IntakeError("refusing non-https download URL")
+    with urllib.request.urlopen(url, timeout=300) as resp:  # noqa: S310 - no auth header sent
+        data = resp.read(MAX_DOWNLOAD_BYTES + 1)
+    if len(data) > MAX_DOWNLOAD_BYTES:
+        raise IntakeError("download exceeds the size limit")
+    return data
 
 
 def default_transport() -> Transport:
@@ -104,16 +140,18 @@ def inspect_glb(data: bytes) -> dict:
         raise IntakeError("GLB first chunk is not JSON")
     try:
         doc = json.loads(data[20 : 20 + length].decode("utf-8"))
-    except ValueError as exc:
+        if not isinstance(doc, dict):
+            raise ValueError("JSON chunk is not an object")
+        accessors = doc.get("accessors", [])
+        vertices = 0
+        for mesh in doc.get("meshes", []):
+            for prim in mesh.get("primitives", []):
+                idx = prim.get("attributes", {}).get("POSITION")
+                if isinstance(idx, int) and 0 <= idx < len(accessors):
+                    vertices += int(accessors[idx].get("count", 0))
+        textured = bool(doc.get("textures")) and bool(doc.get("images"))
+    except (ValueError, TypeError, AttributeError) as exc:
         raise IntakeError(f"GLB JSON chunk is invalid: {exc}") from exc
-    accessors = doc.get("accessors", [])
-    vertices = 0
-    for mesh in doc.get("meshes", []):
-        for prim in mesh.get("primitives", []):
-            idx = prim.get("attributes", {}).get("POSITION")
-            if isinstance(idx, int) and 0 <= idx < len(accessors):
-                vertices += int(accessors[idx].get("count", 0))
-    textured = bool(doc.get("textures")) and bool(doc.get("images"))
     return {"vertex_count": vertices, "untextured": not textured}
 
 
@@ -159,9 +197,11 @@ def _run_fal(args, key: str, tp: Transport, sleep) -> tuple[str, dict]:
     job = tp.request(
         "POST", f"{FAL_QUEUE}/{args.model}", headers, {"image_url": _data_uri(args.image)}
     )
-    status_url, result_url = job.get("status_url"), job.get("response_url")
-    if not status_url or not result_url:
+    if not job.get("status_url") or not job.get("response_url"):
         raise IntakeError("fal response lacked status_url/response_url")
+    # Response-derived URLs get the key attached: pin them to fal hosts over https.
+    status_url = check_url(job["status_url"], API_HOSTS["fal"])
+    result_url = check_url(job["response_url"], API_HOSTS["fal"])
     _poll(
         lambda: tp.request("GET", status_url, headers, None),
         lambda s: s.get("status") == "COMPLETED",
@@ -184,8 +224,8 @@ def _run_meshy(args, key: str, tp: Transport, sleep) -> tuple[str, dict]:
         body = {"mode": "preview", "prompt": args.prompt, "ai_model": args.model}
     job = tp.request("POST", f"{MESHY_API}/{path}", headers, body)
     task_id = job.get("result")
-    if not task_id:
-        raise IntakeError("meshy response lacked a task id")
+    if not isinstance(task_id, str) or not task_id.replace("-", "").replace("_", "").isalnum():
+        raise IntakeError("meshy response lacked a valid task id")  # also keeps it path-safe
     state = _poll(
         lambda: tp.request("GET", f"{MESHY_API}/{path}/{task_id}", headers, None),
         lambda s: s.get("status") == "SUCCEEDED",
@@ -225,7 +265,7 @@ def plan(args, env: Mapping[str, str]) -> dict:
 
 
 def _sidecar(asset: Path, args, *, asset_bytes: bytes, usd: float, extra: dict, now) -> Path:
-    facts = inspect_glb(asset_bytes) if asset_bytes[:4] == b"glTF" else {}
+    facts = inspect_glb(asset_bytes)  # never write provenance for a non-GLB
     doc = {
         "provider": args.provider,
         "model": args.model,
@@ -270,6 +310,7 @@ def run(args, env: Mapping[str, str], tp: Transport, sleep, now: datetime) -> di
         raise IntakeError(f"budget refused: {exc}") from exc
     runner = _run_fal if args.provider == "fal" else _run_meshy
     url, extra = runner(args, key, tp, sleep)
+    url = check_url(url, DOWNLOAD_HOSTS[args.provider])  # reject before any spend is recorded
     try:  # 3. record spend BEFORE post-processing the output
         row = budget.append_art(
             category=CATEGORY, provider=args.provider, usd=args.est_usd, path=args.ledger,
@@ -278,7 +319,11 @@ def run(args, env: Mapping[str, str], tp: Transport, sleep, now: datetime) -> di
         )  # fmt: skip
     except budget.BudgetError as exc:
         raise IntakeError(f"budget refused: {exc}") from exc
-    data = tp.download(url)
+    try:
+        data = tp.download(url)
+        inspect_glb(data)  # refuse HTML/error pages before anything is written
+    except IntakeError as exc:
+        raise IntakeError(f"{exc}; spend of {args.est_usd} USD was already recorded") from exc
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(data)
     side = _sidecar(args.out, args, asset_bytes=data, usd=row["usd"], extra=extra, now=now)

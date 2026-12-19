@@ -13,7 +13,7 @@ ledger `budget/ledger.jsonl`).
    python -m slate_stage.tools.asset_intake --asset path/to/prop_cutout.glb --license "own work"
    ```
 
-   Writes `prop_cutout.glb.intake.json` with SHA-256, size, vertex count and `untextured: true`
+   Refuses (exit 1) anything that is not a valid GLB. Otherwise writes `prop_cutout.glb.intake.json` with SHA-256, size, vertex count and `untextured: true`
    plus a warning when the GLB has no texture. Nothing is written to the ledger.
 2. **fal** (metered): `--provider fal --image src.png --out assets/prop.glb`. Default model
    `tripo3d/h3.1/image-to-3d`; override with `--model` (for example `fal-ai/trellis`).
@@ -39,7 +39,14 @@ conservative planning number, not an invoice.
 - Paid providers: missing key -> exit 2; projected spend over the cap -> exit 1. Both happen
   before any request is sent.
 - The ledger row is appended after the provider reports success and before the GLB is downloaded
-  or written. A failed job records nothing.
+  or written. A failed job records nothing. If the download then turns out not to be a valid GLB,
+  nothing is written (no asset, no sidecar), the run exits 1, and the spend stays recorded.
+- Provider-supplied URLs are untrusted: status/result URLs must be `https://` on the provider's own
+  API hosts and download URLs on its CDN hosts (no credentials, no extra ports, no control
+  characters); the API key is never sent elsewhere and is not forwarded on redirects. Downloads
+  are size-capped.
+- Every written asset (local or paid) must parse as a GLB; a non-GLB or a malformed JSON chunk
+  exits 1 and no provenance is written.
 - Exit codes: 0 ok, 1 refused or failed, 2 usage or missing key.
 
 ## Keys

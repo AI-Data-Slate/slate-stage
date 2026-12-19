@@ -29,6 +29,9 @@ def make_glb(textured: bool, verts: int = 12) -> bytes:
 
 
 class FakeTransport:
+    status_url = "https://queue.fal.run/s"
+    glb_url = "https://v3.fal.media/x.glb"
+
     def __init__(self, glb: bytes, ledger=None):
         self.glb, self.ledger, self.calls, self.downloads = glb, ledger, [], []
         self.ledger_rows_at_download = None
@@ -36,12 +39,12 @@ class FakeTransport:
     def request(self, method, url, headers, body):
         self.calls.append((method, url))
         if method == "POST":
-            return {"status_url": "https://q/s", "response_url": "https://q/r",
+            return {"status_url": self.status_url, "response_url": "https://queue.fal.run/r",
                     "request_id": "req1", "result": "task1"}  # fmt: skip
-        if url == "https://q/r":
-            return {"model_mesh": {"url": "https://cdn/x.glb"}}
+        if url == "https://queue.fal.run/r":
+            return {"model_mesh": {"url": self.glb_url}}
         status = "SUCCEEDED" if "meshy" in url else "COMPLETED"
-        return {"status": status, "model_urls": {"glb": "https://cdn/m.glb"}}
+        return {"status": status, "model_urls": {"glb": self.glb_url}}
 
     def download(self, url):
         self.downloads.append(url)
@@ -131,6 +134,8 @@ def test_dry_run_over_cap_exits_1(image, ledger):
 @pytest.mark.parametrize(("provider", "var"), [("fal", "FAL_KEY"), ("meshy", "MESHY_API_KEY")])
 def test_paid_success_records_ledger_before_download(provider, var, tmp_path, image, ledger):
     fake = FakeTransport(make_glb(True, verts=30), ledger)
+    if provider == "meshy":
+        fake.glb_url = "https://assets.meshy.ai/m.glb"
     out = tmp_path / "sub" / "gen.glb"
     code = run(["--provider", provider, "--image", str(image), "--out", str(out),
                 "--rig-target", "blender_rigify_basic_human", "--pose-mode", "t-pose"],
@@ -158,6 +163,59 @@ def test_provider_failure_spends_nothing(image, ledger):
     code = run(["--provider", "fal", "--image", str(image)], ledger, fake.as_transport(),
                env={"FAL_KEY": "k"})  # fmt: skip
     assert code == 1 and not ledger.exists() and fake.downloads == []
+
+
+def paid_fal(image, ledger, fake, tmp_path):
+    out = tmp_path / "gen.glb"
+    argv = ["--provider", "fal", "--image", str(image), "--out", str(out)]
+    return run(argv, ledger, fake.as_transport(), env={"FAL_KEY": "k"}), out
+
+
+@pytest.mark.parametrize("payload", [b"<html>error page</html>", b"glTF" + b"\0" * 8 + b"[]"])
+def test_paid_non_glb_download_is_not_persisted(payload, tmp_path, image, ledger, capsys):
+    fake = FakeTransport(payload)
+    code, out = paid_fal(image, ledger, fake, tmp_path)
+    assert code == 1 and "already recorded" in capsys.readouterr().err
+    assert not out.exists() and not Path(f"{out}.intake.json").exists()
+
+
+def test_malformed_glb_json_is_refused_not_traceback(tmp_path):
+    body = b"[]  "
+    glb = b"glTF" + struct.pack("<II", 2, 20 + len(body)) + struct.pack("<II", 4, 0x4E4F534A) + body
+    with pytest.raises(ai.IntakeError):
+        ai.inspect_glb(glb)
+    asset = tmp_path / "a.glb"
+    asset.write_bytes(glb)
+    assert run(["--asset", str(asset)], tmp_path / "l.jsonl") == 1
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["http://queue.fal.run/s", "file:///etc/passwd", "data:text/plain,x", "https://evil.example/s",
+     "https://queue.fal.run.evil.example/s", "https://u:p@queue.fal.run/s",
+     "https://queue.fal.run/s\nx", "https://queue.fal.run:8443/s"],
+)  # fmt: skip
+def test_untrusted_status_url_refused_before_key_is_sent(bad, tmp_path, image, ledger):
+    fake = FakeTransport(make_glb(True))
+    fake.status_url = bad
+    code, out = paid_fal(image, ledger, fake, tmp_path)
+    assert code == 1 and [m for m, _ in fake.calls] == ["POST"]  # key never sent to the bad URL
+    assert not ledger.exists() and not out.exists()
+
+
+@pytest.mark.parametrize("bad", ["http://v3.fal.media/x.glb", "https://evil.example/x.glb"])
+def test_untrusted_download_url_refused_before_spend(bad, tmp_path, image, ledger):
+    fake = FakeTransport(make_glb(True))
+    fake.glb_url = bad
+    code, _ = paid_fal(image, ledger, fake, tmp_path)
+    assert code == 1 and fake.downloads == [] and not ledger.exists()
+
+
+def test_default_transport_refuses_non_https():
+    with pytest.raises(ai.IntakeError):
+        ai._urllib_request("GET", "file:///x", {}, None)
+    with pytest.raises(ai.IntakeError):
+        ai._urllib_download("http://x/y")
 
 
 def test_no_bpy_import():
