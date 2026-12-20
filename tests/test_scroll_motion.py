@@ -67,17 +67,44 @@ def test_load_returns_the_baked_carrier_unreconstructed(tmp_path):
     assert motion.drive == [pytest.approx(d) for d in drive]
 
 
-def test_skull_channels_invert_the_carrier_with_lateral_and_no_clamp():
-    sy = wl.PAPER_SOCKET_HEAD[1]
-    roll = [0.0, math.radians(9.0)]  # beyond the old +-5 degree clamp
-    drive = [
-        (0.0 - sy * math.sin(r) + 0.05 * i, 0.185 + sy * (math.cos(r) - 1.0), -0.08, r)
-        for i, r in enumerate(roll)
+TILT = [0.0, 4.0, 8.0, 9.0, -7.0]  # beyond the old +-5 degree clamp
+HOVER = [0.0, 6.0, -3.0, 12.0, 2.0]
+SIDE = [0.0, 30.0, 60.0, -20.0, 5.0]
+
+
+def _carrier_with_side(tilt, hover, side):
+    """``ns.carrier`` with a baked lateral shift added to x (1,000 px per unit)."""
+    return [
+        (d[0] + s / 1000.0, d[1], d[2], d[3])
+        for d, s in zip(ns.carrier(tilt, hover), side, strict=True)
     ]
+
+
+def test_skull_channels_round_trip_the_carrier_with_lateral_and_no_clamp():
+    drive = _carrier_with_side(TILT, HOVER, SIDE)
     tilt, hover, lateral = sm.skull_channels(drive)
-    assert tilt == pytest.approx([0.0, 9.0])
-    assert lateral[1] == pytest.approx(50.0)  # real lateral x, never dropped
-    assert hover == pytest.approx([0.0, 0.0], abs=1e-9)
+    assert tilt == pytest.approx(TILT)  # relative to the view roll, never added twice
+    assert hover == pytest.approx(HOVER, abs=1e-6)
+    assert lateral == pytest.approx(SIDE, abs=1e-6)
+
+
+def test_skull_channels_zero_hover_at_nonzero_roll_stays_zero():
+    drive = ns.carrier(TILT, [0.0] * len(TILT))
+    _tilt, hover, lateral = sm.skull_channels(drive)
+    assert hover == pytest.approx([0.0] * len(TILT), abs=1e-6)
+    assert lateral == pytest.approx([0.0] * len(TILT), abs=1e-6)
+
+
+def test_channels_pin_where_the_baked_carrier_pins():
+    # what Rig.pin_at computes (socket_px + lateral) must equal the baked pin displacement
+    drive = _carrier_with_side(TILT, HOVER, SIDE)
+    tilt, hover, lateral = sm.skull_channels(drive)
+    sx0, sy0 = ns.socket_px(tilt[0], hover[0])
+    for t, d in enumerate(drive):
+        x, y = ns.socket_px(tilt[t], hover[t])
+        x += lateral[t]
+        assert x - (sx0 + lateral[0]) == pytest.approx(1000.0 * (d[0] - drive[0][0]), abs=1e-6)
+        assert y - sy0 == pytest.approx(1000.0 * (d[1] - drive[0][1]), abs=1e-6)
 
 
 @pytest.mark.parametrize(

@@ -141,17 +141,26 @@ def load(path: Path, meta: dict) -> Motion:
 def skull_channels(drive, socket_y: float | None = None):
     """The skull's own channels read straight out of the baked carrier (no reconstruction).
 
-    ``scroll_sim.carrier`` is ``x = cx - sy sin(roll)``, ``y = cy + sy cos(roll)`` with ``(cx, cy)``
-    the anchor's displacement from frame 0 (1,000 paint px per unit, +y down) and ``roll`` the
-    skull roll in radians. Inverting that closed form gives, per frame, the absolute skull roll
-    ``tilt`` (deg, image sense), the lift ``hover`` (px, + up) and the side shift ``lateral``
-    (px, + right) that place the head, claws and pin exactly as the scene does. Nothing is
-    clamped: whatever excursion the performance has is what is measured.
+    ``nine_scroll.carrier`` stores per frame the socket displacement from frame 0
+    (1,000 paint px per unit, +y down) and ``roll = radians(VIEW_DEGREES + tilt)``, with the
+    socket at ``socket_px(tilt, hover) = R(roll) * PAPER_SOCKET - (0, hover)``. This inverts
+    exactly that: ``tilt`` (deg, image sense) is the roll *minus the view roll* (so
+    ``socket_px`` does not add it a second time), and the part of the baked displacement that
+    the rigid roll does not explain is the lift ``hover`` (px, + up) and the side shift
+    ``lateral`` (px, + right). Frame 0 is the reference pose (hover = lateral = 0). Nothing is
+    clamped. By construction ``Rig.pin_at(tilt, hover, lateral) == origin + socket_0 + 1000 *
+    (drive_xy - drive_0_xy)``: the clearance gate pins the sheet where the bake does.
+
+    ``socket_y`` is kept for existing callers and ignored: the socket is ``PAPER_SOCKET``.
     """
-    sy = wl.PAPER_SOCKET_HEAD[1] if socket_y is None else socket_y
-    centre = [(x + sy * math.sin(r), y - sy * math.cos(r)) for x, y, _z, r in drive]
-    c0 = centre[0]
-    tilt = [math.degrees(d[3]) for d in drive]
-    hover = [-1000.0 * (c[1] - c0[1]) for c in centre]
-    lateral = [1000.0 * (c[0] - c0[0]) for c in centre]
+    del socket_y
+    tilt = [math.degrees(d[3]) - wl.VIEW_DEGREES for d in drive]
+    rigid = [ns.socket_px(t, 0.0) for t in tilt]
+    x0, y0 = drive[0][0], drive[0][1]
+    hover, lateral = [], []
+    for d, (rx, ry) in zip(drive, rigid, strict=True):
+        sock_x = rigid[0][0] + 1000.0 * (d[0] - x0)
+        sock_y = rigid[0][1] + 1000.0 * (d[1] - y0)
+        lateral.append(sock_x - rx)
+        hover.append(-(sock_y - ry))
     return tilt, hover, lateral

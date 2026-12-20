@@ -31,6 +31,7 @@ from . import nine_watch_layout as wl
 
 INK = 88  # alpha counted as painted ink / hardware (matches the v7 clearance gate)
 GAP_LIMIT = 40
+PIN_AGREEMENT_PX = 0.05  # skull channels vs baked carrier pin (paint px)
 PAD = 320  # paint px around the union of all layers at rest (tilt + cloth sway)
 
 
@@ -329,6 +330,20 @@ def measure_track(
         raise ValueError("skull channels differ in length")
     if drive is None:
         drive = ns.carrier(tilt, hover_px)
+    elif len(drive) == len(tilt):
+        # A baked carrier must agree with the channels that place the head/claws: the pin the
+        # gate uses has to be the pin the scene's sheet hangs from (fail closed, never measure a
+        # phantom pose).
+        p0 = rig.pin_at(tilt[0], hover_px[0], side[0]) if len(drive) else (0.0, 0.0)
+        for t, d in enumerate(drive):
+            px, py = rig.pin_at(tilt[t], hover_px[t], side[t])
+            ex = p0[0] + 1000.0 * (d[0] - drive[0][0])
+            ey = p0[1] + 1000.0 * (d[1] - drive[0][1])
+            if max(abs(px - ex), abs(py - ey)) > PIN_AGREEMENT_PX:
+                raise ValueError(
+                    f"skull channels place the pin {max(abs(px - ex), abs(py - ey)):.2f} px "
+                    f"from the baked carrier at frame {t}"
+                )
     if surface is None:
         surface = ns.solve(drive)
     if len(drive) != len(surface) or len(drive) != len(tilt):
