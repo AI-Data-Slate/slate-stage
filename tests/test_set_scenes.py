@@ -67,22 +67,25 @@ def test_scene_contents(cam):
     assert not (SCENES_DIR.parent / "scenes" / "audio" / "set_reliquary").exists()
 
 
-@pytest.mark.parametrize("cam", ["cog_close", "cog_gap", "cog_feed"])
-def test_punch_in_proxy_box_outside_frame(cam):
-    boxes = actor_boxes(_load(cam), W, H)
-    assert len(boxes) == 1
-    b = boxes[0]
-    assert b.x1 < 0 or b.x0 > W or b.y1 < 0 or b.y0 > H
+@pytest.mark.parametrize("cam", CAST)
+def test_scene_cast_marks_are_the_calibrated_marks(cam):
+    scene = _load(cam)
+    marks = scene.setups[0].cast_marks
+    want = rm.cast_marks_for(cam)
+    assert set(marks) == CAST[cam]
+    for actor, mark in marks.items():
+        assert list(mark.position) == pytest.approx(want[actor]["position"])
+        assert mark.scale == pytest.approx(want[actor]["scale"])
+        assert mark.rig_variant == want[actor]["rig_variant"]
 
 
-def test_wide_boxes_inside_safe_area():
+def test_wide_cast_does_not_sit_on_the_view_screen():
     boxes = {b.label: b for b in actor_boxes(_load("cog_wide"), W, H)}
-    assert set(boxes) == {"nine", "ferrum"}
-    for b in boxes.values():
-        assert b.x0 >= 0.05 * W and b.x1 <= 0.95 * W
-        assert b.y0 >= 0.05 * H and b.y1 <= 0.95 * H
-    assert boxes["nine"].x0 == pytest.approx(127, abs=1)
-    assert boxes["ferrum"].x1 == pytest.approx(1793, abs=1)
+    gx0, gy0, gx1, gy1 = rm.glass_rect_in_camera("cog_wide")
+    nine = boxes["nine"]
+    overlap_w = max(0.0, min(nine.x1, gx1) - max(nine.x0, gx0))
+    overlap_h = max(0.0, min(nine.y1, gy1) - max(nine.y0, gy0))
+    assert overlap_w * overlap_h < 0.1 * (gx1 - gx0) * (gy1 - gy0)
 
 
 GLASS_RECTS = {

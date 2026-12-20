@@ -46,6 +46,7 @@ VOLUME_BOX = ((-3.2, 3.2), (-0.3, 1.5), (-0.6, 3.2))
 VOLUME_COLOR = (0.85, 0.78, 0.70)
 VOLUME_ANISOTROPY = 0.3
 VOLUME_DENSITY = 0.03  # tune
+CHAPEL_VOLUME_DENSITY = 0.04  # reliquary_v1 chapel pass: a thin haze that catches the candle banks
 VOLUME_NOISE_SCALE = 1.5
 VOLUME_NOISE_DETAIL = 2.0
 GLASS_THINNING = 0.78  # density factor 1 - 0.78 * mask inside the glass pyramid
@@ -210,7 +211,7 @@ def _build_candles(ctx: dict, root, anchors, am, rm) -> None:
             strength.keyframe_insert("default_value", frame=frame)
 
 
-def _volume_material(ctx: dict, am, duration_s: float):
+def _volume_material(ctx: dict, am, duration_s: float, density: float = VOLUME_DENSITY):
     mat = bpy.data.materials.new("Set_incense")
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -256,7 +257,7 @@ def _volume_material(ctx: dict, am, duration_s: float):
 
     smoke = nodes.new("ShaderNodeValue")
     smoke.label = "smoke_intensity"
-    scaled = math("MULTIPLY", smoke.outputs["Value"], VOLUME_DENSITY)
+    scaled = math("MULTIPLY", smoke.outputs["Value"], density)
     density = math("MULTIPLY", math("MULTIPLY", lumpy, thin), scaled)
 
     scatter = nodes.new("ShaderNodeVolumeScatter")
@@ -280,7 +281,7 @@ def _volume_material(ctx: dict, am, duration_s: float):
     return mat
 
 
-def _build_volume(ctx: dict, root, am) -> None:
+def _build_volume(ctx: dict, root, am, density: float = VOLUME_DENSITY) -> None:
     (x0, x1), (y0, y1), (z0, z1) = VOLUME_BOX
     mesh = bpy.data.meshes.new("Set_incense_box")
     verts = [(x, y, z) for z in (z0, z1) for y in (y0, y1) for x in (x0, x1)]
@@ -288,7 +289,7 @@ def _build_volume(ctx: dict, root, am) -> None:
     mesh.from_pydata(verts, [], faces)
     mesh.update()
     obj = bpy.data.objects.new("Set_incense", mesh)
-    obj.data.materials.append(_volume_material(ctx, am, ctx["frame_count"] / ctx["fps"]))
+    obj.data.materials.append(_volume_material(ctx, am, ctx["frame_count"] / ctx["fps"], density))
     obj.visible_shadow = False
     _link(obj, root)
 
@@ -332,10 +333,21 @@ def build(ctx: dict) -> None:
         anchors = _load_anchors(ctx)
         if anchors:
             _build_candles(ctx, root, anchors, am, rm)
+        from slate_stage.sets import chapel_math as cm
+
+        chapel_set = ctx.get("set_ref") in cm.LIFTED_SETS
         wants_smoke = any(f.kind == "smoke" and f.intensity > 0 for f in ctx["scene"].fx)
         if wants_smoke and _volumetrics(ctx["profile"]):
-            _build_volume(ctx, root, am)
-        _build_embers(ctx, root, am)
+            if chapel_set:
+                _build_volume(ctx, root, am, density=CHAPEL_VOLUME_DENSITY)
+            else:
+                _build_volume(ctx, root, am)
+        if chapel_set:  # the chapel pass brings its own sparse motes: never the old 44 as well
+            from sets import chapel
+
+            chapel.build(ctx, am, rm)
+        else:
+            _build_embers(ctx, root, am)
     finally:
         edit.keyframe_new_interpolation_type = previous
     _log(
