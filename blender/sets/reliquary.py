@@ -22,6 +22,9 @@ except ImportError:  # pragma: no cover - exercised only outside Blender
     bpy = None  # type: ignore
 
 SET_REF = "reliquary_v1"
+# (warm multiplier, emission strength) for the painted housing plate on the host-capable chapel:
+# a brass lift (R>G>B) so it reads warm brass rather than dark olive (Review #49).
+HOUSING_BRASS = ((1.55, 1.18, 0.62), 1.55)
 
 
 def _layer_mesh(name: str, card: dict):
@@ -46,7 +49,12 @@ def _layer_mesh(name: str, card: dict):
     return mesh
 
 
-def _layer_material(name: str, png: Path, opaque: bool):
+def _layer_material(name: str, png: Path, opaque: bool, brass: tuple | None = None):
+    """``brass`` = (warm RGB multiplier, emission strength): lifts the painted housing plate.
+
+    Review #49: the painted housing read dark olive. Only the host-capable chapel passes it; the
+    default (None) leaves every other set bit-identical.
+    """
     mat = bpy.data.materials.new(f"{name}_mat")
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -61,8 +69,19 @@ def _layer_material(name: str, png: Path, opaque: bool):
     diffuse = nodes.new("ShaderNodeBsdfDiffuse")
     add = nodes.new("ShaderNodeAddShader")
     out = nodes.new("ShaderNodeOutputMaterial")
-    links.new(texture.outputs["Color"], emission.inputs["Color"])
-    links.new(texture.outputs["Color"], diffuse.inputs["Color"])
+    color = texture.outputs["Color"]
+    if brass is not None:
+        tint, strength = brass
+        warm = nodes.new("ShaderNodeMix")
+        warm.data_type = "RGBA"
+        warm.blend_type = "MULTIPLY"
+        warm.inputs["Factor"].default_value = 1.0
+        warm.inputs["B"].default_value = (*tint, 1.0)
+        links.new(color, warm.inputs["A"])
+        color = warm.outputs["Result"]
+        emission.inputs["Strength"].default_value = strength
+    links.new(color, emission.inputs["Color"])
+    links.new(color, diffuse.inputs["Color"])
     links.new(emission.outputs["Emission"], add.inputs[0])
     links.new(diffuse.outputs["BSDF"], add.inputs[1])
     if opaque:
@@ -106,7 +125,12 @@ def build(ctx: dict):
         card = layer_card(name)
         obj = bpy.data.objects.new(f"Set_{name}", _layer_mesh(f"Set_{name}", card))
         obj.data.materials.append(
-            _layer_material(f"Set_{name}", layers_dir / f"{name}.png", card["opaque"])
+            _layer_material(
+                f"Set_{name}",
+                layers_dir / f"{name}.png",
+                card["opaque"],
+                brass=HOUSING_BRASS if name == "housing" and ctx.get("brass_housing") else None,
+            )
         )
         obj.location = (0.0, card["y"], card["center_z"])
         obj.parent = root

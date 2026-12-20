@@ -20,6 +20,7 @@ except ImportError:  # pragma: no cover - pytest without Blender
     bpy = None  # type: ignore[assignment]
     HAS_BPY = False
 
+from slate_stage.rigs import nine_scroll as ns
 from slate_stage.rigs import nine_watch_layout as wl
 from slate_stage.rigs.manifest import RigManifest
 
@@ -45,6 +46,65 @@ def _sizes(art_dir: Path) -> dict[str, tuple[int, int]]:
         with Image.open(art_dir / f"{name}.png") as img:
             out[name] = img.size
     return out
+
+
+def _make_cloth(obj, card) -> None:
+    """Swap the paper card's quad for the 9 x 33 scroll-v7 surface (same material and texture).
+
+    Vertices are root-local metres (anchor at 0,0; z up). The rest shape is the sheet hanging
+    plumb from the cranial socket; ``_bake_cloth`` adds one shape key per frame.
+    """
+    rows, cols = ns.ROWS, ns.COLS
+    v_tex = ns.texture_rows()
+    # Rest shape: the sheet settled (pre-rolled) on a level, still skull - a real hanging sheet
+    # even when no bake runs (a keyless hold).
+    level = ns.carrier([0.0], [0.0])
+    rest = ns.local_surface(ns.solve(level)[0], level[0][:3], 0.0, 0.0, ns.socket_px(0.0, 0.0))
+    verts = [(x * wl.MPP, 0.0, -y * wl.MPP) for x, y in rest]
+    uvs = []
+    for r in range(rows):
+        for c in range(cols):
+            uvs.append((c / (cols - 1), 1.0 - v_tex[r]))
+    faces = [
+        (r * cols + c, r * cols + c + 1, (r + 1) * cols + c + 1, (r + 1) * cols + c)
+        for r in range(rows - 1)
+        for c in range(cols - 1)
+    ]
+    mesh = bpy.data.meshes.new(f"{obj.name}_cloth")
+    mesh.from_pydata(verts, [], faces)
+    mesh.uv_layers.new(name="UVMap")
+    for loop in mesh.loops:
+        mesh.uv_layers.active.data[loop.index].uv = uvs[loop.vertex_index]
+    mesh.update()
+    for material in obj.data.materials:
+        mesh.materials.append(material)
+    old = obj.data
+    obj.data = mesh
+    bpy.data.meshes.remove(old)
+    obj.location = (0.0, card.depth_m, 0.0)
+    obj.rotation_euler.y = 0.0
+    obj["slate_cloth"] = True
+
+
+def _bake_cloth(obj, track, fps: float, start_frame: int) -> None:
+    """One shape key per frame of the solved sheet; each key is 1 on its own frame only."""
+    mesh = obj.data
+    # The basis is the first solved frame: any frame outside the window (and any exporter that
+    # does not evaluate the shape keys) still sees a real, hanging sheet, never a flat strip.
+    for vertex, co in zip(mesh.vertices, track[0][1], strict=True):
+        vertex.co = co
+    mesh.update()
+    mesh.shape_key_add(name="Basis", from_mix=False)
+    n = len(mesh.vertices)
+    for rf, pts in track:
+        key = mesh.shape_key_add(name=f"f{rf}", from_mix=False)
+        key.relative_key = mesh.shape_keys.key_blocks["Basis"]
+        for i in range(n):
+            key.data[i].co = pts[i]
+        for frame, value in ((rf - 1, 0.0), (rf, 1.0), (rf + 1, 0.0)):
+            key.value = value
+            key.keyframe_insert(data_path="value", frame=frame)
+    obj["slate_cloth_fps"] = fps
 
 
 def build(actor, art_dir: Path, manifest: RigManifest):
@@ -78,6 +138,8 @@ def build(actor, art_dir: Path, manifest: RigManifest):
         obj.parent = root
         obj.matrix_parent_inverse = root.matrix_world.inverted()
         parts[name] = obj.name
+        if name == "paper":
+            _make_cloth(obj, c)
 
     root["slate_rest_lift_m"] = (
         100.0 - float(feet[1])
@@ -129,11 +191,37 @@ def bake(root_obj, plan, start_frame: int) -> None:
             settle = wl.claw_settle(name, pose.tilt_deg, prev.tilt_deg)
             claw.rotation_euler.y = (wl.VIEW_DEGREES + settle) * _RAD
             claw.keyframe_insert(data_path="rotation_euler", frame=rf)
-        paper = objs.get("paper")
-        if paper is not None:
-            # Plumb under gravity: cancel the skull roll, then the small skull-driven lag.
-            paper.rotation_euler.y = wl.sheet_roll_deg(pose.tilt_deg, pose.hover) * _RAD
-            paper.keyframe_insert(data_path="rotation_euler", frame=rf)
+    paper = objs.get("paper")
+    if paper is not None:
+        # The 9 x 33 scroll-v7 cloth hangs from the cranial socket, driven by the skull channels
+        # alone (tilt + hover, never speech); it is solved over the whole contiguous window (a
+        # keyless hold still gets its one hanging frame).
+        window = (
+            range(min(frames), max(frames) + 1) if frames else range(start_frame, start_frame + 1)
+        )
+        poses = []
+        for video_frame in window:
+            pose = pose_for_frame(
+                plan, start_frame, video_frame - start_frame + 1, gain=gain, jaw_drive=drive
+            )
+            wl.check_not_speaking(pose.jaw)
+            poses.append(pose)
+        tilts = [p.tilt_deg for p in poses]
+        lifts = [p.hover * per_unit / sz / wl.MPP for p in poses]  # root-local paint px
+        fps = float(bpy.context.scene.render.fps or ns.FPS)
+        track_drive = ns.carrier(tilts, lifts)
+        surface = ns.solve(track_drive, fps=fps)
+        pin0 = ns.socket_px(tilts[0], lifts[0])
+        keys = []
+        for i, video_frame in enumerate(window):
+            local = ns.local_surface(surface[i], track_drive[i][:3], tilts[i], lifts[i], pin0)
+            keys.append(
+                (
+                    video_frame - start_frame + 1,
+                    [(x * wl.MPP, 0.0, -y * wl.MPP) for x, y in local],
+                )
+            )
+        _bake_cloth(paper, keys, fps, start_frame)
     anim = root_obj.animation_data
     if anim is not None and anim.action is not None:
         anim.action.name = "BAKE_nine_watch"

@@ -129,6 +129,6 @@ def test_build_stage_actors_uses_marks_and_placeholder(monkeypatch):
 def test_host_light_gain_default_is_per_set_and_neutral_elsewhere():
     from blender import staging
 
-    assert staging.default_host_light_gain("reliquary_mechanicus_v1") == (3.4, 3.3)
+    assert staging.default_host_light_gain("reliquary_mechanicus_v1") == (4.6, 4.2)
     assert staging.default_host_light_gain("reliquary_v1") == (1.0, 1.0)
     assert staging.default_host_light_gain(None) == (1.0, 1.0)

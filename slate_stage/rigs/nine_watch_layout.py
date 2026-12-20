@@ -126,23 +126,6 @@ def paper_height_m(size_px: tuple[int, int]) -> float:
     return size_px[1] * MPP
 
 
-# Share of the skull tilt the sheet cancels. Fully plumb (1.0) swings the 999-px tip into the
-# near pincer for tilts past ~3 deg; a damped 0.3 (the lag/drag of the v7 cloth) keeps >= 12 px
-# of clearance (the v7 LINK gate) across the whole +/-5 deg tilt clamp (see the clearance test).
-SHEET_TILT_GAIN = 0.3
-
-
-def sheet_roll_deg(tilt_deg: float, hover: float = 0.0) -> float:
-    """Roll keyed on the parchment card: cancel the skull tilt (plumb), plus the small sway.
-
-    Rigid-card approximation of the scroll-v7 9 x 33 cloth (gravity, drag, bend; see
-    ``scroll_sim.py``); the sheet is driven by the skull transform only, never by speech.
-    """
-    from .nine_layout import scroll_sway_deg
-
-    return -SHEET_TILT_GAIN * tilt_deg + scroll_sway_deg(tilt_deg, hover)
-
-
 def claw_settle(name: str, tilt_deg: float, lagged_tilt_deg: float) -> float:
     """Extra claw roll (degrees): the hands trail the skull and never follow speech."""
     return CLAW_GAIN[name] * (tilt_deg - CLAW_LAG_GAIN * lagged_tilt_deg)

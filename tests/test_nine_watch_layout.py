@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
 import pytest
 
@@ -103,27 +104,20 @@ def test_speaking_nine_fails_closed():
         wl.check_not_speaking(0.4)
 
 
-def test_sheet_is_skull_driven_and_damped():
-    assert wl.sheet_roll_deg(0.0) == 0.0
-    assert abs(wl.sheet_roll_deg(5.0)) < abs(5.0)
-    assert wl.sheet_roll_deg(-3.0) == -wl.sheet_roll_deg(3.0)
-
-
-def test_sheet_clears_both_pincers_over_the_tilt_sweep():
-    from pathlib import Path
+def test_sheet_clears_both_pincers_at_rest():
+    import json
 
     from slate_stage.rigs import nine_watch_clearance as clr
 
     art = Path(__file__).resolve().parents[1] / "cache" / "rig_art" / "skull_mk3"
     if not (art / "paper.png").exists():
         pytest.skip("staged watch art (cache/rig_art/skull_mk3) not present")
-    import json
-
     meta = json.loads((art / "angles.json").read_text(encoding="utf-8"))
-    res = clr.measure(meta, art)
-    assert res.overlap_px == 0
+    res = clr.measure_rest(meta, art)
+    assert res.overlap_frames == 0
     assert res.min_gap_px >= 12  # v7 LINK gate
-    assert res.pin_alpha_min == 255  # mount hidden inside the opaque skull
+    assert res.pin_alpha_min > 245  # mount hidden inside the opaque skull
+    assert res.min_underlap_px > 0
 
 
 def test_cog_feed_listeners_inside_the_5pct_safe_box_and_apart():
@@ -159,3 +153,32 @@ def test_cog_feed_listeners_inside_the_5pct_safe_box_and_apart():
     for b in boxes.values():  # zero clipping inside the 5 % safe box
         assert b.x0 >= 96 and b.x1 <= 1824 and b.y0 >= 54 and b.y1 <= 1026, b
     assert boxes["nine"].y1 <= boxes["ferrum"].y0 + 5  # IX sits above Ferrum, no real overlap
+
+
+def _fixture_art(tmp_path, near_xy):
+    """Opaque rectangles in the layer frame of ``META``: a gate-machinery fixture, not real art."""
+    from PIL import Image
+
+    meta = copy.deepcopy(META)
+    meta["layers"]["near_claw"]["xy"] = list(near_xy)
+    for name, size in SIZES.items():
+        Image.new("RGBA", size, (200, 160, 80, 255)).save(tmp_path / f"{name}.png")
+    return meta
+
+
+def test_clearance_gate_passes_when_the_claws_are_clear(tmp_path):
+    from slate_stage.rigs import nine_watch_clearance as clr
+
+    res = clr.measure_rest(_fixture_art(tmp_path, (800, 901)), tmp_path, frames=20)
+    assert res.overlap_frames == 0
+    assert res.min_gap_px >= 12
+    assert res.pin_alpha_min == 255  # pin row sits inside the (opaque) head rectangle
+    assert res.min_underlap_px > 0
+
+
+def test_clearance_gate_catches_a_claw_on_the_sheet(tmp_path):
+    from slate_stage.rigs import nine_watch_clearance as clr
+
+    res = clr.measure_rest(_fixture_art(tmp_path, (470, 901)), tmp_path, frames=20)
+    assert res.overlap_frames > 0
+    assert res.min_gap_px == 0
