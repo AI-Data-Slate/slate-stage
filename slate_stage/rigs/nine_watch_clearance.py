@@ -58,6 +58,62 @@ def _inverse_rigid(m):
 
 
 @dataclass(frozen=True)
+class MatteCoverage:
+    """What the v7 ``backing`` matte (``body.png``) removes from the painted R045 receipt.
+
+    ``receipt`` is the old painted paper: R045 ink the matte does not keep. ``clean_cast`` clears
+    it only inside the receipt box, so the matte must cover *all* of it there and change nothing
+    outside the box (``receipt_outside_box_px == 0``) nor add ink R045 never had.
+    """
+
+    receipt_px: int  # old painted paper (R045 ink minus matte), all inside the receipt box
+    receipt_outside_box_px: int
+    matte_extra_px: int  # matte ink that is not R045 ink (must be 0)
+    receipt: Image.Image  # that old paper as a mask in the R045 frame
+
+    def as_dict(self) -> dict:
+        return {
+            "receipt_px": self.receipt_px,
+            "receipt_outside_box_px": self.receipt_outside_box_px,
+            "matte_extra_px": self.matte_extra_px,
+        }
+
+
+def matte_coverage(r045: Image.Image, body: Image.Image) -> MatteCoverage:
+    """Measure the matte against the painted R045 art and fail closed if it does not clean it.
+
+    Raises ``ValueError`` when the matte is not exactly the receipt-free R045 body: it adds ink,
+    leaves old painted paper outside the cleared box, or removes nothing (a no-op matte would let
+    the old receipt show under the 9 x 33 cloth).
+    """
+    if r045.size != wl.R045_SIZE or body.size != wl.BODY_SIZE:
+        raise ValueError(f"Wrong IX matte frame: R045 {r045.size}, body {body.size}")
+
+    def ink(img: Image.Image) -> Image.Image:
+        return img.convert("RGBA").getchannel("A").point(lambda v: 255 if v > INK else 0)
+
+    painted = ink(r045)
+    kept = Image.new("L", painted.size, 0)
+    kept.paste(ink(body), wl.MATTE_XY)
+    receipt = ImageChops.multiply(painted, ImageChops.invert(kept))
+    extra = ImageChops.multiply(kept, ImageChops.invert(painted))
+    x0, x1 = wl.RECEIPT_BOX_X
+    box = (x0, wl.RECEIPT_BOX_Y0, x1, painted.size[1])
+    inside = receipt.crop(box).histogram()[255]
+    total = receipt.histogram()[255]
+    result = MatteCoverage(total, total - inside, extra.histogram()[255], receipt)
+    if result.receipt_px == 0:
+        raise ValueError("IX backing matte removes no painted receipt: old paper would show")
+    if result.receipt_outside_box_px or result.matte_extra_px:
+        raise ValueError(
+            "IX backing matte does not clean exactly the receipt box: "
+            f"{result.receipt_outside_box_px} old paper px outside it, "
+            f"{result.matte_extra_px} px of ink R045 never had"
+        )
+    return result
+
+
+@dataclass(frozen=True)
 class Clearance:
     frames: int
     min_gap_px: float
@@ -65,6 +121,8 @@ class Clearance:
     pin_alpha_min: int
     min_underlap_px: int
     closest_frame: int
+    receipt_px: int = 0  # old painted paper the backing matte removes (R045 frame)
+    receipt_under_cloth_max_px: int = 0  # most of it the cloth ever lies over (matte hides it)
 
     @property
     def overlap_px(self) -> int:  # alias kept for callers of the earlier single-pose API
@@ -78,6 +136,8 @@ class Clearance:
             "pin_alpha_min": self.pin_alpha_min,
             "min_underlap_px": self.min_underlap_px,
             "closest_frame": self.closest_frame,
+            "receipt_px": self.receipt_px,
+            "receipt_under_cloth_max_px": self.receipt_under_cloth_max_px,
         }
 
 
@@ -89,7 +149,12 @@ class Rig:
         self.meta = meta
         images = {n: Image.open(art_dir / f"{n}.png").convert("RGBA") for n in wl.ALL_LAYERS}
         self.sizes = {n: im.size for n, im in images.items()}
-        wl.layout(meta, self.sizes)  # fail closed on a wrong view / donor / socket
+        wl.layout(meta, self.sizes)  # fail closed on a wrong view / donor / socket / matte size
+        # The backing matte must exactly clean the old painted receipt (R045.png is staged beside
+        # it); the old paper is then carried by the skull to measure what the cloth lies over.
+        with Image.open(art_dir / "R045.png") as r045:
+            self.matte = matte_coverage(r045, images["body"])
+        self.receipt = self.matte.receipt
         self.origin = (float(meta["origin"][0]), float(meta["origin"][1]))
         self.alpha = {n: im.getchannel("A") for n, im in images.items()}
         self.mask = {n: a.point(lambda v: 255 if v > INK else 0) for n, a in self.alpha.items()}
@@ -113,6 +178,17 @@ class Rig:
         full = _mul(_shift(-self.off[0], -self.off[1]), _mul(matrix, _shift(x, y)))
         inv = _inverse_rigid(full)
         return (self.alpha if raw else self.mask)[name].transform(
+            self.size,
+            Image.Transform.AFFINE,
+            (inv[0][0], inv[0][1], inv[0][2], inv[1][0], inv[1][1], inv[1][2]),
+            Image.Resampling.NEAREST,
+        )
+
+    def place_receipt(self, matrix) -> Image.Image:
+        """The old painted receipt (R045 frame, origin 0, 0) carried by the same skull matrix."""
+        full = _mul(_shift(-self.off[0], -self.off[1]), _mul(matrix, _shift(*wl.MATTE_XY)))
+        inv = _inverse_rigid(full)
+        return self.receipt.transform(
             self.size,
             Image.Transform.AFFINE,
             (inv[0][0], inv[0][1], inv[0][2], inv[1][0], inv[1][1], inv[1][2]),
@@ -221,7 +297,7 @@ def measure_track(
         raise ValueError("carrier, surface and skull channels differ in length")
     min_gap, closest = 1e9, 0
     overlaps = 0
-    pin_min, underlap_min = 255, 10**9
+    pin_min, underlap_min, receipt_max = 255, 10**9, 0
     for t, (points, d) in enumerate(zip(surface, drive, strict=True)):
         pin = rig.pin_at(tilt[t], hover_px[t], side[t])
         xy = ns.project(points, pin, d[:3])
@@ -245,9 +321,22 @@ def measure_track(
             inside = 0 <= x < rig.size[0] and 0 <= y < rig.size[1]
             pin_min = min(pin_min, int(opacity.getpixel((x, y))) if inside else 0)  # type: ignore[arg-type]
         underlap_min = min(underlap_min, _count(ImageChops.multiply(sheet, head)))
+        # Old painted paper the cloth lies over this frame: the backing matte removes all of it.
+        receipt_max = max(
+            receipt_max, _count(ImageChops.multiply(sheet, rig.place_receipt(head_m)))
+        )
         if progress and t % 250 == 0:
             progress(t, len(drive))
-    return Clearance(len(drive), min_gap, overlaps, int(pin_min), underlap_min, closest)
+    return Clearance(
+        len(drive),
+        min_gap,
+        overlaps,
+        int(pin_min),
+        underlap_min,
+        closest,
+        rig.matte.receipt_px,
+        receipt_max,
+    )
 
 
 def measure_rest(meta: dict, art_dir: Path, frames: int = 60) -> Clearance:

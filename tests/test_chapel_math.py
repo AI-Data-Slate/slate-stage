@@ -159,3 +159,16 @@ def test_glass_floor_is_dim_nonblack_green_phosphor():
     assert g > r and g > b and min(cm.GLASS_FLOOR_RGB) > 0.0
     assert not hasattr(cm, "GLASS_FLOOR_STRENGTH")
     assert 0.0 < max(cm.GLASS_FLOOR_RGB) * crt_glass.GLASS_STRENGTH_FLOOR <= 0.05
+
+
+def test_brass_rim_strips_ring_the_3d_screen_and_only_on_the_mechanicus_set():
+    assert cm.BRASS_RIM_SETS == ("reliquary_mechanicus_v1",)
+    rim = {s["name"]: s for s in cm.brass_rim_lights()}
+    assert set(rim) == {"top", "bottom", "left", "right"}
+    assert len({s["index"] for s in rim.values()}) == 4
+    assert min(s["index"] for s in rim.values()) >= cm.BRASS_RIM_INDEX_BASE
+    assert rim["top"]["pos"][2] > rim["bottom"]["pos"][2]
+    assert rim["right"]["pos"][0] > rim["left"]["pos"][0]
+    assert all(s["energy_w"] > 0 for s in rim.values())
+    # diffuse stays far below specular so the strips read as reflections, never as flat fill
+    assert cm.BRASS_RIM_DIFFUSE < 0.1 * cm.BRASS_RIM_SPECULAR

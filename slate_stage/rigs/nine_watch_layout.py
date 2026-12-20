@@ -42,12 +42,26 @@ PAPER_SOCKET = (
     -PAPER_SOCKET_HEAD[2] * 1000.0 * math.sin(math.radians(VIEW_YAW_DEG)),
     PAPER_SOCKET_HEAD[1] * 1000.0,
 )
-ALL_LAYERS = ("head", "far_claw", "near_claw", "paper")  # art files; paper.png = the cloth albedo
+# art files; paper.png = the cloth albedo, body.png = the v7 clean-body matte (a mask, see below)
+ALL_LAYERS = ("head", "far_claw", "near_claw", "paper", "body")
+# The v7 ``backing`` matte is the R045 body with the old painted receipt (the hanging scroll and
+# its underside hardware) removed, in the R045 frame (origin 0, 0). ``parchment.clean_cast`` uses it
+# as an alpha MASK on the painted receipt box; it is never a visible card (drawn, a right-facing
+# R045 skull would ghost behind the left-facing watch head). So it is bound, sized, placed and
+# measured here (``nine_watch_clearance.matte_coverage``), but deliberately absent from DRAW_ORDER.
+MATTE_LAYERS = ("body",)
+MATTE_XY = (0, 0)
+# clean_cast clears the painted receipt only inside this box of the R045 frame (x0, x1; y from
+# RECEIPT_BOX_Y0 to the bottom of the frame): the old sheet hung from y 894 between x 274 and 526.
+RECEIPT_BOX_X = (274, 526)
+RECEIPT_BOX_Y0 = 894
+R045_SIZE = (887, 1909)
+BODY_SIZE = (887, 1236)
 CLAW_LAG = {"far_claw": 4, "near_claw": 6}
 CLAW_GAIN = {"far_claw": -0.86, "near_claw": -0.72}
 CLAW_LAG_GAIN = 0.65
 # Card depth in metres along +Y (the camera is at -Y): paper rearmost, claws nearest.
-DEPTH_M = {"paper": 0.012, "head": 0.0, "far_claw": -0.002, "near_claw": -0.004}
+DEPTH_M = {"body": 0.016, "paper": 0.012, "head": 0.0, "far_claw": -0.002, "near_claw": -0.004}
 DRAW_ORDER = ("paper", "head", "far_claw", "near_claw")
 
 
@@ -109,7 +123,7 @@ def check_binding(meta: dict, art_dir: Path) -> None:
     art_dir = Path(art_dir)
     parchment = meta["parchment"]
     for key, name in (("albedo", "paper.png"), ("backing", "body.png")):
-        path = art_dir / name
+        path = art_dir / name  # the matte and the albedo are both mandatory, byte-pinned
         if not path.is_file():
             raise ValueError(f"Stage the v7 watch binding: {name} missing from {art_dir}")
         if hashlib.sha256(path.read_bytes()).hexdigest() != parchment[key]:
@@ -164,6 +178,20 @@ def layout(meta: dict, sizes: dict[str, tuple[int, int]]) -> dict[str, WatchCard
         _world(mount, origin),
         0.0,
         DEPTH_M["paper"],
+    )
+    # The matte sits in the R045 frame at (0, 0), behind everything, un-rolled (it is a mask).
+    bw, bh = sizes["body"]
+    if (bw, bh) != BODY_SIZE:
+        raise ValueError(f"Wrong IX backing matte size {bw}x{bh}: expected {BODY_SIZE}")
+    cards["body"] = WatchCard(
+        "body",
+        "body.png",
+        (bw, bh),
+        (float(MATTE_XY[0]), float(MATTE_XY[1])),
+        (0.0, 0.0),
+        _world((float(MATTE_XY[0]), float(MATTE_XY[1])), origin),
+        0.0,
+        DEPTH_M["body"],
     )
     return cards
 

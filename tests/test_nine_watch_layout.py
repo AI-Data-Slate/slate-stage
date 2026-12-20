@@ -34,16 +34,37 @@ META = {
         "driver": "nine_skull",
     },
 }
-SIZES = {"head": (856, 1047), "far_claw": (250, 317), "near_claw": (223, 332), "paper": (247, 999)}
+SIZES = {
+    "head": (856, 1047),
+    "far_claw": (250, 317),
+    "near_claw": (223, 332),
+    "paper": (247, 999),
+    "body": (887, 1236),  # the v7 backing matte (R045 frame)
+}
 
 
 def test_layout_cards_and_draw_order():
     cards = wl.layout(META, SIZES)
-    assert tuple(cards) == ("head", "far_claw", "near_claw", "paper")
+    assert tuple(cards) == ("head", "far_claw", "near_claw", "paper", "body")
+    assert tuple(cards) == wl.ALL_LAYERS
     assert wl.DRAW_ORDER == ("paper", "head", "far_claw", "near_claw")
-    # paper rearmost (largest +Y depth), claws nearest the camera
+    # paper rearmost of the drawn cards (largest +Y depth), claws nearest the camera
     depth = {n: c.depth_m for n, c in cards.items()}
     assert depth["paper"] > depth["head"] > depth["far_claw"] > depth["near_claw"]
+    # the backing matte sits behind the cloth but is a mask, never a drawn (ghosting) card
+    assert depth["body"] > depth["paper"]
+    assert wl.MATTE_LAYERS == ("body",)
+    assert not set(wl.MATTE_LAYERS) & set(wl.DRAW_ORDER)
+    body = cards["body"]
+    assert body.size_px == wl.BODY_SIZE and body.pivot_px == (0.0, 0.0) and body.roll_deg == 0.0
+
+
+def test_backing_matte_size_is_pinned():
+    bad = {**SIZES, "body": (856, 1047)}
+    with pytest.raises(ValueError, match="backing matte size"):
+        wl.layout(META, bad)
+    with pytest.raises(KeyError):
+        wl.layout(META, {k: v for k, v in SIZES.items() if k != "body"})
 
 
 def test_paper_mount_is_cranial_midline_not_the_old_hinge():
@@ -133,7 +154,7 @@ def _bound_art(tmp_path):
     from PIL import Image
 
     meta = copy.deepcopy(META)
-    for name, size in {**SIZES, "body": (887, 1236)}.items():
+    for name, size in SIZES.items():
         Image.new("RGBA", size, (90, 70, 40, 255)).save(tmp_path / f"{name}.png")
     for key, name in (("albedo", "paper.png"), ("backing", "body.png")):
         meta["parchment"][key] = hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
@@ -187,6 +208,9 @@ def test_sheet_clears_both_pincers_at_rest():
     assert res.min_gap_px >= 12  # v7 LINK gate
     assert res.pin_alpha_min > 245  # mount hidden inside the opaque skull
     assert res.min_underlap_px > 0
+    # the real v7 matte exactly cleans the real painted receipt, and the cloth lies over some of it
+    assert res.receipt_px > 0
+    assert res.receipt_under_cloth_max_px > 0
 
 
 def test_cog_feed_listeners_inside_the_5pct_safe_box_and_apart():
@@ -231,8 +255,68 @@ def _fixture_art(tmp_path, near_xy):
     meta = copy.deepcopy(META)
     meta["layers"]["near_claw"]["xy"] = list(near_xy)
     for name, size in SIZES.items():
-        Image.new("RGBA", size, (200, 160, 80, 255)).save(tmp_path / f"{name}.png")
+        if name != "body":
+            Image.new("RGBA", size, (200, 160, 80, 255)).save(tmp_path / f"{name}.png")
+    _matte_art(tmp_path)
     return meta
+
+
+def _matte_art(tmp_path, *, strip=(440, 1200, 520, 1800), extra=False):
+    """Synthetic R045 + backing matte: R045 = body block + an old painted receipt strip.
+
+    The strip lies inside the receipt box (x 274-526, y >= 894) and under the hanging cloth; the
+    matte is the block without it, exactly as ``body.png`` is R045 without its old paper.
+    ``strip=None`` is a matte that removes nothing; ``extra`` adds ink R045 never had.
+    """
+    from PIL import Image, ImageDraw
+
+    block = (100, 100, 800, 1200)
+    r045 = Image.new("RGBA", wl.R045_SIZE, (0, 0, 0, 0))
+    ImageDraw.Draw(r045).rectangle(block, fill=(120, 90, 60, 255))
+    if strip is not None:
+        ImageDraw.Draw(r045).rectangle(strip, fill=(220, 200, 150, 255))  # the old painted paper
+    body = Image.new("RGBA", wl.BODY_SIZE, (0, 0, 0, 0))
+    ImageDraw.Draw(body).rectangle(block, fill=(120, 90, 60, 255))
+    if extra:
+        ImageDraw.Draw(body).rectangle((810, 100, 860, 200), fill=(1, 2, 3, 255))
+    r045.save(tmp_path / "R045.png")
+    body.save(tmp_path / "body.png")
+    return r045, body
+
+
+def test_backing_matte_must_exactly_clean_the_old_painted_receipt(tmp_path):
+    from slate_stage.rigs import nine_watch_clearance as clr
+
+    r045, body = _matte_art(tmp_path)
+    cov = clr.matte_coverage(r045, body)
+    assert cov.receipt_px == 81 * 600  # the old painted strip, all removed by the matte
+    assert cov.receipt_outside_box_px == 0 and cov.matte_extra_px == 0
+    for kwargs, match in (
+        ({"strip": None}, "removes no painted receipt"),  # a no-op matte hides nothing
+        ({"strip": (600, 1200, 700, 1800)}, "outside it"),  # old paper beyond the cleared box
+        ({"extra": True}, "never had"),  # matte adds ink
+    ):
+        r045, body = _matte_art(tmp_path, **kwargs)
+        with pytest.raises(ValueError, match=match):
+            clr.matte_coverage(r045, body)
+    from PIL import Image
+
+    with pytest.raises(ValueError, match="matte frame"):
+        clr.matte_coverage(Image.new("RGBA", (10, 10)), body)
+
+
+def test_clearance_rig_loads_the_matte_and_measures_the_old_paper_under_the_cloth(tmp_path):
+    from slate_stage.rigs import nine_watch_clearance as clr
+
+    meta = _fixture_art(tmp_path, (800, 901))
+    rig = clr.Rig(meta, tmp_path)
+    assert "body" in rig.alpha and "body" in rig.sizes  # the matte is part of the Rig
+    res = clr.measure_rest(meta, tmp_path, frames=10)
+    assert res.receipt_px == 81 * 600
+    assert res.receipt_under_cloth_max_px > 0  # the cloth really lies over old painted paper
+    (tmp_path / "body.png").unlink()  # no matte staged: the gate cannot run at all
+    with pytest.raises(FileNotFoundError):
+        clr.Rig(meta, tmp_path)
 
 
 def test_clearance_gate_passes_when_the_claws_are_clear(tmp_path):

@@ -470,6 +470,69 @@ def _build_glass_spill(ctx, root, rm, receivers, atm) -> None:
         obj.light_linking.receiver_collection = receivers
 
 
+def _is_steel(obj) -> bool:
+    """True for the gunmetal armor parts of the screen (their material is ``Mat_Gunmetal*``)."""
+    return any(slot.material and "Gunmetal" in slot.material.name for slot in obj.material_slots)
+
+
+def _screen_receivers(root) -> dict | None:
+    """``{"brass": collection, "steel": collection}`` of the 3D Mechanicus screen meshes, or None.
+
+    The gunmetal armor is split from the brass bezel and every other part so each group gets its
+    own rim colour: warm for the brass, a cool neutral for the steel (one warm light on both made
+    the gunmetal read as brown brass).
+    """
+    if not hasattr(bpy.types, "ObjectLightLinking"):
+        return None
+    screens = [o for o in root.children if o.get("slate_set_layer") == "mechanicus_screen_host"]
+    if not screens:
+        return None
+    groups = {
+        "brass": bpy.data.collections.new("Set_brass_rim_receivers"),
+        "steel": bpy.data.collections.new("Set_steel_rim_receivers"),
+    }
+    stack = list(screens)
+    while stack:
+        obj = stack.pop()
+        stack.extend(obj.children)
+        if obj.type != "MESH":
+            continue
+        group = groups["steel" if _is_steel(obj) else "brass"]
+        if obj.name not in group.objects:
+            group.objects.link(obj)
+    return groups
+
+
+def _build_brass_rim(ctx, root, am, cm, atm) -> None:
+    """Strip lights linked to the 3D screen only: warm bevel specular on brass, cool on steel."""
+    receivers = _screen_receivers(root)
+    if receivers is None:
+        return  # no 3D screen under this root (or no light linking): nothing to reflect on
+    fx = ctx["scene"].fx
+    frames = atm._frame_times(ctx)
+    for group, color, gain in (
+        ("brass", cm.BRASS_RIM_COLOR, 1.0),
+        ("steel", cm.STEEL_RIM_COLOR, cm.STEEL_RIM_GAIN),
+    ):
+        for spec in cm.brass_rim_lights():
+            light = bpy.data.lights.new(f"Set_{group}_rim_{spec['name']}", "AREA")
+            light.shape = "RECTANGLE"
+            light.size, light.size_y = spec["size"]
+            light.color = color
+            light.specular_factor = cm.BRASS_RIM_SPECULAR
+            light.diffuse_factor = cm.BRASS_RIM_DIFFUSE
+            light.use_shadow = False
+            obj = atm._link(bpy.data.objects.new(light.name, light), root)
+            obj.location = spec["pos"]
+            obj.rotation_euler = tuple(math.radians(a) for a in spec["rotation_deg"])
+            obj.light_linking.receiver_collection = receivers[group]
+            for frame, t in frames:
+                # a barely moving candle flicker: the metal glints with the flames, never strobes
+                level = 0.88 + 0.12 * am.flicker(spec["index"], t, am.candle_depth(fx, t))
+                light.energy = spec["energy_w"] * gain * level
+                light.keyframe_insert("energy", frame=frame)
+
+
 def build(ctx: dict, am=None, rm=None) -> None:
     """Lift the cards and hosts; add banks, burner, plume, motes and the glass spill."""
     if not HAS_BPY:
@@ -488,5 +551,7 @@ def build(ctx: dict, am=None, rm=None) -> None:
     _build_burner(ctx, root, am, rm, cm, receivers, atm)
     _build_motes(ctx, root, cm, atm)
     _build_glass_spill(ctx, root, rm, receivers, atm)
+    if ctx.get("set_ref") in cm.BRASS_RIM_SETS:
+        _build_brass_rim(ctx, root, am, cm, atm)
     atm._log(f"chapel: {sum(len(b['candles']) for b in cm.candle_banks())} bank candles, burner")
     return None

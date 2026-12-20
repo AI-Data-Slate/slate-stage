@@ -204,3 +204,64 @@ def ember_mote_state(i: int, t: float) -> tuple[float, float, float, float]:
     phase = ((t + p["offset_s"]) % p["period_s"]) / p["period_s"]
     sway = EMBER_MOTE_SWAY_M * math.sin(2 * math.pi * t / p["period_s"] + p["sway_phase"])
     return (sx + p["dx"] + sway, sy, sz + p["span_m"] * phase, math.sin(math.pi * phase) ** 0.5)
+
+
+# --- brass rim: specular strips for the 3D Mechanicus screen -----------------------------------
+# The set world is zero and the candle lights are light-linked to the painted cards only, so the
+# metallic 3D screen (gunmetal armor, brass bezel) had nothing to reflect and read as a dark
+# olive-brown slab. Four warm strip lights are placed in the screen's own plane, one beyond each
+# edge of the armor, and linked to the screen objects alone. A chamfer that tilts 45 degrees
+# towards the camera mirrors the camera ray straight out along that edge's axis (top chamfer ->
+# up, left chamfer -> left ...), so each strip is the reflection a viewer sees on the matching
+# bevel: a thin, warm, broken highlight on the brass bezel and the gunmetal lip. Diffuse stays
+# low so the strips read as reflections and never flatten the armor.
+BRASS_RIM_SETS = ("reliquary_mechanicus_v1",)
+BRASS_RIM_INDEX_BASE = 3000  # flicker index base, apart from plates (0..), flames, banks (2000..)
+BRASS_RIM_COLOR = (1.0, 0.74, 0.40)
+STEEL_RIM_COLOR = (0.80, 0.87, 1.0)  # the gunmetal armor catches a cool neutral edge, not gold
+STEEL_RIM_GAIN = 0.7
+BRASS_RIM_REACH_M = 0.55  # strip centre beyond the armor edge (metres)
+BRASS_RIM_FORWARD_M = 0.18  # strip plane in front of the screen origin (towards the camera)
+BRASS_RIM_THICKNESS_M = 0.22  # strip width across its short side
+BRASS_RIM_ENERGY_W = {"top": 150.0, "bottom": 80.0, "left": 100.0, "right": 130.0}
+BRASS_RIM_SPECULAR = 2.0  # light specular_factor: dominates the reflection
+BRASS_RIM_DIFFUSE = 0.04  # light diffuse_factor: barely lifts the armor face
+
+
+def brass_rim_lights() -> list[dict]:
+    """``[{name, index, pos, rotation_deg, size, energy_w}]`` of the four brass rim strips.
+
+    ``pos`` is the world point of the strip centre, ``rotation_deg`` the Euler XYZ that aims the
+    area light (local -Z) at the screen, ``size`` the (long, short) edge in metres. The numbers
+    follow the shipped 3D screen: ``host_screen_placement`` and the armor half extents of
+    ``mechanicus_screen_math`` for the ``reliquary`` variant.
+    """
+    from slate_stage.sets.mechanicus_screen_math import screen_dimensions
+    from slate_stage.sets.reliquary_math import host_screen_placement
+
+    place = host_screen_placement()
+    dims = screen_dimensions("reliquary", place["screen_w"], place["screen_h"])
+    cx, cy, cz = place["center"]
+    y = cy - BRASS_RIM_FORWARD_M
+    long_w = 2.0 * dims.hw_out * 0.95
+    long_h = 2.0 * dims.hh_out * 0.95
+    thick = BRASS_RIM_THICKNESS_M
+    reach_x = dims.hw_out + BRASS_RIM_REACH_M
+    reach_z = dims.hh_out + BRASS_RIM_REACH_M
+    specs = (
+        ("top", (cx, y, cz + reach_z), (0.0, 0.0, 0.0), (long_w, thick)),
+        ("bottom", (cx, y, cz - reach_z), (180.0, 0.0, 0.0), (long_w, thick)),
+        ("left", (cx - reach_x, y, cz), (0.0, -90.0, 0.0), (long_h, thick)),
+        ("right", (cx + reach_x, y, cz), (0.0, 90.0, 0.0), (long_h, thick)),
+    )
+    return [
+        {
+            "name": name,
+            "index": BRASS_RIM_INDEX_BASE + i,
+            "pos": pos,
+            "rotation_deg": rot,
+            "size": size,
+            "energy_w": BRASS_RIM_ENERGY_W[name],
+        }
+        for i, (name, pos, rot, size) in enumerate(specs)
+    ]

@@ -24,7 +24,8 @@ except ImportError:  # pragma: no cover - exercised only outside Blender
 SET_REF = "reliquary_v1"
 # (warm multiplier, emission strength) for the painted housing plate on the host-capable chapel:
 # a brass lift (R>G>B) so it reads warm brass rather than dark olive (Review #49).
-HOUSING_BRASS = ((1.55, 1.18, 0.62), 1.55)
+HOUSING_BRASS = ((2.30, 1.80, 0.95), 2.2)
+HOUSING_BRASS_GAMMA = 1.6  # > 1 sinks the dark olive body, keeps the painted metal catch-lights
 
 
 def _layer_mesh(name: str, card: dict):
@@ -72,6 +73,13 @@ def _layer_material(name: str, png: Path, opaque: bool, brass: tuple | None = No
     color = texture.outputs["Color"]
     if brass is not None:
         tint, strength = brass
+        # A contrast stretch before the tint: the painted catch-lights of the brass keep (and gain)
+        # their level while the dark olive body sinks, so the plate reads as metal with highlights
+        # instead of one even brown (Review #49 / PR #62 round 1: housing read 4/10).
+        stretch = nodes.new("ShaderNodeGamma")
+        stretch.inputs["Gamma"].default_value = HOUSING_BRASS_GAMMA
+        links.new(color, stretch.inputs["Color"])
+        color = stretch.outputs["Color"]
         warm = nodes.new("ShaderNodeMix")
         warm.data_type = "RGBA"
         warm.blend_type = "MULTIPLY"
