@@ -456,6 +456,10 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
     """
     if not HAS_BPY:
         return None
+    if variant == "watch":  # left-facing listening view; the jaw never moves
+        from .nine_watch import build as build_watch
+
+        return build_watch(actor, art_dir, manifest)
     from .cards import build_card
 
     art_dir = Path(art_dir)
@@ -613,6 +617,11 @@ def build(actor, art_dir: Path, manifest: RigManifest, variant: str | None = Non
 def bake(root_obj, plan: dict[str, list[tuple[int, float]]], start_frame: int) -> None:
     """Insert baked per-frame keys for every channel (no drivers)."""
     if not HAS_BPY or root_obj is None:
+        return
+    if root_obj.get("nine_variant") == "watch":
+        from .nine_watch import bake as bake_watch
+
+        bake_watch(root_obj, plan, start_frame)
         return
     meta = root_obj.get("nine_rig", {})
     gain = float(meta.get("gain", GAIN_DEFAULT))

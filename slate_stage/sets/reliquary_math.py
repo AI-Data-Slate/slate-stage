@@ -89,6 +89,29 @@ CALIBRATED_CAST_MARKS: dict[str, dict[str, dict]] = {
 }
 
 
+# Chapel-link listener marks (EP16 Review #49, Scene 05 v6): on ``cog_feed`` the 3D hero screen
+# shows the guest while both hosts listen at the right. Nine uses the left-facing ``watch``
+# counter-view, smaller than Ferrum and seated in the dark arch ABOVE him, looking left and
+# slightly down at the glass; Ferrum stays the nostaff calibrated listener. Positions are
+# calibrated against ``glass_rect_in_camera`` (screen left, hosts right, no overlap, no clip).
+HOST_FEED_CAST_MARKS: dict[str, dict[str, dict]] = {
+    "cog_feed": {
+        "nine": {"position": [0.98, 0.04, 2.02], "scale": 0.28, "rig_variant": "watch"},
+        "ferrum": {
+            "position": [0.98, 0.0, 0.14],
+            "scale": 0.64,
+            "rig_variant": "nostaff",
+        },
+    },
+}
+
+
+def host_cast_marks_for(camera: str) -> dict[str, dict]:
+    """Listener marks for a camera on ``reliquary_mechanicus_v1``; calibrated marks otherwise."""
+    table = HOST_FEED_CAST_MARKS.get(camera) or CALIBRATED_CAST_MARKS[camera]
+    return {k: {**v, "position": list(v["position"])} for k, v in table.items()}
+
+
 def cast_marks_for(camera: str) -> dict[str, dict]:
     """Deep copy of the calibrated ``cast_marks`` (nine + ferrum) of one set camera."""
     return {
