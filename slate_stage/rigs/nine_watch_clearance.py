@@ -31,6 +31,7 @@ from . import nine_watch_layout as wl
 
 INK = 88  # alpha counted as painted ink / hardware (matches the v7 clearance gate)
 GAP_LIMIT = 40
+PIN_AGREEMENT_PX = 0.05  # skull channels vs baked carrier pin (paint px)
 PAD = 320  # paint px around the union of all layers at rest (tilt + cloth sway)
 
 
@@ -58,6 +59,65 @@ def _inverse_rigid(m):
 
 
 @dataclass(frozen=True)
+class MatteCoverage:
+    """What the v7 ``backing`` matte (``body.png``) removes from the painted R045 receipt.
+
+    ``receipt`` is the old painted paper: R045 ink the matte does not keep. ``clean_cast`` clears
+    it only inside the receipt box, so the matte must cover *all* of it there and change nothing
+    outside the box (``receipt_outside_box_px == 0``) nor add ink R045 never had.
+    """
+
+    receipt_px: int  # old painted paper (R045 ink minus matte), all inside the receipt box
+    receipt_outside_box_px: int
+    matte_extra_px: int  # matte ink that is not R045 ink (must be 0)
+    receipt: Image.Image  # that old paper as a mask in the R045 frame
+    cleared: Image.Image | None = None  # the part of it the matte really clears (inside the box)
+
+    def as_dict(self) -> dict:
+        return {
+            "receipt_px": self.receipt_px,
+            "receipt_outside_box_px": self.receipt_outside_box_px,
+            "matte_extra_px": self.matte_extra_px,
+        }
+
+
+def matte_coverage(r045: Image.Image, body: Image.Image) -> MatteCoverage:
+    """Measure the matte against the painted R045 art and fail closed if it does not clean it.
+
+    Raises ``ValueError`` when the matte is not exactly the receipt-free R045 body: it adds ink,
+    leaves old painted paper outside the cleared box, or removes nothing (a no-op matte would let
+    the old receipt show under the 9 x 33 cloth).
+    """
+    if r045.size != wl.R045_SIZE or body.size != wl.BODY_SIZE:
+        raise ValueError(f"Wrong IX matte frame: R045 {r045.size}, body {body.size}")
+
+    def ink(img: Image.Image) -> Image.Image:
+        return img.convert("RGBA").getchannel("A").point(lambda v: 255 if v > INK else 0)
+
+    painted = ink(r045)
+    kept = Image.new("L", painted.size, 0)
+    kept.paste(ink(body), wl.MATTE_XY)
+    receipt = ImageChops.multiply(painted, ImageChops.invert(kept))
+    extra = ImageChops.multiply(kept, ImageChops.invert(painted))
+    x0, x1 = wl.RECEIPT_BOX_X
+    box = (x0, wl.RECEIPT_BOX_Y0, x1, painted.size[1])
+    inside = receipt.crop(box).histogram()[255]
+    total = receipt.histogram()[255]
+    cleared = Image.new("L", receipt.size, 0)
+    cleared.paste(receipt.crop(box), box[:2])
+    result = MatteCoverage(total, total - inside, extra.histogram()[255], receipt, cleared)
+    if result.receipt_px == 0:
+        raise ValueError("IX backing matte removes no painted receipt: old paper would show")
+    if result.receipt_outside_box_px or result.matte_extra_px:
+        raise ValueError(
+            "IX backing matte does not clean exactly the receipt box: "
+            f"{result.receipt_outside_box_px} old paper px outside it, "
+            f"{result.matte_extra_px} px of ink R045 never had"
+        )
+    return result
+
+
+@dataclass(frozen=True)
 class Clearance:
     frames: int
     min_gap_px: float
@@ -65,6 +125,14 @@ class Clearance:
     pin_alpha_min: int
     min_underlap_px: int
     closest_frame: int
+    receipt_px: int = 0  # old painted paper the backing matte removes (R045 frame)
+    receipt_under_cloth_max_px: int = 0  # most of it the cloth ever lies over (matte hides it)
+    # Composited visibility, per frame, of the old painted paper (R045 ink the matte does not keep):
+    # ``exposed`` = covered by neither the opaque cloth nor the opaque head (only the matte hides
+    # it); ``visible`` = exposed AND not cleared by the matte either. Gate: visible == 0.
+    old_paper_exposed_max_px: int = 0
+    old_paper_visible_max_px: int = 0
+    old_paper_visible_frames: int = 0
 
     @property
     def overlap_px(self) -> int:  # alias kept for callers of the earlier single-pose API
@@ -78,6 +146,11 @@ class Clearance:
             "pin_alpha_min": self.pin_alpha_min,
             "min_underlap_px": self.min_underlap_px,
             "closest_frame": self.closest_frame,
+            "receipt_px": self.receipt_px,
+            "receipt_under_cloth_max_px": self.receipt_under_cloth_max_px,
+            "old_paper_exposed_max_px": self.old_paper_exposed_max_px,
+            "old_paper_visible_max_px": self.old_paper_visible_max_px,
+            "old_paper_visible_frames": self.old_paper_visible_frames,
         }
 
 
@@ -89,7 +162,12 @@ class Rig:
         self.meta = meta
         images = {n: Image.open(art_dir / f"{n}.png").convert("RGBA") for n in wl.ALL_LAYERS}
         self.sizes = {n: im.size for n, im in images.items()}
-        wl.layout(meta, self.sizes)  # fail closed on a wrong view / donor / socket
+        wl.layout(meta, self.sizes)  # fail closed on a wrong view / donor / socket / matte size
+        # The backing matte must exactly clean the old painted receipt (R045.png is staged beside
+        # it); the old paper is then carried by the skull to measure what the cloth lies over.
+        with Image.open(art_dir / "R045.png") as r045:
+            self.matte = matte_coverage(r045, images["body"])
+        self.receipt = self.matte.receipt
         self.origin = (float(meta["origin"][0]), float(meta["origin"][1]))
         self.alpha = {n: im.getchannel("A") for n, im in images.items()}
         self.mask = {n: a.point(lambda v: 255 if v > INK else 0) for n, a in self.alpha.items()}
@@ -119,22 +197,47 @@ class Rig:
             Image.Resampling.NEAREST,
         )
 
-    def root(self, tilt: float, hover_px: float):
-        """Everything on the skull rolls about the anchor with the tilt, then lifts."""
-        return _mul(_shift(0.0, -hover_px), _about(tilt, self.origin))
+    def place_receipt(self, matrix) -> Image.Image:
+        """The old painted receipt (R045 frame, origin 0, 0) carried by the same skull matrix."""
+        full = _mul(_shift(-self.off[0], -self.off[1]), _mul(matrix, _shift(*wl.MATTE_XY)))
+        inv = _inverse_rigid(full)
+        return self.receipt.transform(
+            self.size,
+            Image.Transform.AFFINE,
+            (inv[0][0], inv[0][1], inv[0][2], inv[1][0], inv[1][1], inv[1][2]),
+            Image.Resampling.NEAREST,
+        )
 
-    def head_matrix(self, tilt: float, hover_px: float):
-        return _mul(self.root(tilt, hover_px), self.view)
+    def place_cleared(self, matrix) -> Image.Image:
+        """The part of the old paper the matte clears (inside the receipt box), same placement."""
+        assert self.matte.cleared is not None
+        full = _mul(_shift(-self.off[0], -self.off[1]), _mul(matrix, _shift(*wl.MATTE_XY)))
+        inv = _inverse_rigid(full)
+        return self.matte.cleared.transform(
+            self.size,
+            Image.Transform.AFFINE,
+            (inv[0][0], inv[0][1], inv[0][2], inv[1][0], inv[1][1], inv[1][2]),
+            Image.Resampling.NEAREST,
+        )
 
-    def claw_matrix(self, name: str, tilt: float, lagged: float, hover_px: float):
+    def root(self, tilt: float, hover_px: float, lateral_px: float = 0.0):
+        """Everything on the skull rolls about the anchor with the tilt, then moves (lift, side)."""
+        return _mul(_shift(lateral_px, -hover_px), _about(tilt, self.origin))
+
+    def head_matrix(self, tilt: float, hover_px: float, lateral_px: float = 0.0):
+        return _mul(self.root(tilt, hover_px, lateral_px), self.view)
+
+    def claw_matrix(
+        self, name: str, tilt: float, lagged: float, hover_px: float, lateral_px: float = 0.0
+    ):
         hinge = self.meta["layers"][name]["hinge"]
         settle = _about(wl.claw_settle(name, tilt, lagged), (float(hinge[0]), float(hinge[1])))
-        return _mul(self.root(tilt, hover_px), _mul(self.view, settle))
+        return _mul(self.root(tilt, hover_px, lateral_px), _mul(self.view, settle))
 
-    def pin_rest(self, tilt: float, hover_px: float) -> tuple[float, float]:
-        """Socket position in the paint frame for a skull pose (view roll, tilt, then lift)."""
+    def pin_at(self, tilt: float, hover_px: float, lateral_px: float = 0.0) -> tuple[float, float]:
+        """Socket position in the paint frame for a skull pose (view roll, tilt, then move)."""
         x, y = ns.socket_px(tilt, hover_px)
-        return (self.origin[0] + x, self.origin[1] + y)
+        return (self.origin[0] + x + lateral_px, self.origin[1] + y)
 
 
 def _sheet_mask(points: Sequence[tuple[float, float]], off: tuple[int, int], size):
@@ -186,47 +289,116 @@ def _count(mask: Image.Image) -> int:
     return 0 if box is None else sum(mask.crop(box).histogram()[1:])
 
 
+def visible_old_paper(
+    receipt: Image.Image, cleared: Image.Image, sheet: Image.Image, head: Image.Image
+) -> tuple[int, int]:
+    """(exposed, visible) px of the old painted paper in one composited frame.
+
+    All masks share one canvas. ``exposed`` is old paper neither the opaque cloth nor the opaque
+    head covers (only the matte hides it); ``visible`` is what is left once the matte's cleared
+    region is removed too, i.e. old paper that would really show next to the new cloth.
+    """
+    exposed = ImageChops.subtract(ImageChops.subtract(receipt, sheet), head)
+    visible = ImageChops.subtract(exposed, cleared)
+    return _count(exposed), _count(visible)
+
+
 def measure_track(
     meta: dict,
     art_dir: Path,
     tilt: Sequence[float],
     hover_px: Sequence[float],
     *,
+    lateral_px: Sequence[float] | None = None,
+    drive: Sequence[Sequence[float]] | None = None,
+    surface: Sequence[Sequence[tuple[float, float, float]]] | None = None,
+    gap_limit: int = GAP_LIMIT,
     progress: Callable[[int, int], None] | None = None,
 ) -> Clearance:
-    """Sweep every frame of a skull track through the real cloth and the placed layers."""
+    """Sweep every frame of a skull track through the cloth and the placed layers.
+
+    ``tilt`` / ``hover_px`` / ``lateral_px`` are the skull's roll (deg), lift (px, + up) and side
+    shift (px, + right) per frame. With no ``drive`` / ``surface`` the cloth is solved here from
+    a carrier built out of those channels (synthetic tracks, unit tests). A real scene passes its
+    own baked ``drive`` (``scroll_motion.npz`` ``root``) and solved ``surface`` (``points``) and
+    nothing is reconstructed: the skull channels only place the head, claws and pin.
+    ``min_gap_px`` is exact below ``gap_limit`` and equals it when every frame is farther away.
+    """
     rig = Rig(meta, art_dir)
-    drive = ns.carrier(tilt, hover_px)
-    surface = ns.solve(drive)
-    pin_ref = rig.pin_rest(tilt[0], hover_px[0])
+    side = list(lateral_px) if lateral_px is not None else [0.0] * len(tilt)
+    if not len(tilt) == len(hover_px) == len(side):
+        raise ValueError("skull channels differ in length")
+    if drive is None:
+        drive = ns.carrier(tilt, hover_px)
+    elif len(drive) == len(tilt):
+        # A baked carrier must agree with the channels that place the head/claws: the pin the
+        # gate uses has to be the pin the scene's sheet hangs from (fail closed, never measure a
+        # phantom pose).
+        p0 = rig.pin_at(tilt[0], hover_px[0], side[0]) if len(drive) else (0.0, 0.0)
+        for t, d in enumerate(drive):
+            px, py = rig.pin_at(tilt[t], hover_px[t], side[t])
+            ex = p0[0] + 1000.0 * (d[0] - drive[0][0])
+            ey = p0[1] + 1000.0 * (d[1] - drive[0][1])
+            if max(abs(px - ex), abs(py - ey)) > PIN_AGREEMENT_PX:
+                raise ValueError(
+                    f"skull channels place the pin {max(abs(px - ex), abs(py - ey)):.2f} px "
+                    f"from the baked carrier at frame {t}"
+                )
+    if surface is None:
+        surface = ns.solve(drive)
+    if len(drive) != len(surface) or len(drive) != len(tilt):
+        raise ValueError("carrier, surface and skull channels differ in length")
     min_gap, closest = 1e9, 0
     overlaps = 0
-    pin_min, underlap_min = 255, 10**9
+    pin_min, underlap_min, receipt_max = 255, 10**9, 0
+    exposed_max = visible_max = visible_frames = 0
     for t, (points, d) in enumerate(zip(surface, drive, strict=True)):
-        pin = (pin_ref[0] + 1000.0 * d[0], pin_ref[1] + 1000.0 * d[1])
+        pin = rig.pin_at(tilt[t], hover_px[t], side[t])
         xy = ns.project(points, pin, d[:3])
         sheet = _sheet_mask(xy, rig.off, rig.size)
-        head = rig.place("head", rig.head_matrix(tilt[t], hover_px[t]))
+        head_m = rig.head_matrix(tilt[t], hover_px[t], side[t])
+        head = rig.place("head", head_m)
         frame_gap, touched = 1e9, False
         for name, lag in wl.CLAW_LAG.items():
             lagged = tilt[max(0, t - lag)]
-            claw = rig.place(name, rig.claw_matrix(name, tilt[t], lagged, hover_px[t]))
+            claw = rig.place(name, rig.claw_matrix(name, tilt[t], lagged, hover_px[t], side[t]))
             if _intersects(sheet, claw):
                 touched, frame_gap = True, 0.0
             else:
-                frame_gap = min(frame_gap, _gap(sheet, claw))
+                frame_gap = min(frame_gap, _gap(sheet, claw, gap_limit))
         overlaps += touched
         if frame_gap < min_gap:
             min_gap, closest = frame_gap, t
-        opacity = rig.place("head", rig.head_matrix(tilt[t], hover_px[t]), raw=True)
+        opacity = rig.place("head", head_m, raw=True)
         for c in range(ns.COLS):
             x, y = round(xy[c][0] - rig.off[0]), round(xy[c][1] - rig.off[1])
             inside = 0 <= x < rig.size[0] and 0 <= y < rig.size[1]
             pin_min = min(pin_min, int(opacity.getpixel((x, y))) if inside else 0)  # type: ignore[arg-type]
         underlap_min = min(underlap_min, _count(ImageChops.multiply(sheet, head)))
+        # Old painted paper the cloth lies over this frame: the backing matte removes all of it.
+        placed = rig.place_receipt(head_m)
+        receipt_max = max(receipt_max, _count(ImageChops.multiply(sheet, placed)))
+        # Composited visibility: old paper no opaque cloth / head covers and the matte does not
+        # clear. Independent of the matte's own receipt mask; it must be 0 on every frame.
+        exposed, visible = visible_old_paper(placed, rig.place_cleared(head_m), sheet, head)
+        exposed_max = max(exposed_max, exposed)
+        visible_max = max(visible_max, visible)
+        visible_frames += visible > 0
         if progress and t % 250 == 0:
             progress(t, len(drive))
-    return Clearance(len(drive), min_gap, overlaps, int(pin_min), underlap_min, closest)
+    return Clearance(
+        len(drive),
+        min_gap,
+        overlaps,
+        int(pin_min),
+        underlap_min,
+        closest,
+        rig.matte.receipt_px,
+        receipt_max,
+        exposed_max,
+        visible_max,
+        visible_frames,
+    )
 
 
 def measure_rest(meta: dict, art_dir: Path, frames: int = 60) -> Clearance:

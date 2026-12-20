@@ -1,67 +1,106 @@
-"""Run the per-frame parchment clearance gate over a real Scene skull track.
+"""Run the per-frame parchment clearance gate over the real Scene skull carrier.
 
     uv run python -m slate_stage.tools.scroll_clearance \\
         --art cache/rig_art/skull_mk3 --motion <scroll_motion.npz> [--out clearance.json]
 
-``--motion`` is the private scroll-v7 bake (``kit7/scroll_motion.npz``: ``root`` = the 3,671-frame
-Scene 05 skull carrier). The npz is read with the standard library only (no numpy) and is never
-copied into the repo. The skull roll becomes the engine ``tilt`` channel (clamped to the rig's
-+/-5 degrees) and the skull lift the ``hover`` channel; the same cloth + layers the Blender bake
-places are then swept frame by frame (``nine_watch_clearance.measure_track``). Exit 1 if any gate
-fails: overlap on any frame, a gap under 12 px (v7 LINK), a pin not fully opaque or no underlap.
+``--motion`` is the private scroll-v7 scene bake (``kit7/scroll_motion.npz``; never copied into the
+repo). Its ``root`` is the real 3,671-frame Scene 05 skull carrier and its ``points`` the sheet
+solved from it. Nothing is reconstructed: the carrier is projected as baked (the same projection
+the v7 ``clearance7`` gate uses), the skull roll / lift / side shift are read straight out of it
+(``scroll_motion.skull_channels``, no clamp), and the bake is refused unless its ``socket``,
+``fps``, ``parameters`` and ``rig`` signature match this rig's v7 ``parchment`` binding and the
+sheet is pinned to the carrier (``scroll_motion.load``, the ``Parchment.__init__`` rebake checks).
+
+Exit 0 only if no frame overlaps a pincer, the smallest claw gap is >= 12 px (v7 LINK), every top
+row pin is fully opaque, the sheet always underlaps the skull and no old painted paper is ever
+composited visible (covered by none of the opaque cloth, the opaque head and the matte); exit 1
+on a gate failure and exit 2 if the bake or the staged binding is rejected.
 """
 
 from __future__ import annotations
 
 import argparse
-import ast
 import json
-import math
-import struct
 import sys
 import time
-import zipfile
-from array import array
 from pathlib import Path
 
 from slate_stage.rigs import nine_scroll as ns
 from slate_stage.rigs import nine_watch_clearance as clr
+from slate_stage.rigs import nine_watch_layout as wl
+from slate_stage.rigs import scroll_motion as sm
 
-TILT_CLAMP = 5.0  # nine_layout clamp_channel("tilt")
 MIN_GAP_PX = 12.0  # scroll-v7 gate7/bind.json LINK ``closest_claw_px``
+PIN_ALPHA_GATE = 245
+GAP_LIMIT = 160  # px, far above the 12 px gate; min_gap_px is measured exactly below it
+SOLVER_TOLERANCE = 1e-3  # units (1 paint px): engine solver vs the bake's own ``points``
 
 
-def read_npy(npz_path: Path, member: str) -> tuple[tuple[int, ...], list[float]]:
-    """A float64 C-order array out of an ``.npz`` using only zipfile/struct."""
-    with zipfile.ZipFile(npz_path) as zf, zf.open(f"{member}.npy") as fh:
-        if fh.read(6) != b"\x93NUMPY":
-            raise ValueError(f"{member}: not an npy member")
-        major, _minor = fh.read(2)
-        (hlen,) = struct.unpack("<H" if major == 1 else "<I", fh.read(2 if major == 1 else 4))
-        header = ast.literal_eval(fh.read(hlen).decode("latin1"))
-        if header["descr"] not in ("<f8", "|f8") or header["fortran_order"]:
-            raise ValueError(f"{member}: expected little-endian float64 C order")
-        count = math.prod(header["shape"])
-        data = array("d")
-        data.frombytes(fh.read(8 * count))
-        return tuple(header["shape"]), list(data)
+def solver_deviation(motion: sm.Motion) -> float:
+    """Largest |engine solve(root) - baked points| in paint px (the bake is float32)."""
+    solved = ns.solve(motion.drive)
+    worst = 0.0
+    for mine, theirs in zip(solved, motion.surface, strict=True):
+        for a, b in zip(mine, theirs, strict=True):
+            worst = max(worst, abs(a[0] - b[0]), abs(a[1] - b[1]), abs(a[2] - b[2]))
+    return 1000.0 * worst
 
 
-def channels_from_carrier(root: list[float], frames: int):
-    """Skull tilt (deg) and hover (px) channels from a scroll-v7 ``root`` (x, y, z, roll)."""
-    rows = [root[i * 4 : i * 4 + 4] for i in range(frames)]
-    sy = ns.wl.PAPER_SOCKET_HEAD[1]
-    roll0 = rows[0][3]
-    cy0 = rows[0][1] - sy * math.cos(rows[0][3])
-    tilt, hover, clamped = [], [], 0
-    for _x, y, _z, roll in rows:
-        deg = math.degrees(roll - roll0)
-        if abs(deg) > TILT_CLAMP:
-            clamped += 1
-            deg = math.copysign(TILT_CLAMP, deg)
-        tilt.append(deg)
-        hover.append(-1000.0 * ((y - sy * math.cos(roll)) - cy0))
-    return tilt, hover, clamped
+def run(args: argparse.Namespace) -> dict:
+    art = args.art
+    meta = json.loads((art / "angles.json").read_text(encoding="utf-8"))
+    wl.check_angles(meta)
+    wl.check_binding(meta, art)
+    motion = sm.load(args.motion, meta)
+    if args.frames:
+        motion = motion.limit(args.frames)
+    tilt, hover, lateral = sm.skull_channels(motion.drive)
+    t0 = time.time()
+    result = clr.measure_track(
+        meta,
+        art,
+        tilt,
+        hover,
+        lateral_px=lateral,
+        drive=motion.drive,
+        surface=motion.surface,
+        gap_limit=args.gap_limit,
+        progress=lambda t, n: print(f"  frame {t}/{n} ({time.time() - t0:.0f}s)", file=sys.stderr),
+    )
+    report = {
+        **result.as_dict(),
+        "carrier": "scroll_motion.npz root (real scene carrier, projected as baked)",
+        "motion": {
+            "socket": list(motion.socket),
+            "fps": motion.fps,
+            "parameters": motion.parameters,
+            "signature": motion.signature,
+        },
+        "tilt_range_deg": [min(tilt), max(tilt)],
+        "hover_range_px": [min(hover), max(hover)],
+        "lateral_range_px": [min(lateral), max(lateral)],
+        "gate": {
+            "min_gap_px": MIN_GAP_PX,
+            "pin_alpha_min": PIN_ALPHA_GATE,
+            "min_underlap_px": 1,
+            "old_paper_visible_max_px": 0,
+        },
+    }
+    if result.min_gap_px >= args.gap_limit:
+        raise ValueError(f"min gap is at the {args.gap_limit} px measuring cap: raise --gap-limit")
+    if not args.skip_solver_check:
+        dev = solver_deviation(motion)
+        report["engine_solver_max_dev_px"] = dev
+        if dev > 1000.0 * SOLVER_TOLERANCE:
+            raise ValueError(f"Engine cloth solver drifted {dev:.3f} px from the bake: rebake")
+    report["pass"] = (
+        result.overlap_frames == 0
+        and result.min_gap_px >= MIN_GAP_PX
+        and result.pin_alpha_min > PIN_ALPHA_GATE
+        and result.min_underlap_px > 0
+        and result.old_paper_visible_max_px == 0
+    )
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -70,40 +109,24 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--motion", type=Path, required=True, help="scroll-v7 scroll_motion.npz")
     ap.add_argument("--out", type=Path, help="write the measured numbers as JSON")
     ap.add_argument("--frames", type=int, help="limit to the first N frames (debug)")
+    ap.add_argument(
+        "--gap-limit", type=int, default=GAP_LIMIT, help="gaps are measured exactly up to this px"
+    )
+    ap.add_argument(
+        "--skip-solver-check",
+        action="store_true",
+        help="do not re-solve the cloth with the engine port to compare against the bake",
+    )
     args = ap.parse_args(argv)
-
-    meta = json.loads((args.art / "angles.json").read_text(encoding="utf-8"))
-    shape, root = read_npy(args.motion, "root")
-    if len(shape) != 2 or shape[1] != 4:
-        raise SystemExit(f"unexpected root shape {shape}")
-    frames = min(shape[0], args.frames) if args.frames else shape[0]
-    tilt, hover, clamped = channels_from_carrier(root, frames)
-    t0 = time.time()
-    result = clr.measure_track(
-        meta,
-        args.art,
-        tilt,
-        hover,
-        progress=lambda t, n: print(f"  frame {t}/{n} ({time.time() - t0:.0f}s)", file=sys.stderr),
-    )
-    report = {
-        **result.as_dict(),
-        "tilt_range_deg": [min(tilt), max(tilt)],
-        "tilt_clamped_frames": clamped,
-        "hover_range_px": [min(hover), max(hover)],
-        "gate": {"min_gap_px": MIN_GAP_PX, "pin_alpha_min": 245, "min_underlap_px": 1},
-    }
-    ok = (
-        result.overlap_frames == 0
-        and result.min_gap_px >= MIN_GAP_PX
-        and result.pin_alpha_min > 245
-        and result.min_underlap_px > 0
-    )
-    report["pass"] = ok
+    try:
+        report = run(args)
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"REJECTED: {exc}", file=sys.stderr)
+        return 2
     print(json.dumps(report, indent=2))
     if args.out:
         args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    return 0 if ok else 1
+    return 0 if report["pass"] else 1
 
 
 if __name__ == "__main__":

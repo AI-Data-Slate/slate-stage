@@ -8,6 +8,7 @@ and is driven only by the skull transform; it is the rearmost layer and clear of
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -42,7 +43,7 @@ def _sizes(art_dir: Path) -> dict[str, tuple[int, int]]:
     from PIL import Image
 
     out = {}
-    for name in ("head", "far_claw", "near_claw", "paper"):
+    for name in wl.ALL_LAYERS:
         with Image.open(art_dir / f"{name}.png") as img:
             out[name] = img.size
     return out
@@ -113,8 +114,22 @@ def build(actor, art_dir: Path, manifest: RigManifest):
     from .cards import build_card
 
     art_dir = Path(art_dir)
-    meta = json.loads((art_dir / "angles.json").read_text(encoding="utf-8"))
+    angles_bytes = (art_dir / "angles.json").read_bytes()
+    meta = json.loads(angles_bytes.decode("utf-8"))
+    # Fail closed before any card exists: the staged v7 binding (paper + backing matte bytes) and
+    # the scene station that names exactly this angles.json. No v6 art can be built here.
+    wl.check_binding(meta, art_dir)
+    station = json.loads((art_dir / "station.json").read_text(encoding="utf-8"))
+    wl.check_station(station, hashlib.sha256(angles_bytes).hexdigest())
     cards = wl.layout(meta, _sizes(art_dir))
+    # The v7 backing matte is a mask, not a card: prove it exactly cleans the old painted receipt
+    # (the cloth is then the only sheet) before anything is built; the clearance gate runs it too.
+    from PIL import Image
+
+    from slate_stage.rigs import nine_watch_clearance as clr
+
+    with Image.open(art_dir / "R045.png") as painted, Image.open(art_dir / "body.png") as body:
+        matte = clr.matte_coverage(painted, body)
     rig = _rig_json(art_dir, manifest)
     r045 = manifest.variants["r045"]
     feet = r045.origin_pct
@@ -150,6 +165,7 @@ def build(actor, art_dir: Path, manifest: RigManifest):
         "hover_fit": _hover_fit(rig),
     }
     root["nine_variant"] = "watch"
+    root["nine_matte"] = matte.as_dict()
     root["nine_parts"] = parts
     return root
 

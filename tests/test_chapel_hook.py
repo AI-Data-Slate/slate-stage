@@ -63,15 +63,25 @@ def test_only_reliquary_v1_gets_the_chapel_pass_and_not_the_old_embers(routed):
     assert routed["volume"] == [atmosphere.CHAPEL_VOLUME_DENSITY]
 
 
-@pytest.mark.parametrize(
-    "set_ref", ["reliquary_mechanicus_v1", "reliquary_portrait_v1", "primus_math_v1"]
-)
+@pytest.mark.parametrize("set_ref", ["reliquary_portrait_v1", "primus_math_v1"])
 def test_other_sets_keep_their_old_atmosphere(routed, set_ref):
     atmosphere.build(_ctx(set_ref))
     assert routed["chapel"] == []
     if set_ref != "primus_math_v1":
         assert routed["embers"] == [1]
         assert routed["volume"] == [None]  # builder default: the old density
+
+
+def test_shipped_cog_feed_set_gets_the_chapel_pass():
+    # reliquary_mechanicus_v1 is the EP16 cog_feed / cog_wide set: it must run #59's whole pass
+    assert "reliquary_mechanicus_v1" in cm.LIFTED_SETS
+
+
+def test_mechanicus_set_runs_chapel_pass(routed):
+    atmosphere.build(_ctx("reliquary_mechanicus_v1"))
+    assert routed["chapel"] == ["reliquary_mechanicus_v1"]
+    assert routed["embers"] == []
+    assert routed["volume"] == [atmosphere.CHAPEL_VOLUME_DENSITY]
 
 
 def test_volume_densities_old_is_preserved_and_chapel_is_thicker():

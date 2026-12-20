@@ -8,6 +8,7 @@ the full-resolution art is intentionally NOT committed to this public repo.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
@@ -32,6 +33,22 @@ class SourceFile(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     width: int | None = Field(default=None, ge=1)
     height: int | None = Field(default=None, ge=1)
+    root: str | None = Field(
+        default=None,
+        pattern=r"^[a-z][a-z0-9_]*$",
+        description=(
+            "Named external root this path is relative to (e.g. ``watch_kit``), supplied by an "
+            "explicit staging flag instead of the default ``--source``. Null = the --source root."
+        ),
+    )
+
+    @field_validator("path")
+    @classmethod
+    def _portable(cls, value: str) -> str:
+        parts = Path(value).parts
+        if Path(value).is_absolute() or ".." in parts:
+            raise ValueError(f"source path {value!r} must be relative with no '..' component")
+        return value
 
 
 class Variant(BaseModel):
@@ -120,15 +137,36 @@ def load_manifest(path: Path) -> RigManifest:
     return RigManifest.model_validate(raw)
 
 
-def verify(manifest: RigManifest, source_root: Path) -> list[str]:
+def file_root(source: SourceFile, source_root: Path, roots: Mapping[str, Path] | None) -> Path:
+    """Directory ``source.path`` is relative to: the source root or its named external root."""
+    if source.root is None:
+        return Path(source_root)
+    if not roots or source.root not in roots:
+        raise KeyError(source.root)
+    return Path(roots[source.root])
+
+
+def verify(
+    manifest: RigManifest, source_root: Path, roots: Mapping[str, Path] | None = None
+) -> list[str]:
     """Check every referenced file exists and matches its sha256/size.
 
-    Returns a list of human-readable errors (empty means verified). Checksums
-    are streamed so the ~3 MB character PNGs do not need to be held in memory.
+    ``roots`` maps the named external roots (``SourceFile.root``) to directories; a file naming a
+    root that was not supplied is an error, never a skip. Returns a list of human-readable errors
+    (empty means verified). Checksums are streamed so the ~3 MB character PNGs do not need to be
+    held in memory.
     """
     errors: list[str] = []
-    root = Path(source_root)
     for source in manifest.files:
+        try:
+            root = file_root(source, source_root, roots)
+        except KeyError:
+            flag = (source.root or "").replace("_", "-")
+            errors.append(
+                f"{source.path}: needs the {source.root!r} root (pass it explicitly, "
+                f"e.g. --{flag} <dir>)"
+            )
+            continue
         path = root / source.path
         if not path.is_file():
             errors.append(f"{source.path}: missing source file under {root}")
