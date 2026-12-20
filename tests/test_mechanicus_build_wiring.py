@@ -162,6 +162,17 @@ def test_view_screen_set_routes_cog_feed_with_glass(manifest, set_ref):
     assert by_cam["cog_close"].set_ref == "reliquary_v1"
 
 
+def test_host_screen_set_routes_cog_feed_with_listeners(manifest):
+    scene = _build(manifest, view_screen_set=PROC[0], view_screen_listeners=True)
+    feeds = [s for s in scene.setups if s.id.startswith("cog_feed")]
+    assert feeds
+    for feed in feeds:
+        assert feed.set_ref == imp.HOST_SCREEN_SET_REF
+        assert set(feed.cast_marks) == {"nine", "ferrum"}
+        assert feed.cast_marks["nine"].rig_variant == "watch"
+        assert registry.should_hide_cast(feed) is False
+
+
 def test_distinct_set_and_preset_get_distinct_deterministic_ids(manifest):
     ids = {sr: [s.id for s in _build(manifest, view_screen_set=sr).setups] for sr in (None, *PROC)}
     assert ids[None] != ids[PROC[0]] != ids[PROC[1]]

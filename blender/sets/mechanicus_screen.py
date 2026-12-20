@@ -277,12 +277,12 @@ def build_material_library() -> dict:
     # Hero tarnished antique brass (warm bronze-gold, dark oil, subtle verdigris crevices)
     mats["brass"] = _make_metal_material(
         "Mat_AgedBrass",
-        base_col=(0.35, 0.22, 0.085, 1.0),
+        base_col=(0.66, 0.43, 0.13, 1.0),
         crevice_col=(0.045, 0.032, 0.016, 1.0),
-        edge_col=(0.68, 0.50, 0.22, 1.0),
+        edge_col=(1.0, 0.80, 0.38, 1.0),
         metallic=0.94,
-        rough_lo=0.22,
-        rough_hi=0.52,
+        rough_lo=0.14,
+        rough_hi=0.38,
         bump_strength=0.08,
         noise_scale=15.0,
         bevel_radius=0.006,
@@ -327,12 +327,12 @@ def build_material_library() -> dict:
     # Heavy blackened gunmetal forged armor casing (dark charcoal-iron, cool steel edge chips)
     mats["gunmetal"] = _make_metal_material(
         "Mat_GunmetalArmor",
-        base_col=(0.036, 0.040, 0.046, 1.0),
+        base_col=(0.50, 0.32, 0.11, 1.0),
         crevice_col=(0.009, 0.010, 0.012, 1.0),
-        edge_col=(0.24, 0.23, 0.22, 1.0),
-        metallic=0.85,
-        rough_lo=0.34,
-        rough_hi=0.68,
+        edge_col=(0.90, 0.68, 0.30, 1.0),
+        metallic=0.80,
+        rough_lo=0.22,
+        rough_hi=0.50,
         bump_strength=0.13,
         noise_scale=13.0,
         bevel_radius=0.008,
@@ -1816,7 +1816,7 @@ def build_mechanicus_screen(
     variant: str = "reliquary",
     image_path: Path | None = None,
     emission_strength: float = 1.45,
-    bounce_color: tuple[float, float, float] = (0.24, 0.96, 0.50),
+    bounce_color: tuple[float, float, float] = (0.95, 0.70, 0.38),
     bounce_energy: float = 14.0,
     tint_rgb: tuple[float, float, float] = (0.95, 1.0, 0.96),
     location: tuple[float, float, float] = (0.0, 0.0, 0.0),
@@ -2437,10 +2437,10 @@ def build_shrine_environment(mats: dict, desk_z: float = DEFAULT_DESK_Z, col=Non
             (38.0, 0.0, -48.0),
             170.0,
             1.4,
-            (0.64, 0.78, 0.96),
+            (0.95, 0.82, 0.66),
             True,
         ),
-        ("BrassKey_R", (2.8, -1.6, 2.5), (42.0, 0.0, 54.0), 130.0, 1.3, (1.0, 0.72, 0.42), True),
+        ("BrassKey_R", (2.8, -1.6, 2.5), (42.0, 0.0, 54.0), 320.0, 1.6, (1.0, 0.74, 0.44), True),
         (
             "DiffuseFill_Front",
             (0.0, -4.2, 0.9),
@@ -2450,7 +2450,7 @@ def build_shrine_environment(mats: dict, desk_z: float = DEFAULT_DESK_Z, col=Non
             (0.85, 0.80, 0.74),
             False,
         ),
-        ("BackRim_Top", (0.0, 0.75, 2.3), (-34.0, 0.0, 0.0), 95.0, 2.2, (0.48, 0.74, 0.66), True),
+        ("BackRim_Top", (0.0, 0.75, 2.3), (-34.0, 0.0, 0.0), 150.0, 2.2, (1.0, 0.80, 0.52), True),
     ]
     for lname, loc, rot, energy, size, color, vis_glossy in light_specs:
         ld = bpy.data.lights.new(lname, type="AREA")
