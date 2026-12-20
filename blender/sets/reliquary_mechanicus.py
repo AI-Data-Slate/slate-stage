@@ -18,7 +18,7 @@ ART_REF = _base.SET_REF
 
 def build(ctx: dict):
     """Build the layer cards plus the 3D screen under one root; return the root."""
-    root = _base.build({**ctx, "art_ref": ART_REF})
+    root = _base.build({**ctx, "art_ref": ART_REF, "brass_housing": True})
     if root is None:
         return None
     root.name = "ReliquaryMechanicusSet"

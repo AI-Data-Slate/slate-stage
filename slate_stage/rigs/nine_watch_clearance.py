@@ -1,0 +1,234 @@
+"""Per-frame clearance of the cloth parchment against Nine's pincers and the skull (``MK3_WATCH``).
+
+The shared paint frame (``nine_watch_layout``) is rasterised with Pillow only. For every frame of a
+skull track (tilt + hover channels, never speech) the 9 x 33 scroll-v7 cloth (``nine_scroll``) is
+solved once for the whole track, projected into the LINK counter-view and compared with the same
+alpha the Blender bake places: the two pincers (trailing the skull exactly as ``nine_watch.bake``
+keys them) and the opaque head. This is the engine's version of the v7 ``clearance7`` gate:
+
+* ``min_gap_px``       smallest sheet-to-pincer distance over every frame (v7 LINK gate: >= 12 px);
+* ``overlap_frames``   frames where the sheet touches a pincer (must be 0);
+* ``pin_alpha_min``    smallest skull opacity under the nine top-row (cranial pin) points
+                       (255 = hidden inside the opaque skull);
+* ``min_underlap_px``  smallest count of sheet pixels hidden behind the skull on any frame.
+
+The mesh quads are rasterised whole (a superset of the torn-tip ink), so the gap is conservative.
+``measure_rest`` is the cheap check used by the unit tests; ``measure_track`` is the full sweep
+(``slate_stage.tools.scroll_clearance`` runs it over a 3,671-frame scene track).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+from . import nine_scroll as ns
+from . import nine_watch_layout as wl
+
+INK = 88  # alpha counted as painted ink / hardware (matches the v7 clearance gate)
+GAP_LIMIT = 40
+PAD = 320  # paint px around the union of all layers at rest (tilt + cloth sway)
+
+
+def _mul(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def _about(degrees: float, centre: tuple[float, float]):
+    """Rotation (image sense, + = clockwise on a y-down canvas) about ``centre``."""
+    a = math.radians(degrees)
+    c, s = math.cos(a), math.sin(a)
+    cx, cy = centre
+    return [[c, -s, cx - c * cx + s * cy], [s, c, cy - s * cx - c * cy], [0.0, 0.0, 1.0]]
+
+
+def _shift(dx: float, dy: float):
+    return [[1.0, 0.0, dx], [0.0, 1.0, dy], [0.0, 0.0, 1.0]]
+
+
+def _inverse_rigid(m):
+    (a, b, tx), (c, d, ty), _ = m
+    det = a * d - b * c
+    ia, ib, ic, id_ = d / det, -b / det, -c / det, a / det
+    return [[ia, ib, -(ia * tx + ib * ty)], [ic, id_, -(ic * tx + id_ * ty)], [0.0, 0.0, 1.0]]
+
+
+@dataclass(frozen=True)
+class Clearance:
+    frames: int
+    min_gap_px: float
+    overlap_frames: int
+    pin_alpha_min: int
+    min_underlap_px: int
+    closest_frame: int
+
+    @property
+    def overlap_px(self) -> int:  # alias kept for callers of the earlier single-pose API
+        return self.overlap_frames
+
+    def as_dict(self) -> dict:
+        return {
+            "frames": self.frames,
+            "min_gap_px": self.min_gap_px,
+            "overlap_frames": self.overlap_frames,
+            "pin_alpha_min": self.pin_alpha_min,
+            "min_underlap_px": self.min_underlap_px,
+            "closest_frame": self.closest_frame,
+        }
+
+
+class Rig:
+    """The art of one rig, thresholded once; masks are placed in a shared cropped canvas."""
+
+    def __init__(self, meta: dict, art_dir: Path):
+        art_dir = Path(art_dir)
+        self.meta = meta
+        images = {n: Image.open(art_dir / f"{n}.png").convert("RGBA") for n in wl.ALL_LAYERS}
+        self.sizes = {n: im.size for n, im in images.items()}
+        wl.layout(meta, self.sizes)  # fail closed on a wrong view / donor / socket
+        self.origin = (float(meta["origin"][0]), float(meta["origin"][1]))
+        self.alpha = {n: im.getchannel("A") for n, im in images.items()}
+        self.mask = {n: a.point(lambda v: 255 if v > INK else 0) for n, a in self.alpha.items()}
+        self.view = _about(wl.VIEW_DEGREES, self.origin)
+        x0 = y0 = 1e9
+        x1 = y1 = -1e9
+        for name in ("head", "far_claw", "near_claw"):
+            x, y = meta["layers"][name]["xy"]
+            w, h = self.sizes[name]
+            x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x + w), max(y1, y + h)
+        y1 = max(y1, self.origin[1] + wl.PAPER_SOCKET[1] + ns.LENGTH * 1000.0)
+        self.off = (int(x0 - PAD), int(y0 - PAD))
+        self.size = (int(x1 - x0 + 2 * PAD), int(y1 - y0 + 2 * PAD))
+
+    def place(self, name: str, matrix, *, raw: bool = False) -> Image.Image:
+        """Mask of layer ``name`` moved by the paint-frame ``matrix`` into the shared canvas.
+
+        ``raw`` keeps the painted alpha (0-255) instead of the thresholded ink mask.
+        """
+        x, y = self.meta["layers"][name]["xy"]
+        full = _mul(_shift(-self.off[0], -self.off[1]), _mul(matrix, _shift(x, y)))
+        inv = _inverse_rigid(full)
+        return (self.alpha if raw else self.mask)[name].transform(
+            self.size,
+            Image.Transform.AFFINE,
+            (inv[0][0], inv[0][1], inv[0][2], inv[1][0], inv[1][1], inv[1][2]),
+            Image.Resampling.NEAREST,
+        )
+
+    def root(self, tilt: float, hover_px: float):
+        """Everything on the skull rolls about the anchor with the tilt, then lifts."""
+        return _mul(_shift(0.0, -hover_px), _about(tilt, self.origin))
+
+    def head_matrix(self, tilt: float, hover_px: float):
+        return _mul(self.root(tilt, hover_px), self.view)
+
+    def claw_matrix(self, name: str, tilt: float, lagged: float, hover_px: float):
+        hinge = self.meta["layers"][name]["hinge"]
+        settle = _about(wl.claw_settle(name, tilt, lagged), (float(hinge[0]), float(hinge[1])))
+        return _mul(self.root(tilt, hover_px), _mul(self.view, settle))
+
+    def pin_rest(self, tilt: float, hover_px: float) -> tuple[float, float]:
+        """Socket position in the paint frame for a skull pose (view roll, tilt, then lift)."""
+        x, y = ns.socket_px(tilt, hover_px)
+        return (self.origin[0] + x, self.origin[1] + y)
+
+
+def _sheet_mask(points: Sequence[tuple[float, float]], off: tuple[int, int], size):
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+    pts = [(x - off[0], y - off[1]) for x, y in points]
+    for r in range(ns.ROWS - 1):
+        for c in range(ns.COLS - 1):
+            a = r * ns.COLS + c
+            draw.polygon([pts[a], pts[a + 1], pts[a + ns.COLS + 1], pts[a + ns.COLS]], fill=255)
+    return mask
+
+
+def _intersects(a: Image.Image, b: Image.Image) -> bool:
+    return ImageChops.multiply(a, b).getbbox() is not None
+
+
+def _gap(a: Image.Image, b: Image.Image, limit: int = GAP_LIMIT) -> float:
+    """Chebyshev gap between two masks, capped at ``limit`` (0 = touching or overlapping)."""
+    ba, bb = a.getbbox(), b.getbbox()
+    if ba is None or bb is None:
+        return float(limit)
+    pad = limit + 2
+    # only where the two boxes come within ``limit`` of each other can the gap be smaller
+    box = (
+        max(ba[0], bb[0]) - pad,
+        max(ba[1], bb[1]) - pad,
+        min(ba[2], bb[2]) + pad,
+        min(ba[3], bb[3]) + pad,
+    )
+    box = (max(0, box[0]), max(0, box[1]), min(a.size[0], box[2]), min(a.size[1], box[3]))
+    if box[0] >= box[2] or box[1] >= box[3]:
+        return float(limit)
+    a, b = a.crop(box), b.crop(box)
+    if a.getbbox() is None or b.getbbox() is None:
+        return float(limit)
+    step = 2
+    grown = a
+    for r in range(0, limit + 1, step):
+        if r:
+            grown = grown.filter(ImageFilter.MaxFilter(2 * step + 1))
+        if _intersects(grown, b):
+            return float(max(0, r - step)) if r else 0.0
+    return float(limit)
+
+
+def _count(mask: Image.Image) -> int:
+    box = mask.getbbox()
+    return 0 if box is None else sum(mask.crop(box).histogram()[1:])
+
+
+def measure_track(
+    meta: dict,
+    art_dir: Path,
+    tilt: Sequence[float],
+    hover_px: Sequence[float],
+    *,
+    progress: Callable[[int, int], None] | None = None,
+) -> Clearance:
+    """Sweep every frame of a skull track through the real cloth and the placed layers."""
+    rig = Rig(meta, art_dir)
+    drive = ns.carrier(tilt, hover_px)
+    surface = ns.solve(drive)
+    pin_ref = rig.pin_rest(tilt[0], hover_px[0])
+    min_gap, closest = 1e9, 0
+    overlaps = 0
+    pin_min, underlap_min = 255, 10**9
+    for t, (points, d) in enumerate(zip(surface, drive, strict=True)):
+        pin = (pin_ref[0] + 1000.0 * d[0], pin_ref[1] + 1000.0 * d[1])
+        xy = ns.project(points, pin, d[:3])
+        sheet = _sheet_mask(xy, rig.off, rig.size)
+        head = rig.place("head", rig.head_matrix(tilt[t], hover_px[t]))
+        frame_gap, touched = 1e9, False
+        for name, lag in wl.CLAW_LAG.items():
+            lagged = tilt[max(0, t - lag)]
+            claw = rig.place(name, rig.claw_matrix(name, tilt[t], lagged, hover_px[t]))
+            if _intersects(sheet, claw):
+                touched, frame_gap = True, 0.0
+            else:
+                frame_gap = min(frame_gap, _gap(sheet, claw))
+        overlaps += touched
+        if frame_gap < min_gap:
+            min_gap, closest = frame_gap, t
+        opacity = rig.place("head", rig.head_matrix(tilt[t], hover_px[t]), raw=True)
+        for c in range(ns.COLS):
+            x, y = round(xy[c][0] - rig.off[0]), round(xy[c][1] - rig.off[1])
+            inside = 0 <= x < rig.size[0] and 0 <= y < rig.size[1]
+            pin_min = min(pin_min, int(opacity.getpixel((x, y))) if inside else 0)  # type: ignore[arg-type]
+        underlap_min = min(underlap_min, _count(ImageChops.multiply(sheet, head)))
+        if progress and t % 250 == 0:
+            progress(t, len(drive))
+    return Clearance(len(drive), min_gap, overlaps, int(pin_min), underlap_min, closest)
+
+
+def measure_rest(meta: dict, art_dir: Path, frames: int = 60) -> Clearance:
+    """A still, level skull: the cloth settles and hangs under gravity."""
+    return measure_track(meta, art_dir, [0.0] * frames, [0.0] * frames)

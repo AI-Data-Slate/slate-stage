@@ -314,7 +314,10 @@ def main():
         scene, setup0, repo_root, create_placeholder_card,
         allow_placeholder_rigs=args.allow_placeholder_rigs,
     )
-    key_gain, rim_gain = staging.parse_host_light_gain(args.host_light_gain)
+    if args.host_light_gain is None:
+        key_gain, rim_gain = staging.default_host_light_gain(setup0.set_ref if setup0 else None)
+    else:
+        key_gain, rim_gain = staging.parse_host_light_gain(args.host_light_gain)
     staging.check_host_light_volume(args.host_light_volume)
     staging.add_host_lights(scene, actor_objects, setup0, None, key_gain, rim_gain,
                             args.host_light_volume)  # fmt: skip

@@ -12,11 +12,36 @@ files:
     sha256: f552c1f6a770e4648fa3d4301b3a58cfd0185c9447233f8049304ba4f069964a
   - path: assets/skull_mk3/views.json
     sha256: ad3b5a87140edd9f09f3c927dfd27da81c6864cd85ba8971f21c4a2cafb2cb67
+  # Left-facing listening view MK3_WATCH (EP16 chapel-link v6): layers cut from the approved
+  # R045 painting (angles.json donor), hash-pinned from the chapel-v1 template. Listening
+  # only; the jaw never moves in this view (see slate_stage/rigs/nine_watch_layout.py).
+  - path: production/templates/chapel-v1/watch/angles.json
+    sha256: 9d2a7c465d8a155bda7c7600832b78f97291298e4d10283525f9d59de505558f
+  - path: production/templates/chapel-v1/watch/head.png
+    sha256: d8e661aa3fc2ac0e8eb837a080d6d288d76e053054bb3b6d560c108c5c2291d6
+    width: 856
+    height: 1047
+  - path: production/templates/chapel-v1/watch/far_claw.png
+    sha256: 702e9fcde06e7beecb3559b3900b6b4c90ae040172ab12b6d40493a947806f0b
+    width: 250
+    height: 317
+  - path: production/templates/chapel-v1/watch/near_claw.png
+    sha256: 21eaa5818e5c86beeb0120dd159b0840a71f5d63f0ca86bda827fa38b787bd72
+    width: 223
+    height: 332
+  - path: production/templates/chapel-v1/watch/paper.png
+    sha256: d9b7ae108f5a292ab4c02af2b3d132812f7eb2436d3183e92bb6c47a8850c678
+    width: 247
+    height: 999
 variants:
   r045:
     png: assets/skull_mk3/R045.png
     rig_json: assets/skull_mk3/rig_R045.json
     origin_pct: [46.0, 28.97]  # points.feet (nine.py)
+  watch:
+    png: production/templates/chapel-v1/watch/head.png
+    rig_json: production/templates/chapel-v1/watch/angles.json
+    origin_pct: [46.0, 28.97]  # same anchor as r045: angles.json origin == R045 feet
 # Polygons in rig-percent units. Optic from rig_R045.json points.optic +
 # emitters[0].sigma; cranium candle hand-placed over the top hatch in R045.png.
 # Never mirror: only the R045 view exists and the optic would change eyes.

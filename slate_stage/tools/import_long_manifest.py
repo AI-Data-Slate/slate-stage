@@ -210,14 +210,20 @@ def _glass_binding(
 
 
 def _setup_target(
-    w: dict, cam: str, view_screen_set: str | None, all_cameras: bool = False
+    w: dict,
+    cam: str,
+    view_screen_set: str | None,
+    all_cameras: bool = False,
+    listeners: bool = False,
 ) -> tuple[str, str]:
     """``(set_ref, screen_preset)`` of one window; default reliquary, fails closed otherwise."""
     wid = w.get("window_id")
     set_ref = w.get("set_ref")
     feed_with_glass = cam == "cog_feed" and bool(w.get("glass_spec"))
     host_cam = cam in HOST_CAMERAS and w.get("screen_preset") is None
-    if set_ref is None and view_screen_set and all_cameras and host_cam:
+    if set_ref is None and view_screen_set and listeners and feed_with_glass:
+        set_ref = HOST_SCREEN_SET_REF  # chapel-link: guest on the 3D screen, both hosts listening
+    elif set_ref is None and view_screen_set and all_cameras and host_cam:
         set_ref = HOST_SCREEN_SET_REF  # hosts stay on stage: reliquary diorama + 3D screen
     elif set_ref is None and view_screen_set and (all_cameras or feed_with_glass):
         set_ref = view_screen_set
@@ -258,6 +264,7 @@ def build_scene_model(
     allow_placeholder_glass: bool = False,
     view_screen_set: str | None = None,
     view_screen_all_cameras: bool = False,
+    view_screen_listeners: bool = False,
 ) -> Scene:
     """Map one scene of a validated manifest to a ``Scene`` (deterministic ``Setup.id``s).
 
@@ -283,7 +290,9 @@ def build_scene_model(
         if cam not in reliquary_math.BOXES:
             _fail(f"{w['window_id']}: unknown camera {cam!r}")
         h = (w.get("glass_spec") or {}).get("spec_sha256")
-        set_ref, preset = _setup_target(w, cam, view_screen_set, view_screen_all_cameras)
+        set_ref, preset = _setup_target(
+            w, cam, view_screen_set, view_screen_all_cameras, view_screen_listeners
+        )
         key = (cam, h, set_ref, preset)
         if key in key_to_id:
             continue
@@ -293,9 +302,14 @@ def build_scene_model(
         ref, sha = _glass_binding(h, repo_root, glass_dir, allow_placeholder_glass)
         if set_ref in HOST_SET_REFS:
             cf = reliquary_math.camera_for(cam)
-            cast = {
-                a: ActorPlacement(**mk) for a, mk in reliquary_math.cast_marks_for(cam).items()
-            }
+            # Chapel-link (EP16 #49/v6): on the host-capable 3D screen set, cog_feed keeps both
+            # live listeners (Nine's left-facing watch view above Ferrum) instead of ``{}``.
+            marks = (
+                reliquary_math.host_cast_marks_for(cam)
+                if set_ref == HOST_SCREEN_SET_REF
+                else reliquary_math.cast_marks_for(cam)
+            )
+            cast = {a: ActorPlacement(**mk) for a, mk in marks.items()}
             shift = tuple(cf["shift"])
         else:
             cf = msm.camera_for(preset)
@@ -318,7 +332,9 @@ def build_scene_model(
     for idx, w in enumerate(cand):
         f0, f1 = w["start_frame"] - origin, w["end_frame"] - origin
         h = (w.get("glass_spec") or {}).get("spec_sha256")
-        tgt = _setup_target(w, w["camera"], view_screen_set, view_screen_all_cameras)
+        tgt = _setup_target(
+            w, w["camera"], view_screen_set, view_screen_all_cameras, view_screen_listeners
+        )
         sid = key_to_id[(w["camera"], h, *tgt)]
         gap_before = (idx == 0 and f0 > 0) or (idx > 0 and f0 > prev_f1)
         setup_before = first if gap_before or prev_id is None else prev_id
@@ -469,11 +485,13 @@ def import_scene(
     allow_placeholder_glass: bool = False,
     view_screen_set: str | None = None,
     view_screen_all_cameras: bool = False,
+    view_screen_listeners: bool = False,
 ) -> SceneArtifacts:
     scene = build_scene_model(
         manifest, scene_id, repo_root=repo_root, glass_dir=glass_dir,
         allow_placeholder_glass=allow_placeholder_glass, view_screen_set=view_screen_set,
         view_screen_all_cameras=view_screen_all_cameras,
+        view_screen_listeners=view_screen_listeners,
     )  # fmt: skip
     cues = build_cues(manifest, scene_id, scene, cues_source)
     errs = validate_cues(cues)
@@ -510,6 +528,11 @@ def main(argv: list[str] | None = None) -> int:
         "--view-screen-all-cameras", action="store_true",
         help="with --view-screen-set: route every window (wide/close/gap too), no flat TV bezel",
     )  # fmt: skip
+    ap.add_argument(
+        "--view-screen-listeners", action="store_true",
+        help="with --view-screen-set: cog_feed guest windows go to the host-capable 3D screen "
+        "set with both listeners (Ferrum + Nine above him) instead of a hostless screen",
+    )  # fmt: skip
     a = ap.parse_args(argv)
     try:
         manifest = json.loads(a.manifest.read_text(encoding="utf-8"))
@@ -519,6 +542,7 @@ def main(argv: list[str] | None = None) -> int:
             allow_placeholder_glass=a.allow_placeholder_glass,
             view_screen_set=a.view_screen_set,
             view_screen_all_cameras=a.view_screen_all_cameras,
+            view_screen_listeners=a.view_screen_listeners,
         )  # fmt: skip
         out_perf = a.out_perf or a.out_cues.parent / "performance.json"
         for p in (a.out_scene, a.out_cues, out_perf):

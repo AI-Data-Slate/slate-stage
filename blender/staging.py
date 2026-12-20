@@ -71,6 +71,16 @@ def build_stage_actors(
     return out
 
 
+# Review #49: ~20 % of EP16 host frames were underlit on the 3D-screen chapel. That set lights
+# its hosts at (key, rim) x gain by default; an explicit --host-light-gain still wins, and the
+# module defaults above (and every other set) are unchanged.
+SET_DEFAULT_HOST_GAIN: dict[str, tuple[float, float]] = {"reliquary_mechanicus_v1": (4.6, 4.2)}
+
+
+def default_host_light_gain(set_ref: str | None) -> tuple[float, float]:
+    return SET_DEFAULT_HOST_GAIN.get(set_ref or "", (1.0, 1.0))
+
+
 def parse_host_light_gain(text: str | None) -> tuple[float, float]:
     """``"KEY,RIM"`` -> ``(key_gain, rim_gain)``; ``None`` -> ``(1.0, 1.0)``."""
     if text is None:
@@ -152,9 +162,7 @@ def add_host_lights(
     volume_factor: float = 1.0,
 ) -> None:
     if not HAS_BPY or not hasattr(bpy.types, "ObjectLightLinking"):
-        print(
-            "[staging] ObjectLightLinking unavailable; skipping host lights (set plate parity)"
-        )
+        print("[staging] ObjectLightLinking unavailable; skipping host lights (set plate parity)")
         return
     from slate_stage.rigs.manifest import load_manifest
     from slate_stage.rigs.paths import manifest_path
