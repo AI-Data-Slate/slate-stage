@@ -12,8 +12,9 @@ the v7 ``clearance7`` gate uses), the skull roll / lift / side shift are read st
 sheet is pinned to the carrier (``scroll_motion.load``, the ``Parchment.__init__`` rebake checks).
 
 Exit 0 only if no frame overlaps a pincer, the smallest claw gap is >= 12 px (v7 LINK), every top
-row pin is fully opaque and the sheet always underlaps the skull; exit 1 on a gate failure and
-exit 2 if the bake or the staged binding is rejected.
+row pin is fully opaque, the sheet always underlaps the skull and no old painted paper is ever
+composited visible (covered by none of the opaque cloth, the opaque head and the matte); exit 1
+on a gate failure and exit 2 if the bake or the staged binding is rejected.
 """
 
 from __future__ import annotations
@@ -82,6 +83,7 @@ def run(args: argparse.Namespace) -> dict:
             "min_gap_px": MIN_GAP_PX,
             "pin_alpha_min": PIN_ALPHA_GATE,
             "min_underlap_px": 1,
+            "old_paper_visible_max_px": 0,
         },
     }
     if result.min_gap_px >= args.gap_limit:
@@ -96,6 +98,7 @@ def run(args: argparse.Namespace) -> dict:
         and result.min_gap_px >= MIN_GAP_PX
         and result.pin_alpha_min > PIN_ALPHA_GATE
         and result.min_underlap_px > 0
+        and result.old_paper_visible_max_px == 0
     )
     return report
 

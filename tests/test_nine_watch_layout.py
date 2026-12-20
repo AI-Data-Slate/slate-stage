@@ -319,6 +319,52 @@ def test_clearance_rig_loads_the_matte_and_measures_the_old_paper_under_the_clot
         clr.Rig(meta, tmp_path)
 
 
+def test_visible_old_paper_needs_cloth_head_or_matte_to_cover_every_px():
+    from PIL import Image, ImageDraw
+
+    from slate_stage.rigs import nine_watch_clearance as clr
+
+    def box(*xy):
+        m = Image.new("L", (100, 100), 0)
+        ImageDraw.Draw(m).rectangle(xy, fill=255)
+        return m
+
+    receipt = box(10, 10, 49, 49)  # 40 x 40 old paper
+    none = Image.new("L", (100, 100), 0)
+    # fully under the cloth: nothing exposed
+    assert clr.visible_old_paper(receipt, none, box(0, 0, 99, 99), none) == (0, 0)
+    # shrunk sheet: 10 px of paper pokes out; only the matte keeps it from showing
+    assert clr.visible_old_paper(receipt, none, box(0, 0, 99, 39), none) == (400, 400)
+    assert clr.visible_old_paper(receipt, receipt, box(0, 0, 99, 39), none) == (400, 0)
+    # the opaque head can cover it too; moved away it no longer does
+    assert clr.visible_old_paper(receipt, none, none, box(0, 0, 99, 99)) == (0, 0)
+    assert clr.visible_old_paper(receipt, none, none, box(60, 60, 99, 99)) == (1600, 1600)
+
+
+def test_clearance_gate_fails_when_the_matte_does_not_hide_the_exposed_old_paper(
+    tmp_path, monkeypatch
+):
+    from PIL import Image
+
+    from slate_stage.rigs import nine_watch_clearance as clr
+
+    meta = _fixture_art(tmp_path, (800, 901))
+    ok = clr.measure_rest(meta, tmp_path, frames=10)
+    assert ok.old_paper_visible_max_px == 0 and ok.old_paper_exposed_max_px == 0  # cloth covers it
+    # old paper the whole width of the receipt box is wider than the cloth: only the matte hides it
+    _matte_art(tmp_path, strip=(274, 900, 525, 1900))
+    ok = clr.measure_rest(meta, tmp_path, frames=10)
+    assert ok.old_paper_exposed_max_px > 0
+    assert ok.old_paper_visible_max_px == 0 and ok.old_paper_visible_frames == 0
+    # a matte that clears nothing leaves exactly the exposed old paper composited visible
+    monkeypatch.setattr(
+        clr.Rig, "place_cleared", lambda self, m: Image.new("L", self.size, 0), raising=True
+    )
+    bad = clr.measure_rest(meta, tmp_path, frames=10)
+    assert bad.old_paper_visible_max_px == bad.old_paper_exposed_max_px > 0
+    assert bad.old_paper_visible_frames == 10
+
+
 def test_clearance_gate_passes_when_the_claws_are_clear(tmp_path):
     from slate_stage.rigs import nine_watch_clearance as clr
 

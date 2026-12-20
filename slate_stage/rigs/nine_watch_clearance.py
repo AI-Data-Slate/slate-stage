@@ -70,6 +70,7 @@ class MatteCoverage:
     receipt_outside_box_px: int
     matte_extra_px: int  # matte ink that is not R045 ink (must be 0)
     receipt: Image.Image  # that old paper as a mask in the R045 frame
+    cleared: Image.Image | None = None  # the part of it the matte really clears (inside the box)
 
     def as_dict(self) -> dict:
         return {
@@ -101,7 +102,9 @@ def matte_coverage(r045: Image.Image, body: Image.Image) -> MatteCoverage:
     box = (x0, wl.RECEIPT_BOX_Y0, x1, painted.size[1])
     inside = receipt.crop(box).histogram()[255]
     total = receipt.histogram()[255]
-    result = MatteCoverage(total, total - inside, extra.histogram()[255], receipt)
+    cleared = Image.new("L", receipt.size, 0)
+    cleared.paste(receipt.crop(box), box[:2])
+    result = MatteCoverage(total, total - inside, extra.histogram()[255], receipt, cleared)
     if result.receipt_px == 0:
         raise ValueError("IX backing matte removes no painted receipt: old paper would show")
     if result.receipt_outside_box_px or result.matte_extra_px:
@@ -123,6 +126,12 @@ class Clearance:
     closest_frame: int
     receipt_px: int = 0  # old painted paper the backing matte removes (R045 frame)
     receipt_under_cloth_max_px: int = 0  # most of it the cloth ever lies over (matte hides it)
+    # Composited visibility, per frame, of the old painted paper (R045 ink the matte does not keep):
+    # ``exposed`` = covered by neither the opaque cloth nor the opaque head (only the matte hides
+    # it); ``visible`` = exposed AND not cleared by the matte either. Gate: visible == 0.
+    old_paper_exposed_max_px: int = 0
+    old_paper_visible_max_px: int = 0
+    old_paper_visible_frames: int = 0
 
     @property
     def overlap_px(self) -> int:  # alias kept for callers of the earlier single-pose API
@@ -138,6 +147,9 @@ class Clearance:
             "closest_frame": self.closest_frame,
             "receipt_px": self.receipt_px,
             "receipt_under_cloth_max_px": self.receipt_under_cloth_max_px,
+            "old_paper_exposed_max_px": self.old_paper_exposed_max_px,
+            "old_paper_visible_max_px": self.old_paper_visible_max_px,
+            "old_paper_visible_frames": self.old_paper_visible_frames,
         }
 
 
@@ -189,6 +201,18 @@ class Rig:
         full = _mul(_shift(-self.off[0], -self.off[1]), _mul(matrix, _shift(*wl.MATTE_XY)))
         inv = _inverse_rigid(full)
         return self.receipt.transform(
+            self.size,
+            Image.Transform.AFFINE,
+            (inv[0][0], inv[0][1], inv[0][2], inv[1][0], inv[1][1], inv[1][2]),
+            Image.Resampling.NEAREST,
+        )
+
+    def place_cleared(self, matrix) -> Image.Image:
+        """The part of the old paper the matte clears (inside the receipt box), same placement."""
+        assert self.matte.cleared is not None
+        full = _mul(_shift(-self.off[0], -self.off[1]), _mul(matrix, _shift(*wl.MATTE_XY)))
+        inv = _inverse_rigid(full)
+        return self.matte.cleared.transform(
             self.size,
             Image.Transform.AFFINE,
             (inv[0][0], inv[0][1], inv[0][2], inv[1][0], inv[1][1], inv[1][2]),
@@ -264,6 +288,20 @@ def _count(mask: Image.Image) -> int:
     return 0 if box is None else sum(mask.crop(box).histogram()[1:])
 
 
+def visible_old_paper(
+    receipt: Image.Image, cleared: Image.Image, sheet: Image.Image, head: Image.Image
+) -> tuple[int, int]:
+    """(exposed, visible) px of the old painted paper in one composited frame.
+
+    All masks share one canvas. ``exposed`` is old paper neither the opaque cloth nor the opaque
+    head covers (only the matte hides it); ``visible`` is what is left once the matte's cleared
+    region is removed too, i.e. old paper that would really show next to the new cloth.
+    """
+    exposed = ImageChops.subtract(ImageChops.subtract(receipt, sheet), head)
+    visible = ImageChops.subtract(exposed, cleared)
+    return _count(exposed), _count(visible)
+
+
 def measure_track(
     meta: dict,
     art_dir: Path,
@@ -298,6 +336,7 @@ def measure_track(
     min_gap, closest = 1e9, 0
     overlaps = 0
     pin_min, underlap_min, receipt_max = 255, 10**9, 0
+    exposed_max = visible_max = visible_frames = 0
     for t, (points, d) in enumerate(zip(surface, drive, strict=True)):
         pin = rig.pin_at(tilt[t], hover_px[t], side[t])
         xy = ns.project(points, pin, d[:3])
@@ -322,9 +361,14 @@ def measure_track(
             pin_min = min(pin_min, int(opacity.getpixel((x, y))) if inside else 0)  # type: ignore[arg-type]
         underlap_min = min(underlap_min, _count(ImageChops.multiply(sheet, head)))
         # Old painted paper the cloth lies over this frame: the backing matte removes all of it.
-        receipt_max = max(
-            receipt_max, _count(ImageChops.multiply(sheet, rig.place_receipt(head_m)))
-        )
+        placed = rig.place_receipt(head_m)
+        receipt_max = max(receipt_max, _count(ImageChops.multiply(sheet, placed)))
+        # Composited visibility: old paper no opaque cloth / head covers and the matte does not
+        # clear. Independent of the matte's own receipt mask; it must be 0 on every frame.
+        exposed, visible = visible_old_paper(placed, rig.place_cleared(head_m), sheet, head)
+        exposed_max = max(exposed_max, exposed)
+        visible_max = max(visible_max, visible)
+        visible_frames += visible > 0
         if progress and t % 250 == 0:
             progress(t, len(drive))
     return Clearance(
@@ -336,6 +380,9 @@ def measure_track(
         closest,
         rig.matte.receipt_px,
         receipt_max,
+        exposed_max,
+        visible_max,
+        visible_frames,
     )
 
 
