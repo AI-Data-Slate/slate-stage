@@ -22,6 +22,11 @@ setups:
     camera_shift: [0.666667, 0.322917]
     camera_fstop: 0.0
     framing: closeup
+    cast_marks:
+      nine:
+        position: [0.795, 0.0, 1.845]
+        scale: 0.547801
+        rig_variant: r045
 
 beats:
   - id: nine_hold

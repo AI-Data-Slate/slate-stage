@@ -22,6 +22,11 @@ setups:
     camera_shift: [-0.091667, 0.043750]
     camera_fstop: 0.0
     framing: medium
+    cast_marks:
+      ferrum:
+        position: [1.159793, 0.0, -0.43062]
+        scale: 0.818182
+        rig_variant: nostaff
 
 beats:
   - id: ferrum_hold

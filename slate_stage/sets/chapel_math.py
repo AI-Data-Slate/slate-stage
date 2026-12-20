@@ -1,0 +1,203 @@
+"""Chapel light + atmosphere numbers: card lift, candle banks, incense burner, plume, embers.
+
+Pure Python (stdlib, no bpy): ``blender/sets/chapel.py`` and ``reliquary.py`` only place what
+this module computes, so every host builds the same chapel. Positions are wide-frame px
+(1920x1080) unless stated; world points go through ``reliquary_math.frame_to_world``.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+
+from slate_stage.sets.reliquary_math import FRAME_H, FRAME_W, STATION_Z, _px_to_m, frame_to_world
+
+# --- base / fill lift ---------------------------------------------------------------------
+# Painted layer cards are Emission (1.0) + Diffuse; the lift scales the card emission so the walls,
+# housing and floor read on a phone. The back wall gets the most, the foreground silhouette the
+# least, so the frame keeps depth instead of going flat.
+LIFTED_SETS = ("reliquary_v1",)  # the mechanicus, portrait and primus plates stay as painted
+LAYER_LIFT: dict[str, float] = {"wall": 1.5, "housing": 1.3, "candles": 1.12, "foreground": 1.18}
+
+
+def layer_lift(set_ref: str | None, layer: str) -> float:
+    """Emission multiplier of a layer card; 1.0 for sets that keep the plate as painted."""
+    return LAYER_LIFT.get(layer, 1.0) if set_ref in LIFTED_SETS else 1.0
+
+
+# --- cogitator glass emission floor -------------------------------------------------------
+# Linear RGB the glass texture is lightened against (before the glass emission strength of 2.35), so
+# a dark texel or the sliver at the edge of ``cog_gap`` still glows a dim phosphor green without a
+# flat green plane over the screen detail: about 0.04 at the green peak.
+GLASS_FLOOR_RGB = (0.0015, 0.013, 0.004)
+
+# --- host key/rim lift (applied by the chapel hook to the default host lights only) ---------
+# actor id -> (key gain, rim gain, light volume-scatter factor); ferrum reads dark in the chapel
+# (measured Y=0.07 -> 0.20 at 24/6 and 0.03), nine gets a more restrained warm lift.
+HOST_LIGHT_BOOST: dict[str, tuple[float, float, float]] = {
+    "ferrum": (24.0, 6.0, 0.03),
+    "nine": (6.0, 3.0, 0.08),
+}
+
+# --- candle banks -------------------------------------------------------------------------
+BANK_INDEX_BASE = 2000  # flicker index base: apart from the plate lights (0..) and flames (1000..)
+BANK_DEPTH_Y = -0.47  # just in front of the ``foreground`` card (-0.4) so no body is hidden
+# name, centre x px, base y px (feet on / below the bottom frame edge), count, spread px, tallest px
+_BANKS = (
+    ("left_ledge", 130.0, 1088.0, 6, 250.0, 118.0),
+    ("centre_shelf", 770.0, 1090.0, 5, 230.0, 86.0),
+    ("housing_right", 1180.0, 1088.0, 4, 140.0, 80.0),
+    ("niche_sill", 1565.0, 1090.0, 6, 280.0, 100.0),
+    ("right_ledge", 1795.0, 1088.0, 4, 150.0, 108.0),
+)
+
+
+def candle_banks() -> list[dict]:
+    """Painterly banks on the ledges: a tallest candle near the middle, the rest falling away.
+
+    ``[{name, light_px: (x, y), candles: [{index, x_px, base_px, height_px, radius_px}]}]``;
+    deterministic (seeded per bank), heights all distinct.
+    """
+    banks, index = [], BANK_INDEX_BASE
+    for b, (name, cx, base, n, spread, tallest) in enumerate(_BANKS):
+        rng = random.Random(7000 + b)
+        peak = n // 2
+        candles = []
+        for i in range(n):
+            frac = (i + 0.5) / n - 0.5
+            x = cx + spread * frac + rng.uniform(-0.05, 0.05) * spread
+            h = tallest * (1.0 - 0.2 * abs(i - peak)) * rng.uniform(0.9, 1.0)
+            candles.append(
+                {
+                    "index": index,
+                    "x_px": round(x, 1),
+                    "base_px": round(base + rng.uniform(-6.0, 6.0), 1),
+                    "height_px": round(h, 1),
+                    "radius_px": round(rng.uniform(8.0, 12.0), 1),
+                }
+            )
+            index += 1
+        tallest_c = candles[peak]
+        banks.append(
+            {
+                "name": name,
+                "light_px": (cx, tallest_c["base_px"] - tallest_c["height_px"]),
+                "candles": candles,
+            }
+        )
+    return banks
+
+
+# --- incense burner and plume -------------------------------------------------------------
+BURNER_PX = (500.0, 1050.0)  # foot of the burner in the wide frame: left of the screen
+BURNER_Y = -0.5  # in front of the foreground card (-0.4) so the robe cannot mask it
+# brass lathe profile (radius, height) m: foot, stem, flared bowl, lip, inner bowl, coal bed
+_BURNER_PROFILE = (
+    (0.055, 0.0), (0.055, 0.010), (0.022, 0.018), (0.013, 0.026), (0.013, 0.075),
+    (0.040, 0.090), (0.085, 0.126), (0.088, 0.130), (0.074, 0.130), (0.045, 0.105), (0.0, 0.100),
+)  # fmt: skip
+PLUME_SEGMENTS = 14
+PLUME_HEIGHT_M = 0.55  # short: the top stays below the glass (py > 790) in the wide frame
+PLUME_SWAY_M = 0.07
+PLUME_RISE_MPS = 0.09
+PLUME_WIDTH_M = 0.5  # card width; wisps are narrower (``plume_half_width_m``)
+PLUME_Y = BURNER_Y - 0.02
+
+
+def burner_profile() -> list[tuple[float, float]]:
+    return list(_BURNER_PROFILE)
+
+
+def burner_foot_world() -> tuple[float, float, float]:
+    """World point of the burner foot (on the ledge line)."""
+    return frame_to_world(BURNER_PX[0], BURNER_PX[1], BURNER_Y)
+
+
+def burner_world() -> tuple[float, float, float]:
+    """World point of the lip of the ember bowl: the plume starts here."""
+    x, y, z = burner_foot_world()
+    return x, y, z + max(h for _, h in _BURNER_PROFILE)
+
+
+def plume_half_width_m(s: float) -> float:
+    """Half width (m) of the smoke wisp at height fraction ``s``; mirrored in the shader."""
+    return 0.03 + 0.09 * s
+
+
+def plume_card_px() -> tuple[float, float, float, float]:
+    """Wide-frame px rect ``(x0, y0, x1, y1)`` of the plume card (width included)."""
+    bx, _, bz = burner_world()
+    s = _px_to_m(PLUME_Y)
+    cx = FRAME_W / 2 + bx / s
+    half = PLUME_WIDTH_M / 2 / s
+    y1 = FRAME_H / 2 - (bz - STATION_Z) / s
+    y0 = FRAME_H / 2 - (bz + PLUME_HEIGHT_M - STATION_Z) / s
+    return (cx - half, y0, cx + half, y1)
+
+
+def plume_centerline(t: float) -> list[tuple[float, float, float]]:
+    """Winding centreline ``[(x, y, z)]`` of the smoke column at scene time ``t``.
+
+    Anchored at the bowl (no offset at the bottom); the lateral offset is a travelling wave that
+    grows with height and drifts up the column with ``PLUME_RISE_MPS``, so it visibly winds.
+    """
+    bx, _, bz = burner_world()
+    out = []
+    for k in range(PLUME_SEGMENTS + 1):
+        s = k / PLUME_SEGMENTS
+        phase = 2 * math.pi * (1.4 * s - PLUME_RISE_MPS * t / PLUME_HEIGHT_M * 1.4)
+        sway = PLUME_SWAY_M * s
+        x = bx + sway * math.sin(phase) + 0.35 * sway * math.sin(2.3 * phase + 1.1)
+        out.append((x, PLUME_Y, bz + s * PLUME_HEIGHT_M))
+    return out
+
+
+# --- embers -------------------------------------------------------------------------------
+EMBER_MOTE_COUNT = 12
+EMBER_MOTE_SWAY_M = 0.04
+EMBER_MOTE_MAX_SPAN_M = 0.45
+
+
+def ember_sources() -> list[tuple[float, float, float]]:
+    """Burner bowl first, then the tallest candle of every bank."""
+    sources = [burner_world()]
+    for bank in candle_banks():
+        px, py = bank["light_px"]
+        sources.append(frame_to_world(px, py, BANK_DEPTH_Y))
+    return sources
+
+
+def ember_mote_params(seed: int = 0) -> list[dict]:
+    """Per mote: source point, loop period (s), rise span (m), phase offset (s), sway phase."""
+    rng = random.Random(seed + 4242)
+    sources = ember_sources()
+    out = []
+    for i in range(EMBER_MOTE_COUNT):
+        # the burner feeds every third mote, the candle banks the rest
+        source = sources[0] if i % 3 == 0 else sources[1 + (i % (len(sources) - 1))]
+        period = rng.uniform(4.0, 7.0)
+        span = min(rng.uniform(0.04, 0.08) * period, EMBER_MOTE_MAX_SPAN_M)
+        out.append(
+            {
+                "source": source,
+                "dx": rng.uniform(-0.08, 0.08),
+                "period_s": period,
+                "span_m": span,
+                "offset_s": rng.uniform(0.0, period),
+                "sway_phase": rng.uniform(0.0, 2 * math.pi),
+            }
+        )
+    return out
+
+
+def ember_mote_state(i: int, t: float) -> tuple[float, float, float, float]:
+    """``(x, y, z, scale)`` of mote ``i`` at scene time ``t`` (incl. ``start_s``).
+
+    A deterministic periodic orbit: each cycle rises ``span_m`` from the source and is scaled
+    ``0 -> 1 -> 0`` so the wrap is invisible; it never drifts away however long the render.
+    """
+    p = ember_mote_params()[i]
+    sx, sy, sz = p["source"]
+    phase = ((t + p["offset_s"]) % p["period_s"]) / p["period_s"]
+    sway = EMBER_MOTE_SWAY_M * math.sin(2 * math.pi * t / p["period_s"] + p["sway_phase"])
+    return (sx + p["dx"] + sway, sy, sz + p["span_m"] * phase, math.sin(math.pi * phase) ** 0.5)

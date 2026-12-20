@@ -26,10 +26,14 @@ except ImportError:  # pragma: no cover - exercised only outside Blender
 STILL = Path("assets") / "sets" / "reliquary_v1" / "glass" / "pict-display.png"
 PRIMUS_STILL = Path("assets") / "sets" / "primus_math_v1" / "glass" / "standby.png"
 GLASS_STRENGTH = 3.0  # CRT glass is a light source: the still alone gives mean luma 25 (< 40)
+# The floored (reliquary_v1) glass reads too neon in the wide frame at 3.0 (.297 vs .178 reference).
+GLASS_STRENGTH_FLOOR = 2.35
 _SEQ_RE = re.compile(r"_\d{4}\.png$", re.IGNORECASE)
 
 
-def _material(png: Path):
+def _material(png: Path, floor: bool = False):
+    """Emissive glass; ``floor`` lightens the texture against a faint green so no glass texel,
+    not even the sliver at the edge of ``cog_gap``, falls to black."""
     mat = bpy.data.materials.new("Set_glass_mat")
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -39,9 +43,23 @@ def _material(png: Path):
     texture.image.colorspace_settings.name = "sRGB"
     texture.interpolation = "Linear"
     emission = nodes.new("ShaderNodeEmission")
-    emission.inputs["Strength"].default_value = GLASS_STRENGTH
+    emission.inputs["Strength"].default_value = GLASS_STRENGTH_FLOOR if floor else GLASS_STRENGTH
     out = nodes.new("ShaderNodeOutputMaterial")
-    links.new(texture.outputs["Color"], emission.inputs["Color"])
+    if floor:
+        from slate_stage.sets.chapel_math import GLASS_FLOOR_RGB
+
+        lighten = nodes.new("ShaderNodeMix")
+        lighten.data_type = "RGBA"
+        lighten.blend_type = "LIGHTEN"
+        lighten.clamp_result = False
+        sockets = {s.identifier: s for s in lighten.inputs}
+        sockets["Factor_Float"].default_value = 1.0
+        sockets["B_Color"].default_value = (*GLASS_FLOOR_RGB, 1.0)
+        links.new(texture.outputs["Color"], sockets["A_Color"])
+        results = {s.identifier: s for s in lighten.outputs}
+        links.new(results["Result_Color"], emission.inputs["Color"])
+    else:
+        links.new(texture.outputs["Color"], emission.inputs["Color"])
     links.new(emission.outputs["Emission"], out.inputs["Surface"])
     return mat
 
@@ -267,7 +285,7 @@ def build(ctx: dict) -> None:
             else glass_rect_world()
         ),
     )
-    obj.data.materials.append(_material(png))
+    obj.data.materials.append(_material(png, floor=ctx.get("set_ref") == "reliquary_v1"))
     obj.parent = ctx["root"]
     obj.visible_shadow = False
     obj["slate_set_layer"] = "glass"

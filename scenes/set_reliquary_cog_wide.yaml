@@ -27,6 +27,15 @@ setups:
     camera_shift: [0.000000, 0.000000]
     camera_fstop: 0.0
     framing: wide
+    cast_marks:
+      nine:
+        position: [0.684, 0.0, 1.722]
+        scale: 0.663127
+        rig_variant: r045
+      ferrum:
+        position: [1.734096, 0.0, -1.34538]
+        scale: 1.909091
+        rig_variant: staff
 
 beats:
   - id: nine_hold
