@@ -31,7 +31,7 @@ from . import nine_watch_layout as wl
 
 INK = 88  # alpha counted as painted ink / hardware (matches the v7 clearance gate)
 GAP_LIMIT = 40
-PIN_AGREEMENT_PX = 0.05  # skull channels vs baked carrier pin (paint px)
+ROLL_AGREEMENT_DEG = 1e-3  # skull tilt vs baked carrier roll (deg), after the convention offset
 PAD = 320  # paint px around the union of all layers at rest (tilt + cloth sway)
 
 
@@ -303,6 +303,25 @@ def visible_old_paper(
     return _count(exposed), _count(visible)
 
 
+def check_roll_agreement(
+    tilt: Sequence[float], drive: Sequence[Sequence[float]], *, roll_offset_deg: float = 0.0
+) -> None:
+    """Fail closed unless the skull tilt matches the baked carrier roll under its convention.
+
+    The roll is an observable the channel inversion cannot fake (a pin-position check against
+    the same inversion is circular). ``roll_offset_deg`` is the roll the carrier holds on top of
+    the skull tilt: 0 for a ``scroll_sim`` scene bake (the rig adds the view roll itself),
+    ``VIEW_DEGREES`` for ``nine_scroll.carrier``. A wrong convention (e.g. +10.5 deg) fails.
+    """
+    for t, (tl, d) in enumerate(zip(tilt, drive, strict=True)):
+        off = math.degrees(d[3]) - tl
+        if abs(off - roll_offset_deg) > ROLL_AGREEMENT_DEG:
+            raise ValueError(
+                f"skull tilt disagrees with the baked carrier roll at frame {t}: "
+                f"roll - tilt = {off:.4f} deg, expected {roll_offset_deg:.4f} deg"
+            )
+
+
 def measure_track(
     meta: dict,
     art_dir: Path,
@@ -314,6 +333,7 @@ def measure_track(
     surface: Sequence[Sequence[tuple[float, float, float]]] | None = None,
     gap_limit: int = GAP_LIMIT,
     progress: Callable[[int, int], None] | None = None,
+    drive_roll_offset_deg: float = 0.0,
 ) -> Clearance:
     """Sweep every frame of a skull track through the cloth and the placed layers.
 
@@ -331,19 +351,7 @@ def measure_track(
     if drive is None:
         drive = ns.carrier(tilt, hover_px)
     elif len(drive) == len(tilt):
-        # A baked carrier must agree with the channels that place the head/claws: the pin the
-        # gate uses has to be the pin the scene's sheet hangs from (fail closed, never measure a
-        # phantom pose).
-        p0 = rig.pin_at(tilt[0], hover_px[0], side[0]) if len(drive) else (0.0, 0.0)
-        for t, d in enumerate(drive):
-            px, py = rig.pin_at(tilt[t], hover_px[t], side[t])
-            ex = p0[0] + 1000.0 * (d[0] - drive[0][0])
-            ey = p0[1] + 1000.0 * (d[1] - drive[0][1])
-            if max(abs(px - ex), abs(py - ey)) > PIN_AGREEMENT_PX:
-                raise ValueError(
-                    f"skull channels place the pin {max(abs(px - ex), abs(py - ey)):.2f} px "
-                    f"from the baked carrier at frame {t}"
-                )
+        check_roll_agreement(tilt, drive, roll_offset_deg=drive_roll_offset_deg)
     if surface is None:
         surface = ns.solve(drive)
     if len(drive) != len(surface) or len(drive) != len(tilt):

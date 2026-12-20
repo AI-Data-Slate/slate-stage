@@ -12,6 +12,7 @@ from array import array
 import pytest
 
 from slate_stage.rigs import nine_scroll as ns
+from slate_stage.rigs import nine_watch_clearance as clr
 from slate_stage.rigs import nine_watch_layout as wl
 from slate_stage.rigs import scroll_motion as sm
 
@@ -80,25 +81,83 @@ def _carrier_with_side(tilt, hover, side):
     ]
 
 
-def test_skull_channels_round_trip_the_carrier_with_lateral_and_no_clamp():
-    drive = _carrier_with_side(TILT, HOVER, SIDE)
+SCENE_SOCKET = (0.0, 0.185, -0.080)  # kit7/scroll_sim.py SOCKET
+
+
+def _scene_bake(roll_deg, centre):
+    """A ``scroll_sim.carrier``-shaped root: pure 0-centred roll, socket about ORIGIN.
+
+    ``centre`` is the anchor's displacement from frame 0 in 1,000-px units (+y down); the socket
+    is ``(cx - sy sin(roll), cy + sy cos(roll))`` exactly as ``kit7/scroll_sim.py`` L12-27.
+    """
+    sy = SCENE_SOCKET[1]
+    out = []
+    for deg, (cx, cy) in zip(roll_deg, centre, strict=True):
+        r = math.radians(deg)
+        out.append((cx - sy * math.sin(r), cy + sy * math.cos(r), SCENE_SOCKET[2], r))
+    return out
+
+
+SCENE_ROLL = [-0.993, -4.954, 3.949, 1.2, -2.5]  # kit7 range: roll near 0, no view roll
+SCENE_CENTRE = [(0.0, 0.0), (0.004, -0.006), (-0.02, 0.011), (0.03, 0.0), (0.0, -0.015)]
+
+
+def test_scene_bake_channels_have_no_view_degrees_offset():
+    drive = _scene_bake(SCENE_ROLL, SCENE_CENTRE)
     tilt, hover, lateral = sm.skull_channels(drive)
+    assert tilt == pytest.approx(SCENE_ROLL)  # never shifted by VIEW_DEGREES (-10.5)
+    assert min(tilt) == pytest.approx(-4.954) and max(tilt) == pytest.approx(3.949)
+    c0 = SCENE_CENTRE[0]
+    assert lateral == pytest.approx([1000.0 * (c[0] - c0[0]) for c in SCENE_CENTRE], abs=1e-6)
+    assert hover == pytest.approx([-1000.0 * (c[1] - c0[1]) for c in SCENE_CENTRE], abs=1e-6)
+
+
+def test_scene_bake_is_not_read_with_the_engine_convention():
+    drive = _scene_bake(SCENE_ROLL, SCENE_CENTRE)
+    engine_tilt, _h, _l = sm.skull_channels_engine(drive)
+    # the engine inverse subtracts VIEW_DEGREES (adds 10.5): the regression this guards against
+    assert engine_tilt == pytest.approx([r - wl.VIEW_DEGREES for r in SCENE_ROLL])
+    assert engine_tilt != pytest.approx(SCENE_ROLL)
+
+
+def test_roll_agreement_catches_a_view_degrees_offset():
+    drive = _scene_bake(SCENE_ROLL, SCENE_CENTRE)
+    tilt, _h, _l = sm.skull_channels(drive)
+    clr.check_roll_agreement(tilt, drive)  # a matching scene read passes
+    shifted = [t - wl.VIEW_DEGREES for t in tilt]  # the d228dc69 mistake (+10.5 deg)
+    with pytest.raises(ValueError, match="disagrees with the baked carrier roll"):
+        clr.check_roll_agreement(shifted, drive)
+    # an engine carrier legitimately carries VIEW_DEGREES on top of the tilt
+    clr.check_roll_agreement(shifted, drive, roll_offset_deg=wl.VIEW_DEGREES)
+
+
+def test_engine_carrier_roll_agreement_uses_the_view_offset():
+    drive = ns.carrier(TILT, HOVER)
+    tilt, _h, _l = sm.skull_channels_engine(drive)
+    clr.check_roll_agreement(tilt, drive, roll_offset_deg=wl.VIEW_DEGREES)
+    with pytest.raises(ValueError, match="disagrees"):
+        clr.check_roll_agreement(tilt, drive)
+
+
+def test_engine_channels_round_trip_the_carrier_with_lateral_and_no_clamp():
+    drive = _carrier_with_side(TILT, HOVER, SIDE)
+    tilt, hover, lateral = sm.skull_channels_engine(drive)
     assert tilt == pytest.approx(TILT)  # relative to the view roll, never added twice
     assert hover == pytest.approx(HOVER, abs=1e-6)
     assert lateral == pytest.approx(SIDE, abs=1e-6)
 
 
-def test_skull_channels_zero_hover_at_nonzero_roll_stays_zero():
+def test_engine_channels_zero_hover_at_nonzero_roll_stays_zero():
     drive = ns.carrier(TILT, [0.0] * len(TILT))
-    _tilt, hover, lateral = sm.skull_channels(drive)
+    _tilt, hover, lateral = sm.skull_channels_engine(drive)
     assert hover == pytest.approx([0.0] * len(TILT), abs=1e-6)
     assert lateral == pytest.approx([0.0] * len(TILT), abs=1e-6)
 
 
-def test_channels_pin_where_the_baked_carrier_pins():
+def test_engine_channels_pin_where_the_baked_carrier_pins():
     # what Rig.pin_at computes (socket_px + lateral) must equal the baked pin displacement
     drive = _carrier_with_side(TILT, HOVER, SIDE)
-    tilt, hover, lateral = sm.skull_channels(drive)
+    tilt, hover, lateral = sm.skull_channels_engine(drive)
     sx0, sy0 = ns.socket_px(tilt[0], hover[0])
     for t, d in enumerate(drive):
         x, y = ns.socket_px(tilt[t], hover[t])
