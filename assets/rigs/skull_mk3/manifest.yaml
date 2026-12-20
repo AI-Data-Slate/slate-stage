@@ -12,35 +12,46 @@ files:
     sha256: f552c1f6a770e4648fa3d4301b3a58cfd0185c9447233f8049304ba4f069964a
   - path: assets/skull_mk3/views.json
     sha256: ad3b5a87140edd9f09f3c927dfd27da81c6864cd85ba8971f21c4a2cafb2cb67
-  # Left-facing listening view MK3_WATCH (EP16 chapel-link v6): layers cut from the approved
-  # R045 painting (angles.json donor), hash-pinned from the chapel-v1 template. Listening
-  # only; the jaw never moves in this view (see slate_stage/rigs/nine_watch_layout.py).
-  - path: production/templates/chapel-v1/watch/angles.json
-    sha256: 9d2a7c465d8a155bda7c7600832b78f97291298e4d10283525f9d59de505558f
-  - path: production/templates/chapel-v1/watch/head.png
+  # Left-facing listening view MK3_WATCH (EP16 chapel-link, scroll-v7 binding): layers cut from the
+  # approved R045 painting (angles.json donor). Listening only; the jaw never moves in this view
+  # (see slate_stage/rigs/nine_watch_layout.py). The v7 files are private: they live in the scroll-v7
+  # kit next to the youtube-pilot checkout (``--source`` = ~/lab/youtube-pilot, so ``../artifacts``
+  # is ~/lab/artifacts) and are hash-pinned here, never copied into the repo. angles.json is the v7
+  # binding (27af626c...: ``parchment`` socket (0, 0.185, -0.08), mount cranial_base.midline_aft,
+  # ``backing`` = body.png matte); the v6 chapel-v1 file (9d2a7c46..., ``paper.hinge``, no
+  # ``parchment`` block) is refused by check_angles. station.json LINK.watch.binding names it.
+  - path: ../artifacts/slate-stage/ep16/chapel-link-r49/scroll-v7/kit7/station.json
+    sha256: bf3fbef708a4206a985e2fb2fcf9f90e7f0d2775b5d10e69d428cd28294adace
+  - path: ../artifacts/slate-stage/ep16/chapel-link-r49/scroll-v7/kit7/watch/angles.json
+    sha256: 27af626cceb66986179d93bcff0d6326e1ca9e349c5cc2f3c9c6a2942eaf751e
+  - path: ../artifacts/slate-stage/ep16/chapel-link-r49/scroll-v7/kit7/watch/head.png
     sha256: d8e661aa3fc2ac0e8eb837a080d6d288d76e053054bb3b6d560c108c5c2291d6
     width: 856
     height: 1047
-  - path: production/templates/chapel-v1/watch/far_claw.png
+  - path: ../artifacts/slate-stage/ep16/chapel-link-r49/scroll-v7/kit7/watch/far_claw.png
     sha256: 702e9fcde06e7beecb3559b3900b6b4c90ae040172ab12b6d40493a947806f0b
     width: 250
     height: 317
-  - path: production/templates/chapel-v1/watch/near_claw.png
+  - path: ../artifacts/slate-stage/ep16/chapel-link-r49/scroll-v7/kit7/watch/near_claw.png
     sha256: 21eaa5818e5c86beeb0120dd159b0840a71f5d63f0ca86bda827fa38b787bd72
     width: 223
     height: 332
-  - path: production/templates/chapel-v1/watch/paper.png
+  - path: ../artifacts/slate-stage/ep16/chapel-link-r49/scroll-v7/kit7/watch/paper.png
     sha256: d9b7ae108f5a292ab4c02af2b3d132812f7eb2436d3183e92bb6c47a8850c678
     width: 247
     height: 999
+  - path: ../artifacts/slate-stage/ep16/chapel-link-r49/scroll-v7/kit7/watch/body.png
+    sha256: 743399b53b715798f5fb002fd9d8c52daa3670b45e5331d4a7774ccc8392f062
+    width: 887
+    height: 1236
 variants:
   r045:
     png: assets/skull_mk3/R045.png
     rig_json: assets/skull_mk3/rig_R045.json
     origin_pct: [46.0, 28.97]  # points.feet (nine.py)
   watch:
-    png: production/templates/chapel-v1/watch/head.png
-    rig_json: production/templates/chapel-v1/watch/angles.json
+    png: ../artifacts/slate-stage/ep16/chapel-link-r49/scroll-v7/kit7/watch/head.png
+    rig_json: ../artifacts/slate-stage/ep16/chapel-link-r49/scroll-v7/kit7/watch/angles.json
     origin_pct: [46.0, 28.97]  # same anchor as r045: angles.json origin == R045 feet
 # Polygons in rig-percent units. Optic from rig_R045.json points.optic +
 # emitters[0].sigma; cranium candle hand-placed over the top hatch in R045.png.

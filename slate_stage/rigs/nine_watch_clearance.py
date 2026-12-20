@@ -119,22 +119,24 @@ class Rig:
             Image.Resampling.NEAREST,
         )
 
-    def root(self, tilt: float, hover_px: float):
-        """Everything on the skull rolls about the anchor with the tilt, then lifts."""
-        return _mul(_shift(0.0, -hover_px), _about(tilt, self.origin))
+    def root(self, tilt: float, hover_px: float, lateral_px: float = 0.0):
+        """Everything on the skull rolls about the anchor with the tilt, then moves (lift, side)."""
+        return _mul(_shift(lateral_px, -hover_px), _about(tilt, self.origin))
 
-    def head_matrix(self, tilt: float, hover_px: float):
-        return _mul(self.root(tilt, hover_px), self.view)
+    def head_matrix(self, tilt: float, hover_px: float, lateral_px: float = 0.0):
+        return _mul(self.root(tilt, hover_px, lateral_px), self.view)
 
-    def claw_matrix(self, name: str, tilt: float, lagged: float, hover_px: float):
+    def claw_matrix(
+        self, name: str, tilt: float, lagged: float, hover_px: float, lateral_px: float = 0.0
+    ):
         hinge = self.meta["layers"][name]["hinge"]
         settle = _about(wl.claw_settle(name, tilt, lagged), (float(hinge[0]), float(hinge[1])))
-        return _mul(self.root(tilt, hover_px), _mul(self.view, settle))
+        return _mul(self.root(tilt, hover_px, lateral_px), _mul(self.view, settle))
 
-    def pin_rest(self, tilt: float, hover_px: float) -> tuple[float, float]:
-        """Socket position in the paint frame for a skull pose (view roll, tilt, then lift)."""
+    def pin_at(self, tilt: float, hover_px: float, lateral_px: float = 0.0) -> tuple[float, float]:
+        """Socket position in the paint frame for a skull pose (view roll, tilt, then move)."""
         x, y = ns.socket_px(tilt, hover_px)
-        return (self.origin[0] + x, self.origin[1] + y)
+        return (self.origin[0] + x + lateral_px, self.origin[1] + y)
 
 
 def _sheet_mask(points: Sequence[tuple[float, float]], off: tuple[int, int], size):
@@ -192,33 +194,52 @@ def measure_track(
     tilt: Sequence[float],
     hover_px: Sequence[float],
     *,
+    lateral_px: Sequence[float] | None = None,
+    drive: Sequence[Sequence[float]] | None = None,
+    surface: Sequence[Sequence[tuple[float, float, float]]] | None = None,
+    gap_limit: int = GAP_LIMIT,
     progress: Callable[[int, int], None] | None = None,
 ) -> Clearance:
-    """Sweep every frame of a skull track through the real cloth and the placed layers."""
+    """Sweep every frame of a skull track through the cloth and the placed layers.
+
+    ``tilt`` / ``hover_px`` / ``lateral_px`` are the skull's roll (deg), lift (px, + up) and side
+    shift (px, + right) per frame. With no ``drive`` / ``surface`` the cloth is solved here from
+    a carrier built out of those channels (synthetic tracks, unit tests). A real scene passes its
+    own baked ``drive`` (``scroll_motion.npz`` ``root``) and solved ``surface`` (``points``) and
+    nothing is reconstructed: the skull channels only place the head, claws and pin.
+    ``min_gap_px`` is exact below ``gap_limit`` and equals it when every frame is farther away.
+    """
     rig = Rig(meta, art_dir)
-    drive = ns.carrier(tilt, hover_px)
-    surface = ns.solve(drive)
-    pin_ref = rig.pin_rest(tilt[0], hover_px[0])
+    side = list(lateral_px) if lateral_px is not None else [0.0] * len(tilt)
+    if not len(tilt) == len(hover_px) == len(side):
+        raise ValueError("skull channels differ in length")
+    if drive is None:
+        drive = ns.carrier(tilt, hover_px)
+    if surface is None:
+        surface = ns.solve(drive)
+    if len(drive) != len(surface) or len(drive) != len(tilt):
+        raise ValueError("carrier, surface and skull channels differ in length")
     min_gap, closest = 1e9, 0
     overlaps = 0
     pin_min, underlap_min = 255, 10**9
     for t, (points, d) in enumerate(zip(surface, drive, strict=True)):
-        pin = (pin_ref[0] + 1000.0 * d[0], pin_ref[1] + 1000.0 * d[1])
+        pin = rig.pin_at(tilt[t], hover_px[t], side[t])
         xy = ns.project(points, pin, d[:3])
         sheet = _sheet_mask(xy, rig.off, rig.size)
-        head = rig.place("head", rig.head_matrix(tilt[t], hover_px[t]))
+        head_m = rig.head_matrix(tilt[t], hover_px[t], side[t])
+        head = rig.place("head", head_m)
         frame_gap, touched = 1e9, False
         for name, lag in wl.CLAW_LAG.items():
             lagged = tilt[max(0, t - lag)]
-            claw = rig.place(name, rig.claw_matrix(name, tilt[t], lagged, hover_px[t]))
+            claw = rig.place(name, rig.claw_matrix(name, tilt[t], lagged, hover_px[t], side[t]))
             if _intersects(sheet, claw):
                 touched, frame_gap = True, 0.0
             else:
-                frame_gap = min(frame_gap, _gap(sheet, claw))
+                frame_gap = min(frame_gap, _gap(sheet, claw, gap_limit))
         overlaps += touched
         if frame_gap < min_gap:
             min_gap, closest = frame_gap, t
-        opacity = rig.place("head", rig.head_matrix(tilt[t], hover_px[t]), raw=True)
+        opacity = rig.place("head", head_m, raw=True)
         for c in range(ns.COLS):
             x, y = round(xy[c][0] - rig.off[0]), round(xy[c][1] - rig.off[1])
             inside = 0 <= x < rig.size[0] and 0 <= y < rig.size[1]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,16 @@ META = {
         "head": {"hinge": None, "xy": [26, 3]},
         "far_claw": {"hinge": [211, 1023], "xy": [3, 764]},
         "near_claw": {"hinge": [859, 931], "xy": [661, 901]},
-        "paper": {"hinge": [440.0, 862.0], "xy": [-123, 0]},
+    },
+    # the v7 binding (kit7 watch/angles.json): mandatory, a v6 file with paper.hinge never stages
+    "parchment": {
+        "albedo": "a" * 64,
+        "backing": "b" * 64,
+        "mount": "cranial_base.midline_aft",
+        "socket": [0.0, 0.185, -0.08],
+        "unit": "1000 paint px",
+        "direction": "Z toward face, +Y down",
+        "driver": "nine_skull",
     },
 }
 SIZES = {"head": (856, 1047), "far_claw": (250, 317), "near_claw": (223, 332), "paper": (247, 999)}
@@ -89,13 +99,71 @@ def test_paper_card_scale_matches_the_shared_frame():
 
 
 def test_v7_binding_must_name_the_midline_socket():
-    ok = copy.deepcopy(META)
-    ok["parchment"] = {"socket": [0.0, 0.185, -0.08]}
-    wl.layout(ok, SIZES)
+    wl.layout(copy.deepcopy(META), SIZES)
     bad = copy.deepcopy(META)
-    bad["parchment"] = {"socket": [0.08, 0.185, -0.08]}  # lateral = temple mount
+    bad["parchment"]["socket"] = [0.08, 0.185, -0.08]  # lateral = temple mount
     with pytest.raises(ValueError, match="midline"):
         wl.layout(bad, SIZES)
+
+
+def test_v7_binding_is_mandatory_never_skipped():
+    # v6 angles.json: paper.hinge, no ``parchment`` block -> the midline guard must not be skipped
+    v6 = copy.deepcopy(META)
+    del v6["parchment"]
+    v6["layers"]["paper"] = {"hinge": [440.0, 862.0], "xy": [-123, 0]}
+    with pytest.raises(ValueError, match="v7 watch binding"):
+        wl.layout(v6, SIZES)
+    no_socket = copy.deepcopy(META)
+    del no_socket["parchment"]["socket"]  # key missing is a failure, not a pass
+    with pytest.raises(ValueError, match="midline"):
+        wl.layout(no_socket, SIZES)
+    for key, value, match in (
+        ("mount", "temple.left", "mount"),
+        ("driver", "nine_jaw", "mount"),
+        ("albedo", "nope", "albedo"),
+        ("backing", None, "backing"),
+    ):
+        bad = copy.deepcopy(META)
+        bad["parchment"][key] = value
+        with pytest.raises(ValueError, match=match):
+            wl.layout(bad, SIZES)
+
+
+def _bound_art(tmp_path):
+    from PIL import Image
+
+    meta = copy.deepcopy(META)
+    for name, size in {**SIZES, "body": (887, 1236)}.items():
+        Image.new("RGBA", size, (90, 70, 40, 255)).save(tmp_path / f"{name}.png")
+    for key, name in (("albedo", "paper.png"), ("backing", "body.png")):
+        meta["parchment"][key] = hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
+    return meta
+
+
+def test_check_binding_pins_the_staged_albedo_and_backing_matte(tmp_path):
+    meta = _bound_art(tmp_path)
+    wl.check_binding(meta, tmp_path)
+    (tmp_path / "body.png").unlink()  # the matte that hides the old painted paper is required
+    with pytest.raises(ValueError, match="body.png missing"):
+        wl.check_binding(meta, tmp_path)
+    meta = _bound_art(tmp_path)
+    (tmp_path / "paper.png").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="paper.png does not match"):
+        wl.check_binding(meta, tmp_path)
+    meta = _bound_art(tmp_path)
+    meta["layers"]["paper"] = {"hinge": [440.0, 862.0], "xy": [-123, 0]}  # old card re-bound
+    with pytest.raises(ValueError, match="v6 paper layer"):
+        wl.check_binding(meta, tmp_path)
+
+
+def test_station_must_bind_this_angles_json():
+    station = {"LINK": {"watch": {"view": "MK3_WATCH", "degrees": -10.5, "binding": "c" * 64}}}
+    wl.check_station(station, "c" * 64)
+    with pytest.raises(ValueError, match="different angles.json"):
+        wl.check_station(station, "d" * 64)
+    station["LINK"]["watch"]["degrees"] = -9.0
+    with pytest.raises(ValueError, match="station view"):
+        wl.check_station(station, "c" * 64)
 
 
 def test_speaking_nine_fails_closed():
@@ -113,6 +181,7 @@ def test_sheet_clears_both_pincers_at_rest():
     if not (art / "paper.png").exists():
         pytest.skip("staged watch art (cache/rig_art/skull_mk3) not present")
     meta = json.loads((art / "angles.json").read_text(encoding="utf-8"))
+    wl.check_binding(meta, art)  # the staged binding is the v7 one, matte included
     res = clr.measure_rest(meta, art)
     assert res.overlap_frames == 0
     assert res.min_gap_px >= 12  # v7 LINK gate

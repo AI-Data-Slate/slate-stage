@@ -16,7 +16,10 @@ from slate_stage.sets.reliquary_math import FRAME_H, FRAME_W, STATION_Z, _px_to_
 # Painted layer cards are Emission (1.0) + Diffuse; the lift scales the card emission so the walls,
 # housing and floor read on a phone. The back wall gets the most, the foreground silhouette the
 # least, so the frame keeps depth instead of going flat.
-LIFTED_SETS = ("reliquary_v1",)  # the mechanicus, portrait and primus plates stay as painted
+# ``reliquary_mechanicus_v1`` is the shipped EP16 ``cog_feed`` / ``cog_wide`` set (a 3D brass screen
+# over the same painted ``reliquary_v1`` plate), so it gets the whole chapel pass; the portrait and
+# primus plates stay as painted.
+LIFTED_SETS = ("reliquary_v1", "reliquary_mechanicus_v1")
 LAYER_LIFT: dict[str, float] = {"wall": 1.5, "housing": 1.3, "candles": 1.12, "foreground": 1.18}
 
 

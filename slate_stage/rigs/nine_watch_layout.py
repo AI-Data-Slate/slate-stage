@@ -18,8 +18,10 @@ Rules carried from the owner reviews (#49 and the IX scroll correction):
 
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 WATCH_VIEW = "MK3_WATCH"
 R045_DONOR_SHA = "494ab435bf9ca514ccc465e10d76a55d541c64e6d84dd52ce2405dcac71f80b8"
@@ -29,6 +31,7 @@ MPP = 1.8 / 1909.0  # metres per paint pixel: R045 is 1909 px for the 1.8 m card
 # (+Y down, +Z toward the face), i.e. exactly on the skull midline (zero lateral offset), 185 px
 # below the anchor and 80 px aft (toward the back of the head, hidden inside the braincase).
 PAPER_SOCKET_HEAD = (0.0, 0.185, -0.080)
+PAPER_MOUNT = "cranial_base.midline_aft"
 PAPER_LATERAL_PX = PAPER_SOCKET_HEAD[0] * 1000.0  # must stay 0: never a temple / jaw mount
 # The counter-view camera is yawed 30 deg from the face normal, so the 80 px of depth aft shows
 # as sin(30 deg) * 80 = 40 px toward the back of the head in this picture plane and the 185 px
@@ -39,7 +42,7 @@ PAPER_SOCKET = (
     -PAPER_SOCKET_HEAD[2] * 1000.0 * math.sin(math.radians(VIEW_YAW_DEG)),
     PAPER_SOCKET_HEAD[1] * 1000.0,
 )
-ALL_LAYERS = ("head", "far_claw", "near_claw", "paper")
+ALL_LAYERS = ("head", "far_claw", "near_claw", "paper")  # art files; paper.png = the cloth albedo
 CLAW_LAG = {"far_claw": 4, "near_claw": 6}
 CLAW_GAIN = {"far_claw": -0.86, "near_claw": -0.72}
 CLAW_LAG_GAIN = 0.65
@@ -74,10 +77,54 @@ def check_angles(meta: dict) -> None:
         raise ValueError("Wrong IX source painting")
     if not meta["slats"][0] < meta["optic"][0] or meta["seal"][0] >= meta["optic"][0]:
         raise ValueError("Wrong IX hardware handedness")
-    # The v7 binding (angles.json ``parchment``) names the cranial socket; v6 files predate it.
+    # The v7 binding (angles.json ``parchment``) is mandatory: a v6 file (``paper.hinge``, no
+    # ``parchment`` block) must never stage, or the midline guard below would silently not run.
     parchment = meta.get("parchment")
-    if parchment is not None and tuple(parchment.get("socket", ())) != PAPER_SOCKET_HEAD:
+    if not isinstance(parchment, dict):
+        raise ValueError("Stage the v7 watch binding: angles.json has no parchment block")
+    if "socket" not in parchment or tuple(parchment["socket"]) != PAPER_SOCKET_HEAD:
         raise ValueError("Wrong IX parchment socket (cranial midline required)")
+    if parchment.get("mount") != PAPER_MOUNT or parchment.get("driver") != "nine_skull":
+        raise ValueError("Wrong IX parchment mount (cranial base, skull-driven required)")
+    for key in ("albedo", "backing"):
+        if not _is_sha(parchment.get(key)):
+            raise ValueError(f"IX parchment binding is missing its {key} sha256")
+
+
+def _is_sha(value: object) -> bool:
+    return (
+        isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+    )
+
+
+def check_binding(meta: dict, art_dir: Path) -> None:
+    """Fail closed unless the staged art is exactly what the v7 ``parchment`` block names.
+
+    ``albedo`` is the sheet texture (``paper.png``) and ``backing`` the clean actor matte
+    (``body.png``: the skull body with the old painted receipt removed). The v7 scene never draws
+    the old paper again: the only sheet is the 9 x 33 cloth, hung behind the opaque head layer, so
+    the matte must be staged and byte-identical or the old painted paper could show under it.
+    """
+    check_angles(meta)
+    art_dir = Path(art_dir)
+    parchment = meta["parchment"]
+    for key, name in (("albedo", "paper.png"), ("backing", "body.png")):
+        path = art_dir / name
+        if not path.is_file():
+            raise ValueError(f"Stage the v7 watch binding: {name} missing from {art_dir}")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != parchment[key]:
+            raise ValueError(f"Changed IX layer: {name} does not match the parchment {key}")
+    if meta["layers"].get("paper") is not None:
+        raise ValueError("v6 paper layer still bound: the v7 sheet is the cloth, not a card")
+
+
+def check_station(station: dict, meta_sha: str) -> None:
+    """The scene station's LINK ``watch`` binding must name exactly this ``angles.json``."""
+    watch = station["LINK"]["watch"]
+    if watch.get("view") != WATCH_VIEW or watch.get("degrees") != VIEW_DEGREES:
+        raise ValueError("Wrong IX station view")
+    if watch.get("binding") != meta_sha:
+        raise ValueError("Station binds a different angles.json")
 
 
 def check_not_speaking(jaw: float) -> None:

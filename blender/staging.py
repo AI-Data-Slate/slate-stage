@@ -74,7 +74,9 @@ def build_stage_actors(
 # Review #49: ~20 % of EP16 host frames were underlit on the 3D-screen chapel. That set lights
 # its hosts at (key, rim) x gain by default; an explicit --host-light-gain still wins, and the
 # module defaults above (and every other set) are unchanged.
-SET_DEFAULT_HOST_GAIN: dict[str, tuple[float, float]] = {"reliquary_mechanicus_v1": (4.6, 4.2)}
+# The chapel pass (``chapel_math.LIFTED_SETS``, which now includes this set) lifts the default host
+# lights itself, so no per-set gain here: a second gain would multiply the chapel boost.
+SET_DEFAULT_HOST_GAIN: dict[str, tuple[float, float]] = {}
 
 
 def default_host_light_gain(set_ref: str | None) -> tuple[float, float]:

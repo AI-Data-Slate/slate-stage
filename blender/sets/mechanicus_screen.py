@@ -327,12 +327,12 @@ def build_material_library() -> dict:
     # Heavy blackened gunmetal forged armor casing (dark charcoal-iron, cool steel edge chips)
     mats["gunmetal"] = _make_metal_material(
         "Mat_GunmetalArmor",
-        base_col=(0.50, 0.32, 0.11, 1.0),
+        base_col=(0.058, 0.064, 0.074, 1.0),
         crevice_col=(0.009, 0.010, 0.012, 1.0),
-        edge_col=(0.90, 0.68, 0.30, 1.0),
-        metallic=0.80,
-        rough_lo=0.22,
-        rough_hi=0.50,
+        edge_col=(0.42, 0.41, 0.40, 1.0),
+        metallic=0.88,
+        rough_lo=0.26,
+        rough_hi=0.54,
         bump_strength=0.13,
         noise_scale=13.0,
         bevel_radius=0.008,
