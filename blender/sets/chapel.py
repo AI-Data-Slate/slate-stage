@@ -475,12 +475,30 @@ def _is_steel(obj) -> bool:
     return any(slot.material and "Gunmetal" in slot.material.name for slot in obj.material_slots)
 
 
+# Meshes at the CRT opening. The warm rim strips must not light them: lit, they wash the green
+# phosphor (glass g/r < 1.2) and paint a bright ring on the glass rect (text_readability ring_ink).
+# ``_BezelInnerLip`` is the inner wall + inner front rim of the brass bezel (mechanicus_screen).
+RIM_EXCLUDED_NAME_PARTS = (
+    "_CRT_Phosphor",
+    "_CRT_GlassSpec",
+    "_InnerFunnel",
+    "_RubberGasket",
+    "_BezelInnerLip",
+)
+
+
+def _is_crt_inner(obj) -> bool:
+    """True for the CRT glass/phosphor dome, funnel, gasket and inner bezel lip meshes."""
+    return any(part in obj.name for part in RIM_EXCLUDED_NAME_PARTS)
+
+
 def _screen_receivers(root) -> dict | None:
     """``{"brass": collection, "steel": collection}`` of the 3D Mechanicus screen meshes, or None.
 
     The gunmetal armor is split from the brass bezel and every other part so each group gets its
     own rim colour: warm for the brass, a cool neutral for the steel (one warm light on both made
-    the gunmetal read as brown brass).
+    the gunmetal read as brown brass). The CRT glass, funnel, gasket and inner bezel lip
+    (``RIM_EXCLUDED_NAME_PARTS``) join neither group.
     """
     if not hasattr(bpy.types, "ObjectLightLinking"):
         return None
@@ -497,6 +515,8 @@ def _screen_receivers(root) -> dict | None:
         stack.extend(obj.children)
         if obj.type != "MESH":
             continue
+        if _is_crt_inner(obj):
+            continue  # in neither rim group: no strip ever lights the glass opening
         group = groups["steel" if _is_steel(obj) else "brass"]
         if obj.name not in group.objects:
             group.objects.link(obj)
@@ -521,6 +541,7 @@ def _build_brass_rim(ctx, root, am, cm, atm) -> None:
             light.color = color
             light.specular_factor = cm.BRASS_RIM_SPECULAR
             light.diffuse_factor = cm.BRASS_RIM_DIFFUSE
+            light.volume_factor = 0.0  # surface glints only: never scatter in the haze over glass
             light.use_shadow = False
             obj = atm._link(bpy.data.objects.new(light.name, light), root)
             obj.location = spec["pos"]

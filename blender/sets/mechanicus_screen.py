@@ -1902,8 +1902,14 @@ def build_mechanicus_screen(
         (hw + 0.046 * scale, hh + 0.046 * scale, 0.095 * scale, -0.044 * scale, False),
         (hw + 0.046 * scale, hh + 0.046 * scale, 0.095 * scale, 0.022 * scale, False),
     ]
+    # The inner wall (last profile steps) is its own mesh: it lines the CRT opening, within a few
+    # px of the QA glass rect, so the chapel rim strips skip it (``chapel._is_crt_inner``) while
+    # the outer bezel keeps the warm sheen.
     build_lofted_frame(
-        f"{name}_BrassBezel", bezel_profiles, mats["brass"], root, col, corner_segs=5
+        f"{name}_BrassBezel", bezel_profiles[:4], mats["brass"], root, col, corner_segs=5
+    )
+    build_lofted_frame(
+        f"{name}_BezelInnerLip", bezel_profiles[3:], mats["brass"], root, col, corner_segs=5
     )
 
     # 3. Inner Oxidized-Bronze Recessed Chamfer Funnel
