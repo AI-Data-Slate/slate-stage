@@ -245,6 +245,49 @@ def _setup_target(
     return set_ref, preset
 
 
+def _declared_hosts(w: dict) -> list[str]:
+    """Host actors (nine/ferrum) a window declares visible, from ``visible_actors``,
+    ``binding.visible_actors`` or ``performance.visible_actors`` (any may be absent)."""
+    found: set[str] = set()
+    for holder in (w, w.get("binding"), w.get("performance")):
+        va = holder.get("visible_actors") if isinstance(holder, dict) else None
+        if isinstance(va, list):
+            found.update(a for a in va if a in STAGE_CAST_IDS)
+    return sorted(found)
+
+
+def _require_declared_hosts_placed(
+    cand: list[dict],
+    setups: list[Setup],
+    key_to_id: dict[tuple[str, str | None, str, str], str],
+    view_screen_set: str | None,
+    all_cameras: bool,
+    listeners: bool,
+) -> None:
+    """Fail closed when a window lists a host as visible but its Setup has no cast mark for them.
+
+    EP16: a standalone ``mechanicus_screen_v1`` (or ``--view-screen-listeners`` omitted) silently
+    produced ``cast_marks={}``; every host was deleted from 34 cog_feed windows and the render
+    (9.5 h) was thrown away. The importer must refuse instead.
+    """
+    by_id = {s.id: s for s in setups}
+    for w in cand:
+        want = _declared_hosts(w)
+        if not want:
+            continue
+        h = (w.get("glass_spec") or {}).get("spec_sha256")
+        set_ref, preset = _setup_target(w, w["camera"], view_screen_set, all_cameras, listeners)
+        setup = by_id[key_to_id[(w["camera"], h, set_ref, preset)]]
+        missing = [a for a in want if a not in setup.cast_marks]
+        if missing:
+            _fail(
+                f"{w.get('window_id')}: visible_actors {want} but setup {setup.id!r} "
+                f"(set_ref {setup.set_ref!r}) has no cast_marks for {missing}; a host-capable set "
+                f"({sorted(HOST_SET_REFS)}) is required (cog_feed: pass --view-screen-listeners "
+                f"with reliquary_mechanicus_v1)"
+            )
+
+
 def _dominant_actor(turns: list[dict], f0: int, f1: int) -> str:
     """Stage-cast actor with the most overlap; guest turns never own a beat (not in Scene.cast)."""
     best, best_ov = "ferrum", 0
@@ -324,6 +367,9 @@ def build_scene_model(
             )
         )  # fmt: skip
         key_to_id[key] = sid
+    _require_declared_hosts_placed(
+        cand, setups, key_to_id, view_screen_set, view_screen_all_cameras, view_screen_listeners
+    )
     first = setups[0].id
     beats: list[Beat] = []
     prev_f1: int | None = None
