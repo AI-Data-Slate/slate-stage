@@ -247,6 +247,53 @@ def test_digest_and_path_violations_fail_closed(manifest):
             imp.validate_manifest(resealed(bad))
 
 
+def _feed(m):
+    return next(w for w in m["windows"] if w["camera"] == "cog_feed")
+
+
+@pytest.mark.parametrize("where", ["visible_actors", "binding", "performance"])
+def test_cog_feed_visible_hosts_fail_closed_on_empty_cast_marks(manifest, where):
+    """EP16: standalone mechanicus_screen_v1 silently gave cast_marks={} and deleted both hosts."""
+    w = _feed(manifest)
+    hosts = ["ferrum", "nine"]
+    if where == "visible_actors":
+        w["visible_actors"] = hosts
+    else:
+        w[where] = {"visible_actors": hosts}
+    # default reliquary: both host marks populated -> imports
+    assert set(build(resealed(copy.deepcopy(manifest))).setups[1].cast_marks) == {"nine", "ferrum"}
+    # per-window standalone screen set -> cast_marks={} -> refuse
+    bad = copy.deepcopy(manifest)
+    _feed(bad)["set_ref"] = "mechanicus_screen_v1"
+    with pytest.raises(imp.ImportErr, match=r"visible_actors.*no cast_marks.*'ferrum', 'nine'"):
+        build(resealed(bad))
+    # --view-screen-set without listeners routes the feed to the standalone set -> refuse
+    with pytest.raises(imp.ImportErr, match="no cast_marks"):
+        build(resealed(copy.deepcopy(manifest)), view_screen_set="mechanicus_screen_v1")
+    # with listeners the feed lands on the host-capable screen set -> both marks populated
+    ok = build(resealed(copy.deepcopy(manifest)), view_screen_set="mechanicus_screen_v1",
+               view_screen_listeners=True)  # fmt: skip
+    feed = next(s for s in ok.setups if s.id.startswith("cog_feed"))
+    assert feed.set_ref == "reliquary_mechanicus_v1" and set(feed.cast_marks) == {"nine", "ferrum"}
+
+
+def test_standalone_screen_without_declared_hosts_still_allowed(manifest):
+    bad = copy.deepcopy(manifest)
+    _feed(bad)["set_ref"] = "mechanicus_screen_v1"
+    _feed(bad)["visible_actors"] = ["scum"]  # guest only: no host mark required
+    feed = next(s for s in build(resealed(bad)).setups if s.id.startswith("cog_feed"))
+    assert feed.cast_marks == {}
+
+
+def test_visible_actors_fields_accepted_by_json_schema(manifest):
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads((ROOT / "schema/long_manifest.schema.json").read_text(encoding="utf-8"))
+    m = copy.deepcopy(manifest)
+    _feed(m)["visible_actors"] = ["ferrum", "nine"]
+    _feed(m)["binding"] = {"visible_actors": ["nine"]}
+    jsonschema.validate(m, schema)
+
+
 def test_structural_violations_fail_closed(manifest):
     bad = copy.deepcopy(manifest)
     bad["windows"][2]["start_frame"] += 1
