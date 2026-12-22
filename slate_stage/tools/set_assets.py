@@ -35,6 +35,7 @@ from slate_stage.sets.manifest import (
     load_masks,
     manifest_path,
     masks_path,
+    sha256_file,
     staged_paths,
     verify_plate,
 )
@@ -44,6 +45,10 @@ DEFAULT_SOURCE = Path.home() / "lab" / "youtube-pilot"
 DEFAULT_SET_REF = "reliquary_v1"
 FLAMES_FILE = "flames.json"  # wide-frame px flame anchors, written by ``stage``
 SHEET_CELL_W = 480
+V2_OVERLAYS = {
+    "bezel_spill": "71208e3e516de05f58ca248cd42550c129c01063d798590aadae2891fd0db626",
+    "crt_reflection": "b96738ae38bd633754787e7de765b047f8d520453c1e6f38c838573252537bde",
+}
 MAGENTA = (255, 0, 255, 255)
 
 
@@ -61,14 +66,21 @@ def stage(manifest, masks, source: Path, dest: Path) -> list[str]:
                 plate_crop(plate, BOXES["cog_wide"], size=(FRAME_W, FRAME_H)),
                 mask=candles_frame_mask(layers["candles"]),
             )
-            if manifest.set_ref != "primus_math_v1"
+            if not manifest.set_ref.startswith("primus_math_")
             else []
         )
     (paths["plate"].parent / "layers").mkdir(exist_ok=True)
     for name, layer in layers.items():
         layer.save(paths[name], format="PNG")
         print(f"  staged {paths[name]}")
-    if manifest.set_ref != "primus_math_v1":
+    if manifest.set_ref == "primus_math_v2":
+        # Full-frame RGBA passes shipped next to the plate (copied, not cut).
+        for name, sha in V2_OVERLAYS.items():
+            src = Path(source) / Path(manifest.plate.path).parent / f"layer_{name}.png"
+            if not src.is_file() or sha256_file(src) != sha:
+                return [f"{src}: missing or sha256 mismatch"]
+            shutil.copy2(src, paths["plate"].parent / "layers" / f"{name}.png")
+    if not manifest.set_ref.startswith("primus_math_"):
         flames_file = paths["plate"].parent / FLAMES_FILE
         flames_file.write_text(
             json.dumps({"size": [FRAME_W, FRAME_H], "flames": [list(p) for p in flames]}) + "\n",

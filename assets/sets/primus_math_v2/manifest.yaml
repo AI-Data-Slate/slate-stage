@@ -1,0 +1,11 @@
+# Cogitator Primus v2: 5440x3060 chassis, blank 16:10 CRT glass. The plate and its
+# reflection/spill passes are NOT committed; `set_assets stage --set primus_math_v2`
+# verifies their sha256 from ~/lab/youtube-pilot and stages into cache/set_art/.
+set_ref: primus_math_v2
+description: "Cogitator Primus v2 math-video stage (assets/cogitator_primus_v2/plate_primus_v2.png)"
+plate:
+  path: assets/cogitator_primus_v2/plate_primus_v2.png
+  sha256: fee8dafd853fe890ff3a4c9ba4d7fa221196505edbc37e577cbbd95127e4a091
+  width: 5440
+  height: 3060
+layers: [wall, housing, vox]

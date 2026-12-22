@@ -73,11 +73,12 @@ def _layer_material(name: str, png: Path, opaque: bool, emit_strength: float):
     return mat
 
 
-def _build_inner_brass_recess(root) -> None:
-    from slate_stage.sets.primus_math import px_to_world
+def _build_inner_brass_recess(root, box=(856.0, 286.0, 1894.0, 1134.0), plate=None) -> None:
+    from slate_stage.sets.primus_math import PLATE_H, PLATE_W, px_to_world
 
-    p0 = px_to_world(856.0, 286.0, 0.0)
-    p1 = px_to_world(1894.0, 1134.0, 0.0)
+    plate = plate or (PLATE_W, PLATE_H)
+    p0 = px_to_world(box[0], box[1], 0.0, plate)
+    p1 = px_to_world(box[2], box[3], 0.0, plate)
     x0, x1 = p0[0], p1[0]
     z1, z0 = p0[2], p1[2]
     y_front, y_back = 0.002, 0.048
@@ -106,7 +107,7 @@ def _build_inner_brass_recess(root) -> None:
     bpy.context.collection.objects.link(obj)
 
 
-def _setup_stage_lights(root, frame_count: int, fps: int) -> None:
+def _setup_stage_lights(root, frame_count: int, fps: int, candle_gain: float = 1.0) -> None:
     for idx, (loc, rot, energy) in enumerate([
         ((-1.0, -1.6, 1.0), (55.0, 0.0, -28.0), 22.0),
         ((1.1, -1.5, 0.95), (56.0, 0.0, 30.0), 28.0),
@@ -129,7 +130,7 @@ def _setup_stage_lights(root, frame_count: int, fps: int) -> None:
         for idx, cx in enumerate((-1.15, 1.15)):
             ld = bpy.data.lights.new(f"Candle_{idx}", type="POINT")
             ld.color = (1.0, 0.58, 0.22)
-            ld.energy = 18.0
+            ld.energy = 18.0 * candle_gain
             lo = bpy.data.objects.new(f"Candle_{idx}", ld)
             lo.location = (cx, -0.58, -0.35)
             lo.parent = root
@@ -137,7 +138,7 @@ def _setup_stage_lights(root, frame_count: int, fps: int) -> None:
             for frame in range(1, n_frames + 1, 4):
                 t = (frame - 1) / float(max(1, fps))
                 flicker = 5.0 * math.sin(t * (3.1 + idx * 0.7)) + 2.0 * math.cos(t * 7.3)
-                ld.energy = 16.0 + flicker
+                ld.energy = (16.0 + flicker) * candle_gain
                 ld.keyframe_insert("energy", frame=frame)
     finally:
         edit.keyframe_new_interpolation_type = previous
@@ -154,6 +155,28 @@ def _zero_world() -> None:
     bg.inputs["Strength"].default_value = 0.0
 
 
+def _build_v2_extras(root, layers_dir: Path) -> None:
+    """Recess around the 16:10 glass plus the plate's reflection and bezel-spill passes."""
+    from slate_stage.sets.primus_math import V2_CRT_HOLE, V2_PLATE_H, V2_PLATE_W, card_dims_at
+
+    plate = (V2_PLATE_W, V2_PLATE_H)
+    # The hole has rounded corners: keep the recess walls just outside it.
+    x0, y0, x1, y1 = V2_CRT_HOLE
+    _build_inner_brass_recess(root, (x0 - 6, y0 - 6, x1 + 6, y1 + 6), plate)
+    # reflection sits just in front of the dome, spill just in front of the bezel
+    for name, y_m, strength in (("crt_reflection", 0.008, 0.35), ("bezel_spill", -0.004, 0.5)):
+        width, height = card_dims_at(y_m, plate)
+        obj = bpy.data.objects.new(f"Set_{name}", _layer_mesh(f"Set_{name}", width, height))
+        obj.data.materials.append(
+            _layer_material(f"Set_{name}", layers_dir / f"{name}.png", False, strength)
+        )
+        obj.location = (0.0, y_m, 0.0)
+        obj.parent = root
+        obj["slate_set_layer"] = name
+        obj.visible_shadow = False
+        bpy.context.collection.objects.link(obj)
+
+
 def build(ctx: dict):
     """Build the four Primus depth cards, recessed brass frame, and stage lights."""
     if not HAS_BPY:
@@ -163,8 +186,14 @@ def build(ctx: dict):
     layers_dir = Path(ctx["art_root"]) / ctx.get("art_ref", SET_REF) / "layers"
     root = bpy.data.objects.new("PrimusMathSet", None)
     bpy.context.collection.objects.link(root)
+    from slate_stage.sets.primus_math import PLATE_H, PLATE_W, V2_PLATE_H, V2_PLATE_W
+
+    v2 = ctx.get("set_ref") == "primus_math_v2"
+    plate = (V2_PLATE_W, V2_PLATE_H) if v2 else (PLATE_W, PLATE_H)
     for name, y_m in LAYERS.items():
-        width, height = card_dims_at(y_m)
+        if v2 and name == "candles":
+            continue
+        width, height = card_dims_at(y_m, plate)
         opaque = name in OPAQUE_LAYERS
         obj = bpy.data.objects.new(f"Set_{name}", _layer_mesh(f"Set_{name}", width, height))
         obj.data.materials.append(
@@ -176,7 +205,11 @@ def build(ctx: dict):
         if not opaque:
             obj.visible_shadow = False
         bpy.context.collection.objects.link(obj)
-    _build_inner_brass_recess(root)
-    _setup_stage_lights(root, ctx.get("frame_count", 1), ctx.get("fps", 24))
+    if ctx.get("set_ref") == "primus_math_v2":
+        _build_v2_extras(root, layers_dir)
+    else:
+        _build_inner_brass_recess(root)
+    gain = 0.15 if v2 else 1.0  # v2 plate already paints the candle glow
+    _setup_stage_lights(root, ctx.get("frame_count", 1), ctx.get("fps", 24), gain)
     _zero_world()
     return root

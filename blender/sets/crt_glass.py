@@ -77,10 +77,11 @@ def _mesh(rect: dict):
     return mesh
 
 
-def _convex_mesh(name: str, px_box, y_edge: float, bulge_m: float):
+def _convex_mesh(name: str, px_box, y_edge: float, bulge_m: float, plate=None):
     from slate_stage.sets.primus_math import convex_crt_mesh_data
 
-    verts, faces, uvs = convex_crt_mesh_data(px_box, y_edge, bulge_m)
+    kw = {"plate": plate} if plate else {}
+    verts, faces, uvs = convex_crt_mesh_data(px_box, y_edge, bulge_m, **kw)
     mesh = bpy.data.meshes.new(f"{name}_mesh")
     mesh.from_pydata(verts, [], faces)
     uv_layer = mesh.uv_layers.new(name="UVMap")
@@ -224,7 +225,8 @@ def resolve_glass_png(ctx: dict) -> Path | None:
     """The PNG to put on the glass, or None (logged) when there is none to build."""
     repo_root = Path(ctx["repo_root"])
     ref = (ctx.get("opts") or {}).get("glass_ref") or getattr(ctx.get("setup"), "glass_ref", None)
-    default_still = PRIMUS_STILL if ctx.get("set_ref") == "primus_math_v1" else STILL
+    is_primus = str(ctx.get("set_ref", "")).startswith("primus_math_")
+    default_still = PRIMUS_STILL if is_primus else STILL
     png = Path(ref) if ref is not None else default_still
     if not png.is_absolute():
         png = repo_root / png
@@ -244,8 +246,15 @@ def _build_primus_crt(ctx: dict, png: Path) -> None:
     )
 
     p_mat, g_mat = _primus_materials(png, ctx)
+    box, plate = CRT_BOX, None
+    if ctx.get("set_ref") == "primus_math_v2":
+        from slate_stage.sets.primus_math import V2_CRT_BOX, V2_PLATE_H, V2_PLATE_W
+
+        box, plate = V2_CRT_BOX, (V2_PLATE_W, V2_PLATE_H)
+        # 1.45 clips the white-green digit cores; keep them crisp.
+        p_mat.node_tree.nodes["Emission"].inputs["Strength"].default_value = 1.1
     phosphor = bpy.data.objects.new(
-        "CRT_Phosphor", _convex_mesh("CRT_Phosphor", CRT_BOX, CRT_Y_PHOSPHOR, CRT_BULGE_PHOSPHOR)
+        "CRT_Phosphor", _convex_mesh("CRT_Phosphor", box, CRT_Y_PHOSPHOR, CRT_BULGE_PHOSPHOR, plate)
     )
     phosphor.data.materials.append(p_mat)
     phosphor.parent = ctx["root"]
@@ -255,7 +264,7 @@ def _build_primus_crt(ctx: dict, png: Path) -> None:
 
     glass = bpy.data.objects.new(
         "CRT_Glass_Specular",
-        _convex_mesh("CRT_Glass_Specular", CRT_BOX, CRT_Y_GLASS, CRT_BULGE_GLASS),
+        _convex_mesh("CRT_Glass_Specular", box, CRT_Y_GLASS, CRT_BULGE_GLASS, plate),
     )
     glass.data.materials.append(g_mat)
     glass.parent = ctx["root"]
@@ -274,7 +283,7 @@ def build(ctx: dict) -> None:
     png = resolve_glass_png(ctx)
     if png is None:
         return
-    if ctx.get("set_ref") == "primus_math_v1":
+    if ctx.get("set_ref") in ("primus_math_v1", "primus_math_v2"):
         _build_primus_crt(ctx, png)
         return
     obj = bpy.data.objects.new(
