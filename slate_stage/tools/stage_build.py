@@ -435,7 +435,7 @@ def _glass_entry(repo: Path, setup, strict: bool) -> list:
     if setup.set_ref in PROCEDURAL_SETS:
         return ["glass-fallback", "procedural-standby", setup.set_ref]
     still = "assets/sets/primus_math_v1/glass/standby.png"
-    if setup.set_ref != "primus_math_v1":
+    if not setup.set_ref.startswith("primus_math_"):
         still = "assets/sets/reliquary_v1/glass/pict-display.png"
     return ["glass-fallback", *_tracked(repo, still, False, "fallback glass")]
 

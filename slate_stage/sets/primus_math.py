@@ -84,19 +84,38 @@ def camera_for(camera_id: str) -> dict:
     return out
 
 
-def card_dims_at(y_m: float) -> tuple[float, float]:
+# --- v2: 5440x3060 (16:9) chassis with a 16:10 CRT glass; boxes are rig.json
+# frame pixels (1920x1080) scaled to the plate.
+V2_PLATE_W = 5440
+V2_PLATE_H = 3060
+_V2_K = V2_PLATE_W / 1920.0
+
+
+def _v2(*box: float) -> tuple[float, ...]:
+    return tuple(v * _V2_K for v in box)
+
+
+V2_CRT_HOLE = _v2(413, 160, 1506, 831)  # rig.json crt_visible_inner_glass
+V2_CRT_RADIUS = 40 * _V2_K
+# The domes sit behind the hole (y=0); overscan so no gap shows at the rim from any station.
+V2_CRT_BOX = _v2(400, 150, 1519, 841)
+
+
+def card_dims_at(y_m: float, plate=(PLATE_W, PLATE_H)) -> tuple[float, float]:
     """World (width, height) in metres for a plate card at depth ``y_m``."""
     d = y_m - STATION_Y
     width = FRUSTUM_K * d
-    height = width * (PLATE_H / float(PLATE_W))
+    height = width * (plate[1] / float(plate[0]))
     return width, height
 
 
-def px_to_world(px: float, py: float, y_m: float) -> tuple[float, float, float]:
+def px_to_world(
+    px: float, py: float, y_m: float, plate=(PLATE_W, PLATE_H)
+) -> tuple[float, float, float]:
     """Map plate pixel ``(px, py)`` at depth ``y_m`` into world ``(x, y, z)`` metres."""
-    width, _ = card_dims_at(y_m)
-    scale = width / float(PLATE_W)
-    return ((px - PLATE_W / 2.0) * scale, y_m, (PLATE_H / 2.0 - py) * scale)
+    width, _ = card_dims_at(y_m, plate)
+    scale = width / float(plate[0])
+    return ((px - plate[0] / 2.0) * scale, y_m, (plate[1] / 2.0 - py) * scale)
 
 
 def convex_crt_mesh_data(
@@ -105,6 +124,7 @@ def convex_crt_mesh_data(
     bulge_m: float,
     nx: int = 32,
     ny: int = 24,
+    plate=(PLATE_W, PLATE_H),
 ) -> tuple[
     list[tuple[float, float, float]],
     list[tuple[int, int, int, int]],
@@ -112,8 +132,8 @@ def convex_crt_mesh_data(
 ]:
     """Compute vertices, quad faces, and UVs for a 3D convex CRT dome bulging toward -Y."""
     x0, y0, x1, y1 = px_box
-    p_tl = px_to_world(x0, y0, y_edge)
-    p_br = px_to_world(x1, y1, y_edge)
+    p_tl = px_to_world(x0, y0, y_edge, plate)
+    p_br = px_to_world(x1, y1, y_edge, plate)
 
     verts: list[tuple[float, float, float]] = []
     uvs: list[tuple[float, float]] = []
@@ -221,6 +241,39 @@ def cut_primus_layers(
         "vox": _with_alpha(vox_mask),
         "candles": _with_alpha(candles_mask),
     }
+    return {name: layers[name] for name in manifest.layers}
+
+
+def cut_primus_v2_layers(
+    plate: Image.Image, manifest: SetManifest, masks: Masks
+) -> dict[str, Image.Image]:
+    """v2 plate into wall, housing (rounded CRT hole punched out) and vox. Candles stay in the wall:
+    a separate card shows a hard glow edge."""
+    from PIL import Image, ImageChops, ImageDraw
+
+    from slate_stage.sets.manifest import layer_mask
+
+    rgb = plate.convert("RGB")
+    w, h = rgb.size
+    k = w / float(V2_PLATE_W)
+    hole = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(hole).rounded_rectangle(
+        [v * k for v in V2_CRT_HOLE], radius=V2_CRT_RADIUS * k, fill=255
+    )
+    vox = layer_mask((w, h), masks.polygons("vox"))
+    # Unlike v1, vox is not punched out of the housing: off station, the housing copy 0.14 m
+    # behind the vox card ghosts far less than the wall copy 1.14 m behind it would.
+    housing = ImageChops.multiply(
+        layer_mask((w, h), masks.polygons("housing")), ImageChops.invert(hole)
+    )
+    wall = Image.composite(rgb.point(lambda p: int(p * 0.15)), rgb, hole).convert("RGBA")
+
+    def _with_alpha(alpha: Image.Image) -> Image.Image:
+        out = rgb.convert("RGBA")
+        out.putalpha(alpha)
+        return out
+
+    layers = {"wall": wall, "housing": _with_alpha(housing), "vox": _with_alpha(vox)}
     return {name: layers[name] for name in manifest.layers}
 
 

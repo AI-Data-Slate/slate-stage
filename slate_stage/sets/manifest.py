@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
@@ -37,6 +37,10 @@ class SetManifest(BaseModel):
     description: str = ""
     plate: PlateSource
     layers: list[str] = Field(min_length=1)
+    # Required passes copied (not cut) from ``layer_<name>.png`` next to the plate: name -> sha256.
+    overlays: dict[str, Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(
+        default_factory=dict
+    )
 
     @model_validator(mode="after")
     def _wall_first(self) -> SetManifest:
@@ -44,6 +48,8 @@ class SetManifest(BaseModel):
             raise ValueError(f"first layer must be the opaque {OPAQUE_LAYER!r}")
         if len(set(self.layers)) != len(self.layers):
             raise ValueError("duplicate layer name")
+        if set(self.overlays) & set(self.layers):
+            raise ValueError("overlay name repeats a layer name")
         return self
 
 
@@ -138,6 +144,10 @@ def cut_layers(plate: Image.Image, manifest: SetManifest, masks: Masks) -> dict[
         from slate_stage.sets.primus_math import cut_primus_layers
 
         return cut_primus_layers(plate, manifest, masks)
+    if manifest.set_ref == "primus_math_v2":
+        from slate_stage.sets.primus_math import cut_primus_v2_layers
+
+        return cut_primus_v2_layers(plate, manifest, masks)
     rgb = plate.convert("RGB")
     layers: dict[str, Image.Image] = {}
     for name in manifest.layers:
@@ -200,11 +210,28 @@ PRIMUS_EMPTY_PROBES: dict[str, list[tuple[float, float, float, float]]] = {
 }
 
 
+PRIMUS_V2_COVERAGE_BOUNDS: dict[str, tuple[float, float]] = {
+    "housing": (0.20, 0.55),
+    "vox": (0.008, 0.06),
+}
+PRIMUS_V2_OPAQUE_PROBES: dict[str, list[tuple[float, float, float, float]]] = {
+    "housing": [(0.11, 0.25, 0.19, 0.62), (0.81, 0.25, 0.89, 0.62)],
+}
+PRIMUS_V2_EMPTY_PROBES: dict[str, list[tuple[float, float, float, float]]] = {
+    "housing": [(0.24, 0.17, 0.76, 0.74)],  # punched-out CRT hole
+    "vox": [(0.0, 0.0, 1.0, 0.75)],
+}
+
+
 def layer_checks(layers: dict[str, Image.Image], set_ref: str = "reliquary_v1") -> list[str]:
     """Errors from alpha coverage bounds and alpha probes of the staged layers."""
     bounds = PRIMUS_COVERAGE_BOUNDS if set_ref == "primus_math_v1" else COVERAGE_BOUNDS
     opaque = PRIMUS_OPAQUE_PROBES if set_ref == "primus_math_v1" else OPAQUE_PROBES
     empty = PRIMUS_EMPTY_PROBES if set_ref == "primus_math_v1" else EMPTY_PROBES
+    if set_ref == "primus_math_v2":
+        bounds, opaque, empty = (
+            PRIMUS_V2_COVERAGE_BOUNDS, PRIMUS_V2_OPAQUE_PROBES, PRIMUS_V2_EMPTY_PROBES
+        )
     errors: list[str] = []
     for name, (lo, hi) in bounds.items():
         layer = layers.get(name)
@@ -242,5 +269,5 @@ def staged_paths(art_root: Path, set_ref: str, layers: list[str]) -> dict[str, P
 
 def staged_missing(art_root: Path, manifest: SetManifest) -> list[str]:
     """Names of staged files that do not exist (a cheap check; no hashing)."""
-    paths = staged_paths(art_root, manifest.set_ref, manifest.layers)
+    paths = staged_paths(art_root, manifest.set_ref, [*manifest.layers, *manifest.overlays])
     return [name for name, path in paths.items() if not path.is_file()]

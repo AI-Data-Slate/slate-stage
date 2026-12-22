@@ -19,6 +19,7 @@ BUILDER_BY_SET: dict[str, str] = {
     "reliquary_v1": "sets.reliquary",
     "reliquary_portrait_v1": "sets.reliquary_portrait",
     "primus_math_v1": "sets.primus",
+    "primus_math_v2": "sets.primus",
     "mechanicus_screen_v1": "sets.mechanicus_screen",
     "mechanicus_screen_compact_v1": "sets.mechanicus_screen",
     "reliquary_mechanicus_v1": "sets.reliquary_mechanicus",
