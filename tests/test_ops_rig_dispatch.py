@@ -37,7 +37,7 @@ def test_dispatch_returns_false_without_slate_rig():
     assert ops_perform.dispatch_rig_bake(FakeObj(), "adept_v3", {}, 0) is False
 
 
-def test_dispatch_never_raises_on_broken_rig_module(monkeypatch: pytest.MonkeyPatch):
+def test_dispatch_raises_on_broken_rig_module(monkeypatch: pytest.MonkeyPatch):
     import ops_perform
 
     class FakeObj(dict):
@@ -49,4 +49,5 @@ def test_dispatch_never_raises_on_broken_rig_module(monkeypatch: pytest.MonkeyPa
             raise RuntimeError("rig bake exploded")
 
     monkeypatch.setattr(ops_perform, "load_rig_module", lambda rig_ref: Broken)
-    assert ops_perform.dispatch_rig_bake(FakeObj(slate_rig="broken"), "broken", {}, 0) is False
+    with pytest.raises(RuntimeError, match="rig bake exploded"):
+        ops_perform.dispatch_rig_bake(FakeObj(slate_rig="broken"), "broken", {}, 0)

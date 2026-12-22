@@ -69,14 +69,17 @@ ART_REF_BY_SET = {"reliquary_mechanicus_v1": "reliquary_v1"}
 # modules (perform_continuity, measure_monocle) are deliberately not listed.
 RENDERER_FILES = sorted([
     *(f"blender/{n}.py" for n in ("camera_rig", "director", "ops_perform", "profiles", "staging")),
-    *(f"blender/rigs/{n}.py" for n in ("__init__", "cards", "ferrum", "nine", "poses", "registry")),
+    *(f"blender/rigs/{n}.py" for n in (
+        "__init__", "cards", "ferrum", "nine", "nine_watch", "poses", "registry",
+    )),
     *(f"blender/sets/{n}.py" for n in (
         "__init__", "atmosphere", "crt_glass", "mechanicus_screen", "post", "primus", "registry",
         "reliquary", "reliquary_mechanicus", "reliquary_portrait",
     )),
     *(f"slate_stage/perform/{n}.py" for n in ("actors", "channels", "curves")),
     *(f"slate_stage/rigs/{n}.py" for n in (
-        "ferrum_layout", "jaw_cut", "manifest", "nine_layout", "paths", "pose_specs", "poses",
+        "ferrum_layout", "jaw_cut", "manifest", "nine_layout", "nine_scroll",
+        "nine_watch_clearance", "nine_watch_layout", "paths", "pose_specs", "poses",
     )),
     *(f"slate_stage/sets/{n}.py" for n in (
         "atmosphere_math", "look_math", "manifest", "mechanicus_screen_math", "primus_hud",

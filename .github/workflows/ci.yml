@@ -90,6 +90,12 @@ jobs:
           test -f out_qa/qa_clearance.json
           cat out_qa/qa_clearance.json
 
+      - name: Nine cloth bake and fail-closed rig dispatch
+        run: |
+          SLATE_SITE_PACKAGES=/tmp/slate-deps \
+          /tmp/blender/blender -b --factory-startup --python-exit-code 1 \
+            -P tests/blender_cloth_bake.py -- out_cloth
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:

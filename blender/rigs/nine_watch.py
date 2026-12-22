@@ -95,10 +95,10 @@ def _bake_cloth(obj, track, fps: float, start_frame: int) -> None:
     for vertex, co in zip(mesh.vertices, track[0][1], strict=True):
         vertex.co = co
     mesh.update()
-    mesh.shape_key_add(name="Basis", from_mix=False)
+    obj.shape_key_add(name="Basis", from_mix=False)
     n = len(mesh.vertices)
     for rf, pts in track:
-        key = mesh.shape_key_add(name=f"f{rf}", from_mix=False)
+        key = obj.shape_key_add(name=f"f{rf}", from_mix=False)
         key.relative_key = mesh.shape_keys.key_blocks["Basis"]
         for i in range(n):
             key.data[i].co = pts[i]

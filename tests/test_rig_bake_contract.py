@@ -33,7 +33,7 @@ def test_bake_performance_skips_proxies_when_rig_dispatches(monkeypatch, tmp_pat
     monkeypatch.setattr(
         ops_perform,
         "dispatch_rig_bake",
-        lambda obj, rig_ref, plan, start: rig_calls.append((rig_ref, plan, start)) or True,
+        lambda obj, rig_ref, plan, start, draft: rig_calls.append((rig_ref, plan, start)) or True,
     )
     perf_path = tmp_path / "performance.json"
     perf_path.write_text("{}")

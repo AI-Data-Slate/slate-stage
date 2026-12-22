@@ -355,6 +355,7 @@ def main():
         bool(perf_path),
         repo_root,
         start_s=args.start,
+        allow_placeholder_rigs=args.allow_placeholder_rigs,
     )
     if baked:
         print(f"Baked pose Actions: {', '.join(baked)}")

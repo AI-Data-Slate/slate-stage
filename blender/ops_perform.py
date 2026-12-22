@@ -344,18 +344,19 @@ def load_rig_module(rig_ref: str):
     return _load(rig_ref)
 
 
-def dispatch_rig_bake(actor_obj, rig_ref: str, plan: dict[str, list], start_frame: int) -> bool:
-    """Hand channel keys to the rig's bake; False means use proxy slabs."""
+def dispatch_rig_bake(
+    actor_obj, rig_ref: str, plan: dict, start_frame: int, allow_placeholder_rigs: bool = False
+) -> bool:
+    """False (proxy slabs) only without a rig, or for a failed bake in an opted-in draft."""
     if "slate_rig" not in actor_obj:
         return False
-    module = load_rig_module(rig_ref)
-    if module is None or not callable(getattr(module, "bake", None)):
-        return False
     try:
-        module.bake(actor_obj, plan, start_frame)
+        load_rig_module(rig_ref).bake(actor_obj, plan, start_frame)
         return True
-    except Exception as exc:  # a rig bug must never kill the render
-        print(f"[ops_perform] rig bake failed for {rig_ref}: {exc}", file=sys.stderr)
+    except Exception as exc:  # a show render must never swap a rig for placeholder boxes
+        if not allow_placeholder_rigs:
+            raise RuntimeError(f"rig bake failed for {rig_ref}: {exc}") from exc
+        print(f"[ops_perform] draft proxies, rig bake failed for {rig_ref}: {exc}", file=sys.stderr)
         return False
 
 
@@ -366,14 +367,12 @@ def bake_performance(
     frame_count: int,
     expected_fps: int | None = None,
     perf: Performance | None = None,
+    allow_placeholder_rigs: bool = False,
 ) -> int:
     """Load and bake a performance file onto the actor placeholder objects.
 
-    Returns the number of actors baked. Callers skip absent auto-resolved files;
-    an explicit path is checked by ``resolve_performance_path``. Raises on an
-    fps mismatch so curves can never be silently mistimed against the scene.
-    ``perf`` lets the CLI pass an already-validated artifact so every parse
-    stays inside its guarded input path.
+    Returns the number of actors baked. Raises on an fps mismatch so curves can
+    never be silently mistimed. ``perf`` is an already-validated artifact.
     """
     if not HAS_BPY:
         return 0
@@ -390,7 +389,9 @@ def bake_performance(
         if not actor_plan:
             continue
         rig_ref = getattr(obj, "get", lambda _k: None)("slate_rig")
-        rigged = bool(rig_ref) and dispatch_rig_bake(obj, str(rig_ref), actor_plan, start_frame)
+        rigged = bool(rig_ref) and dispatch_rig_bake(
+            obj, str(rig_ref), actor_plan, start_frame, allow_placeholder_rigs
+        )
         proxies = {} if rigged else create_proxies(
             obj, actor_id, proxies_by_actor.get(actor_id, [])
         )
