@@ -45,10 +45,6 @@ DEFAULT_SOURCE = Path.home() / "lab" / "youtube-pilot"
 DEFAULT_SET_REF = "reliquary_v1"
 FLAMES_FILE = "flames.json"  # wide-frame px flame anchors, written by ``stage``
 SHEET_CELL_W = 480
-V2_OVERLAYS = {
-    "bezel_spill": "71208e3e516de05f58ca248cd42550c129c01063d798590aadae2891fd0db626",
-    "crt_reflection": "b96738ae38bd633754787e7de765b047f8d520453c1e6f38c838573252537bde",
-}
 MAGENTA = (255, 0, 255, 255)
 
 
@@ -56,7 +52,17 @@ def stage(manifest, masks, source: Path, dest: Path) -> list[str]:
     errors = verify_plate(manifest, Path(source) / manifest.plate.path)
     if errors:
         return errors
-    paths = staged_paths(dest, manifest.set_ref, manifest.layers)
+    # Check every overlay before writing anything: a failed stage must not look staged.
+    plate_dir = Path(source) / Path(manifest.plate.path).parent
+    overlays = {name: plate_dir / f"layer_{name}.png" for name in manifest.overlays}
+    errors = [
+        f"{src}: missing or sha256 mismatch"
+        for name, src in overlays.items()
+        if not src.is_file() or sha256_file(src) != manifest.overlays[name]
+    ]
+    if errors:
+        return errors
+    paths = staged_paths(dest, manifest.set_ref, [*manifest.layers, *overlays])
     paths["plate"].parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(Path(source) / manifest.plate.path, paths["plate"])
     with Image.open(paths["plate"]) as plate:
@@ -73,13 +79,9 @@ def stage(manifest, masks, source: Path, dest: Path) -> list[str]:
     for name, layer in layers.items():
         layer.save(paths[name], format="PNG")
         print(f"  staged {paths[name]}")
-    if manifest.set_ref == "primus_math_v2":
-        # Full-frame RGBA passes shipped next to the plate (copied, not cut).
-        for name, sha in V2_OVERLAYS.items():
-            src = Path(source) / Path(manifest.plate.path).parent / f"layer_{name}.png"
-            if not src.is_file() or sha256_file(src) != sha:
-                return [f"{src}: missing or sha256 mismatch"]
-            shutil.copy2(src, paths["plate"].parent / "layers" / f"{name}.png")
+    for name, src in overlays.items():
+        shutil.copy2(src, paths[name])
+        print(f"  staged {paths[name]}")
     if not manifest.set_ref.startswith("primus_math_"):
         flames_file = paths["plate"].parent / FLAMES_FILE
         flames_file.write_text(
@@ -100,10 +102,15 @@ def load_staged_layers(manifest, dest: Path) -> dict[str, Image.Image]:
 
 
 def verify(manifest, dest: Path) -> list[str]:
-    paths = staged_paths(dest, manifest.set_ref, manifest.layers)
+    paths = staged_paths(dest, manifest.set_ref, [*manifest.layers, *manifest.overlays])
     errors = verify_plate(manifest, paths["plate"])
     missing = [n for n in manifest.layers if not paths[n].is_file()]
     errors += [f"{paths[n]}: missing staged layer" for n in missing]
+    errors += [
+        f"{paths[n]}: missing or sha256 mismatch"
+        for n, sha in manifest.overlays.items()
+        if not paths[n].is_file() or sha256_file(paths[n]) != sha
+    ]
     if errors:
         return errors
     layers = load_staged_layers(manifest, dest)

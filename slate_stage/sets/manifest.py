@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
@@ -37,6 +37,10 @@ class SetManifest(BaseModel):
     description: str = ""
     plate: PlateSource
     layers: list[str] = Field(min_length=1)
+    # Required passes copied (not cut) from ``layer_<name>.png`` next to the plate: name -> sha256.
+    overlays: dict[str, Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(
+        default_factory=dict
+    )
 
     @model_validator(mode="after")
     def _wall_first(self) -> SetManifest:
@@ -44,6 +48,8 @@ class SetManifest(BaseModel):
             raise ValueError(f"first layer must be the opaque {OPAQUE_LAYER!r}")
         if len(set(self.layers)) != len(self.layers):
             raise ValueError("duplicate layer name")
+        if set(self.overlays) & set(self.layers):
+            raise ValueError("overlay name repeats a layer name")
         return self
 
 
@@ -263,5 +269,5 @@ def staged_paths(art_root: Path, set_ref: str, layers: list[str]) -> dict[str, P
 
 def staged_missing(art_root: Path, manifest: SetManifest) -> list[str]:
     """Names of staged files that do not exist (a cheap check; no hashing)."""
-    paths = staged_paths(art_root, manifest.set_ref, manifest.layers)
+    paths = staged_paths(art_root, manifest.set_ref, [*manifest.layers, *manifest.overlays])
     return [name for name, path in paths.items() if not path.is_file()]

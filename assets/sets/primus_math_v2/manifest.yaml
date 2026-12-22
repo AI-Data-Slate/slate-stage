@@ -9,3 +9,6 @@ plate:
   width: 5440
   height: 3060
 layers: [wall, housing, vox]
+overlays:
+  bezel_spill: "71208e3e516de05f58ca248cd42550c129c01063d798590aadae2891fd0db626"
+  crt_reflection: "b96738ae38bd633754787e7de765b047f8d520453c1e6f38c838573252537bde"

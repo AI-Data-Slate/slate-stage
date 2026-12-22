@@ -94,7 +94,7 @@ def _convex_mesh(name: str, px_box, y_edge: float, bulge_m: float, plate=None):
     return mesh
 
 
-def _primus_materials(png: Path, ctx: dict):
+def _primus_materials(png: Path, ctx: dict, strength: float = 1.45):
     opts = ctx.get("opts") or {}
     frame_count = max(1, int(ctx.get("frame_count", 1)))
     fps = max(1, int(ctx.get("fps", 24)))
@@ -140,7 +140,7 @@ def _primus_materials(png: Path, ctx: dict):
     scan_mix.inputs["Factor"].default_value = 1.0
 
     em = nodes.new("ShaderNodeEmission")
-    em.inputs["Strength"].default_value = 1.45
+    em.inputs["Strength"].default_value = strength
     out = nodes.new("ShaderNodeOutputMaterial")
 
     links.new(uv.outputs["UV"], sep.inputs["Vector"])
@@ -245,14 +245,13 @@ def _build_primus_crt(ctx: dict, png: Path) -> None:
         CRT_Y_PHOSPHOR,
     )
 
-    p_mat, g_mat = _primus_materials(png, ctx)
-    box, plate = CRT_BOX, None
+    box, plate, strength = CRT_BOX, None, 1.45
     if ctx.get("set_ref") == "primus_math_v2":
         from slate_stage.sets.primus_math import V2_CRT_BOX, V2_PLATE_H, V2_PLATE_W
 
         box, plate = V2_CRT_BOX, (V2_PLATE_W, V2_PLATE_H)
-        # 1.45 clips the white-green digit cores; keep them crisp.
-        p_mat.node_tree.nodes["Emission"].inputs["Strength"].default_value = 1.1
+        strength = 1.1  # 1.45 clips the white-green digit cores; keep them crisp.
+    p_mat, g_mat = _primus_materials(png, ctx, strength)
     phosphor = bpy.data.objects.new(
         "CRT_Phosphor", _convex_mesh("CRT_Phosphor", box, CRT_Y_PHOSPHOR, CRT_BULGE_PHOSPHOR, plate)
     )

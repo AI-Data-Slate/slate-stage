@@ -100,12 +100,6 @@ V2_CRT_RADIUS = 40 * _V2_K
 # The domes sit behind the hole (y=0); overscan so no gap shows at the rim from any station.
 V2_CRT_BOX = _v2(400, 150, 1519, 841)
 
-V2_CAMERAS: dict[str, dict] = {
-    "primus_wide": CAMERAS["primus_wide"],
-    "primus_glass": {**CAMERAS["primus_glass"], "position": (0.0, -3.66, 0.062),
-                     "focus_m": 3.66},
-}
-
 
 def card_dims_at(y_m: float, plate=(PLATE_W, PLATE_H)) -> tuple[float, float]:
     """World (width, height) in metres for a plate card at depth ``y_m``."""
@@ -267,6 +261,8 @@ def cut_primus_v2_layers(
         [v * k for v in V2_CRT_HOLE], radius=V2_CRT_RADIUS * k, fill=255
     )
     vox = layer_mask((w, h), masks.polygons("vox"))
+    # Unlike v1, vox is not punched out of the housing: off station, the housing copy 0.14 m
+    # behind the vox card ghosts far less than the wall copy 1.14 m behind it would.
     housing = ImageChops.multiply(
         layer_mask((w, h), masks.polygons("housing")), ImageChops.invert(hole)
     )

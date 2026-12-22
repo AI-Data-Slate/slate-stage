@@ -178,16 +178,22 @@ def _build_v2_extras(root, layers_dir: Path) -> None:
 
 
 def build(ctx: dict):
-    """Build the four Primus depth cards, recessed brass frame, and stage lights."""
+    """Build the Primus depth cards (v2: no candles card), brass recess and stage lights."""
     if not HAS_BPY:
         return None
-    from slate_stage.sets.primus_math import LAYERS, OPAQUE_LAYERS, card_dims_at
+    from slate_stage.sets.primus_math import (
+        LAYERS,
+        OPAQUE_LAYERS,
+        PLATE_H,
+        PLATE_W,
+        V2_PLATE_H,
+        V2_PLATE_W,
+        card_dims_at,
+    )
 
     layers_dir = Path(ctx["art_root"]) / ctx.get("art_ref", SET_REF) / "layers"
     root = bpy.data.objects.new("PrimusMathSet", None)
     bpy.context.collection.objects.link(root)
-    from slate_stage.sets.primus_math import PLATE_H, PLATE_W, V2_PLATE_H, V2_PLATE_W
-
     v2 = ctx.get("set_ref") == "primus_math_v2"
     plate = (V2_PLATE_W, V2_PLATE_H) if v2 else (PLATE_W, PLATE_H)
     for name, y_m in LAYERS.items():
@@ -205,7 +211,7 @@ def build(ctx: dict):
         if not opaque:
             obj.visible_shadow = False
         bpy.context.collection.objects.link(obj)
-    if ctx.get("set_ref") == "primus_math_v2":
+    if v2:
         _build_v2_extras(root, layers_dir)
     else:
         _build_inner_brass_recess(root)
