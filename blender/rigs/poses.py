@@ -247,6 +247,7 @@ def director_bake_and_export(
     baked_count: int,
     repo_root: Path,
     start_s: float | None = None,
+    allow_placeholder_rigs: bool = False,
 ) -> list[str]:
     """Bake layered performance, pose Actions and the GLB export in one call.
 
@@ -305,6 +306,7 @@ def director_bake_and_export(
                 str(rig_ref),
                 with_history(actor_plan, history_plan, actor_id, window_flushes),
                 start_frame,
+                allow_placeholder_rigs=allow_placeholder_rigs,
             )
             proxy_objs = (
                 {} if rigged else create_proxies(obj, actor_id, proxies.get(actor_id, []))
