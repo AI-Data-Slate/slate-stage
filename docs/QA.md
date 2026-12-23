@@ -247,7 +247,9 @@ and compared without rounding to 8 bits.
 p50 and p90 are reported (as 8-bit levels), not gated. The rail band is the right outer chamfer of the 3D brass
 bezel, projected from `mechanicus_screen_math` / `reliquary_math` (`look_parity.rail_box`);
 `cog_close` does not frame it. It takes the p95 of the whole band, so a bright prop crossing the
-band can also trip it.
+band can also trip it, and a hot strip holding under 5% of the band's pixels (2 px of 44 on
+`cog_gap`, full height) does not. That is deliberate: gating every pixel column at 190 instead
+fails 62 of the 91 aired EP16 v7 windows on their narrow highlights.
 
 **Glass rule.** When the setup has a `glass_ref` (emissive CRT card), the on-screen part of
 `reliquary_math.glass_rect_for_set` is left out of mean, p50, p90, clip and dark fraction.
@@ -255,7 +257,9 @@ band can also trip it.
 neither null nor a non-empty string fails.
 
 **Fail closed.** Unreadable or missing frame or video, missing manifest, zero host windows,
-missing or schema-invalid `scene.yaml`, no matching beat, a camera/set outside `applies_to` of
+missing or schema-invalid `scene.yaml`, a window whose `kind` contradicts its route or camera
+(`host` means `candidate_stage`; any other kind means neither that route nor a camera; exit `2`),
+no matching beat, a camera/set outside `applies_to` of
 `slate_stage/qa/reference/ep16_v7_look.json`, an effective camera that is not the calibrated one, or
 a frame that is not 1920x1080. A NaN, infinite or oversized number in the config, manifest or scene
 is an input error (exit `2`). Once the arguments parse, every error, expected or not, replaces the
@@ -271,7 +275,8 @@ its sha256 and the values under `override`.
 write `--json OUT_DIR/qa_look_parity.json` after the render; the merge then enforces it (it does
 not require the receipt to exist).
 
-**Calibration** (thresholds above, three frames per host window):
+**Calibration** (thresholds above, three frames per host window). The EP16 v7 figures are not
+from the unmodified run: they need a manifest copy with a shortened outro (below).
 
 - Aired EP16 v7 (scene files regenerated with `import_long_manifest`): 4 of 91 windows fail.
   `cog_feed` 3 of 34 on rail p95 (192.7, 199.1, 197.9; `scene_05` w04, w05, w12), `cog_wide` 1 of 14

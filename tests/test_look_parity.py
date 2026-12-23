@@ -447,6 +447,17 @@ def test_manifest_is_validated_before_filtering(tmp_path):
         (lambda d: d.pop("total_frames"), True, "total_frames"),
         (lambda d: d.update(schema_version="x"), True, "schema_version"),
         (lambda d: d["windows"][0].pop("route"), True, "route"),
+        # a host window relabelled as anything else still carries the host route and camera
+        *[
+            (lambda d, k=k: d["windows"][1].update(kind=k), True, "contradicts")
+            for k in ("insert", "specialist", "bookend")
+        ],
+        (
+            lambda d: d["windows"][1].update(kind="insert", route="retained_compositor"),
+            True,
+            "contradicts",
+        ),
+        (lambda d: d["windows"][1].update(route="retained_compositor"), True, "contradicts"),
     ]:
         manifest.write_text(good)
         edit_manifest(run, change, resign)
@@ -631,6 +642,16 @@ def test_exact_rail_limit():
         ImageDraw.Draw(im).rectangle((x0, top, x1 - 1, bottom - 1), fill=rgb)
         assert lp.frame_stats(im, "cog_gap", SET)["rail_p95"] == y709(rgb)
         assert (reasons(im) == []) is ok
+
+
+@pytest.mark.parametrize(("columns", "p95"), [(2, 100), (3, 235)])
+def test_rail_p95_is_pooled_over_the_band(columns, p95):
+    """Hot columns under 5% of the 44 px band pass by design (docs/QA.md): the aired look has
+    narrow highlights above the limit."""
+    x0, top, _, bottom = lp.rail_box("cog_gap")
+    im = frame()
+    ImageDraw.Draw(im).rectangle((x0 + 3, top, x0 + 2 + columns, bottom - 1), fill=(235,) * 3)
+    assert lp.frame_stats(im, "cog_gap", SET)["rail_p95"] == p95
 
 
 # --- bad numbers and the failure receipt ----------------------------------------------------------

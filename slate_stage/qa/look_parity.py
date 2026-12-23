@@ -570,7 +570,8 @@ def _read_manifest(run: Path) -> tuple[dict, list[dict], dict[str, int], Fractio
     """``(manifest, host windows, scene origin frames, fps)``; ``UsageError`` when unusable.
 
     The whole manifest is validated (structure, digest, contiguous windows) before any window is
-    picked by ``kind``.
+    picked by ``kind``, and ``kind`` must agree with the window's route and camera: a host window
+    is rendered by the stage (``candidate_stage``), every other one is not and names no camera.
     """
     path = run / "manifest" / "long_manifest.json"
     try:
@@ -588,6 +589,14 @@ def _read_manifest(run: Path) -> tuple[dict, list[dict], dict[str, int], Fractio
             wid = w["window_id"]
             if w["kind"] not in WINDOW_KINDS:
                 raise UsageError(f"cannot use {path}: {wid}: unknown kind {w['kind']!r}")
+            host = w["kind"] == "host"
+            if host != (w["route"] == "candidate_stage") or (
+                not host and w.get("camera") is not None
+            ):
+                raise UsageError(
+                    f"cannot use {path}: {wid}: kind {w['kind']!r} contradicts route "
+                    f"{w['route']!r} and camera {w.get('camera')!r}"
+                )
             if type(w["start_frame"]) is not int or type(w["end_frame"]) is not int:
                 raise UsageError(f"cannot use {path}: {wid}: frames must be integers")
             if not _SCENE_RE.fullmatch(w["scene_id"]):
