@@ -81,7 +81,7 @@ def test_mechanicus_set_runs_chapel_pass(routed):
     atmosphere.build(_ctx("reliquary_mechanicus_v1"))
     assert routed["chapel"] == ["reliquary_mechanicus_v1"]
     assert routed["embers"] == []
-    assert routed["volume"] == [atmosphere.CHAPEL_VOLUME_DENSITY]
+    assert routed["volume"] == [cm.MECHANICUS_VOLUME_DENSITY]
 
 
 def test_volume_densities_old_is_preserved_and_chapel_is_thicker():
@@ -191,3 +191,18 @@ def test_chapel_lifts_the_layer_card_emission_not_the_base_builder():
         want = cm.layer_lift("reliquary_v1", name)
         assert emission.inputs["Strength"].default_value == want
     assert cards["glass"][1].inputs["Strength"].default_value == 1.0
+
+
+def test_mechanicus_host_boost_and_lift_are_scoped_to_that_set(monkeypatch):
+    lights = {
+        "HostKey_ferrum": _fake_light(staging.KEY_ENERGY),
+        "HostRim_nine": _fake_light(staging.RIM_ENERGY),
+    }
+    monkeypatch.setattr(chapel, "bpy", _fake_bpy(lights))
+    chapel._boost_host_lights("reliquary_mechanicus_v1")
+    assert lights["HostKey_ferrum"].data.energy == pytest.approx(staging.KEY_ENERGY * 11)
+    assert lights["HostRim_nine"].data.energy == pytest.approx(staging.RIM_ENERGY * 9)
+
+    card, emission = _card("wall")
+    chapel._apply_lift(types.SimpleNamespace(children=[card]), cm, "reliquary_mechanicus_v1")
+    assert emission.inputs["Strength"].default_value == 1.15

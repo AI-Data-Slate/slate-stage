@@ -16,6 +16,18 @@ SET_REF = "reliquary_mechanicus_v1"
 ART_REF = _base.SET_REF
 
 
+def _soften_funnel(screen, cm) -> None:
+    """Give the funnel a less metallic copy of its bronze, so its fill light can model it."""
+    for obj in screen.children_recursive:
+        if cm.FUNNEL_NAME_PART not in obj.name:
+            continue
+        mat = obj.data.materials[0].copy()  # the other bronze parts keep the shared material
+        mat.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = (
+            cm.MECHANICUS_FUNNEL_METALLIC
+        )
+        obj.data.materials[0] = mat
+
+
 def build(ctx: dict):
     """Build the layer cards plus the 3D screen under one root; return the root."""
     root = _base.build({**ctx, "art_ref": ART_REF, "brass_housing": True})
@@ -23,6 +35,7 @@ def build(ctx: dict):
         return None
     root.name = "ReliquaryMechanicusSet"
     from sets.crt_glass import resolve_glass_png
+    from slate_stage.sets import chapel_math as cm
     from slate_stage.sets.mechanicus_screen_math import sequence_settings
     from slate_stage.sets.reliquary_math import host_screen_placement
 
@@ -41,6 +54,9 @@ def build(ctx: dict):
         else None
     )
     mats = _screen.build_material_library()
+    # this host copy only: the stand-alone mechanicus_screen_v1 keeps its tube glow
+    filament = mats["tube_filament"].node_tree.nodes["Principled BSDF"]
+    filament.inputs["Emission Strength"].default_value = cm.MECHANICUS_TUBE_FILAMENT_STRENGTH
     screen = _screen.build_mechanicus_screen(
         "MechanicusScreen_ReliquaryHost",
         mats=mats,
@@ -53,4 +69,5 @@ def build(ctx: dict):
     )
     screen.parent = root
     screen["slate_set_layer"] = "mechanicus_screen_host"
+    _soften_funnel(screen, cm)
     return root

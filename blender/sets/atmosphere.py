@@ -175,7 +175,12 @@ def _receiver_collection(root):
     return collection
 
 
-def _build_candles(ctx: dict, root, anchors, am, rm) -> None:
+def _build_candles(
+    ctx: dict, root, anchors, am, rm, light_w: float | None = None, flame_w: float | None = None
+) -> None:
+    """``light_w`` / ``flame_w`` override ``LIGHT_ENERGY_W`` / ``FLAME_STRENGTH`` (per set)."""
+    light_w = LIGHT_ENERGY_W if light_w is None else light_w
+    flame_w = FLAME_STRENGTH if flame_w is None else flame_w
     fx = ctx["scene"].fx
     times = _frame_times(ctx)
     clusters = am.cluster(anchors, int(ctx["opts"].get("lights", 12)))
@@ -187,7 +192,7 @@ def _build_candles(ctx: dict, root, anchors, am, rm) -> None:
         light.color = LIGHT_COLOR
         light.shadow_soft_size = LIGHT_RADIUS_M
         light.use_shadow = False  # the masked cards cast none; 12 shadowed lights overflow the pool
-        base = LIGHT_ENERGY_W * weight / heaviest
+        base = light_w * weight / heaviest
         obj = _link(bpy.data.objects.new(light.name, light), root)
         obj.location = (x, CANDLE_Y - LIGHT_FORWARD_M, z)
         if receivers is not None:
@@ -197,7 +202,7 @@ def _build_candles(ctx: dict, root, anchors, am, rm) -> None:
             light.keyframe_insert("energy", frame=frame)
     for i, (px, py) in enumerate(anchors):
         x, _, z = rm.wide_to_portrait_world(px, py, CANDLE_Y)
-        mat, emission = _soft_emission_material(f"Set_flame_{i:02d}", FLAME_COLOR, FLAME_STRENGTH)
+        mat, emission = _soft_emission_material(f"Set_flame_{i:02d}", FLAME_COLOR, flame_w)
         obj = bpy.data.objects.new(f"Set_flame_{i:02d}", _quad(f"Set_flame_{i:02d}", *FLAME_SIZE_M))
         obj.data.materials.append(mat)
         obj.location = (x, CANDLE_Y - FLAME_FORWARD_M, z)
@@ -205,7 +210,7 @@ def _build_candles(ctx: dict, root, anchors, am, rm) -> None:
         _link(obj, root)
         strength = emission.inputs["Strength"]
         for frame, t in times:
-            strength.default_value = FLAME_STRENGTH * am.flicker(
+            strength.default_value = flame_w * am.flicker(
                 FLAME_INDEX_BASE + i, t, am.candle_depth(fx, t)
             )
             strength.keyframe_insert("default_value", frame=frame)
@@ -331,14 +336,22 @@ def build(ctx: dict) -> None:
     edit.keyframe_new_interpolation_type = "LINEAR"
     try:
         anchors = _load_anchors(ctx)
-        if anchors:
-            _build_candles(ctx, root, anchors, am, rm)
         from slate_stage.sets import chapel_math as cm
 
+        mechanicus = ctx.get("set_ref") == cm.MECHANICUS_SET
+        if anchors and mechanicus:
+            _build_candles(
+                ctx, root, anchors, am, rm,
+                cm.MECHANICUS_CANDLE_LIGHT_W, cm.MECHANICUS_FLAME_STRENGTH,
+            )  # fmt: skip
+        elif anchors:
+            _build_candles(ctx, root, anchors, am, rm)
         chapel_set = ctx.get("set_ref") in cm.LIFTED_SETS
         wants_smoke = any(f.kind == "smoke" and f.intensity > 0 for f in ctx["scene"].fx)
         if wants_smoke and _volumetrics(ctx["profile"]):
-            if chapel_set:
+            if mechanicus:
+                _build_volume(ctx, root, am, density=cm.MECHANICUS_VOLUME_DENSITY)
+            elif chapel_set:
                 _build_volume(ctx, root, am, density=CHAPEL_VOLUME_DENSITY)
             else:
                 _build_volume(ctx, root, am)

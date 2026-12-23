@@ -113,12 +113,21 @@ on `glass_rect_world()` (a missing still logs one line and builds nothing).
 **Post.** Hook `post` (`show` and `hero` only) builds a compositor node group
 (Blender 5.x: `bpy.data.node_groups.new(.., "CompositorNodeTree")` assigned to
 `scene.compositing_node_group`, one `Image` output socket): `Render Layers ->
-Glare (Bloom, Threshold 0.8) -> Mix Multiply (vignette image) -> Mix Add (grain
+Glare (Bloom, Threshold 0.8; 1.6 on reliquary_mechanicus_v1) -> Mix Multiply (vignette image) -> Mix Add (grain
 image) -> Group Output`. Numbers come from `slate_stage/sets/look_math.py`:
-`vignette_gain(r) = cos(pi/5 * min(r, 1)) ** 4`, `bloom_threshold() = 0.8`,
+`vignette_gain(r) = cos(pi/5 * min(r, 1)) ** 4`, `bloom_threshold(set_ref) = 0.8` (1.6 on `reliquary_mechanicus_v1`),
 `grain_strength() = 13/255`. The compositor adds grain to scene-linear values and
 the Standard view transform amplifies it on this dark set, so the amplitude
 actually added is `grain_linear_amplitude() = grain_strength() * 0.25`.
+
+**IX on the small cameras.** On `reliquary_mechanicus_v1`, `cog_wide` and `cog_feed` show IX only
+20-30 px wide on a phone, so the chapel pass grades him there (`chapel_math.NINE_GRADES`,
+`blender/sets/nine_grade.py`), by tone rather than hue: the warm ivory of `cog_close` / `cog_gap`
+(warm key, mostly painted hue, a blue rim as the only cool edge), brighter, with dark sockets, a red
+optic, dim parchment and claws, a faintly lit candle crown, no specular sheen, and a soft dark shade
+card behind him that stops at the CRT glass.
+The camera is recognised by its lens and shift; `cog_close`, `cog_gap` and all other sets keep the
+plain host lights. Cast marks and framing are not involved.
 
 **Gates.**
 

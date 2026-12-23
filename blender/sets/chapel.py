@@ -76,7 +76,7 @@ def _plume_scales(ctx: dict, am, frames) -> list[tuple[int, float, float]]:
     return [(frame, t, am.smoke_scale(fx, t)) for frame, t in frames]
 
 
-def _boost_host_lights() -> None:
+def _boost_host_lights(set_ref: str | None = None, camera: str | None = None) -> None:
     """Lift the DEFAULT host key/rim lights of the chapel hosts (set in ``staging``).
 
     A light with a non-default energy or volume factor (the host-light CLI flags)
@@ -85,9 +85,13 @@ def _boost_host_lights() -> None:
     """
     import staging
 
-    from slate_stage.sets.chapel_math import HOST_LIGHT_BOOST
+    from slate_stage.sets.chapel_math import host_light_boost, nine_grade
 
-    for actor, (key_gain, rim_gain, volume) in HOST_LIGHT_BOOST.items():
+    grade = nine_grade(set_ref, camera)
+    for actor, (key_gain, rim_gain, volume) in host_light_boost(set_ref).items():
+        graded = grade is not None and actor == "nine"
+        if graded:
+            key_gain, rim_gain = grade.key_gain, grade.rim_gain
         for prefix, default, gain in (
             ("HostKey", staging.KEY_ENERGY, key_gain),
             ("HostRim", staging.RIM_ENERGY, rim_gain),
@@ -101,12 +105,14 @@ def _boost_host_lights() -> None:
                 continue
             obj.data.energy = default * gain
             obj.data.volume_factor = volume
+            if graded and prefix == "HostKey":
+                obj.data.color = grade.key_color
 
 
-def _apply_lift(root, cm) -> None:
+def _apply_lift(root, cm, set_ref: str = "reliquary_v1") -> None:
     """Scale the Emission strength of each painted layer card by its lift (set in the hook only)."""
     for obj in root.children:
-        lift = cm.layer_lift("reliquary_v1", obj.get("slate_set_layer"))
+        lift = cm.layer_lift(set_ref, obj.get("slate_set_layer"))
         if lift == 1.0 or not obj.data.materials:
             continue
         for node in obj.data.materials[0].node_tree.nodes:
@@ -328,6 +334,8 @@ def _build_banks(ctx, root, am, rm, cm, receivers, atm) -> None:
     halo_mat, _ = atm._soft_emission_material("Set_chapel_halo", HALO_COLOR, HALO_STRENGTH)
     halo_mesh = atm._quad("Set_chapel_halo", HALO_SIZE_M, HALO_SIZE_M)
     halo_mesh.materials.append(halo_mat)
+    mechanicus = ctx.get("set_ref") == cm.MECHANICUS_SET
+    flame_strength = cm.MECHANICUS_FLAME_STRENGTH if mechanicus else FLAME_STRENGTH
     for bank in cm.candle_banks():
         # one warm light per bank, in front of its tallest flame
         lx, ly = bank["light_px"]
@@ -359,7 +367,7 @@ def _build_banks(ctx, root, am, rm, cm, receivers, atm) -> None:
             halo.visible_shadow = False
             atm._link(halo, root)
             mat, emission = atm._soft_emission_material(
-                f"Set_chapel_flame_{c['index']}", atm.FLAME_COLOR, FLAME_STRENGTH
+                f"Set_chapel_flame_{c['index']}", atm.FLAME_COLOR, flame_strength
             )
             name = f"Set_chapel_flame_{c['index']}"
             flame = bpy.data.objects.new(name, atm._quad(name, *BANK_FLAME_SIZE_M))
@@ -369,7 +377,7 @@ def _build_banks(ctx, root, am, rm, cm, receivers, atm) -> None:
             atm._link(flame, root)
             strength = emission.inputs["Strength"]
             for frame, t in frames:
-                strength.default_value = FLAME_STRENGTH * am.flicker(
+                strength.default_value = flame_strength * am.flicker(
                     c["index"], t, am.candle_depth(fx, t)
                 )
                 strength.keyframe_insert("default_value", frame=frame)
@@ -554,11 +562,54 @@ def _build_brass_rim(ctx, root, am, cm, atm) -> None:
                 light.keyframe_insert("energy", frame=frame)
 
 
+def _funnel_receivers(root, cm):
+    """Collection of the CRT funnel meshes of the 3D screen, or None."""
+    if not hasattr(bpy.types, "ObjectLightLinking"):
+        return None
+    stack = [o for o in root.children if o.get("slate_set_layer") == "mechanicus_screen_host"]
+    found = []
+    while stack:
+        obj = stack.pop()
+        stack.extend(obj.children)
+        if obj.type == "MESH" and cm.FUNNEL_NAME_PART in obj.name:
+            found.append(obj)
+    if not found:
+        return None
+    collection = bpy.data.collections.new("Set_funnel_fill_receivers")
+    for obj in found:
+        collection.objects.link(obj)
+    return collection
+
+
+def _build_brass_fill(ctx, root, cm, atm) -> None:
+    """One broad warm reflection per screen group, so the metal is not a black hole."""
+    receivers = _screen_receivers(root)
+    if receivers is None:
+        return
+    fills = [(name, coll, cm.BRASS_FILL_ENERGY_W) for name, coll in receivers.items()]
+    funnel = _funnel_receivers(root, cm)
+    if funnel is not None:
+        fills.append(("funnel", funnel, cm.FUNNEL_FILL_ENERGY_W))
+    for group, collection, energy_w in fills:
+        light = bpy.data.lights.new(f"Set_{group}_fill", "AREA")
+        light.shape = "RECTANGLE"
+        light.size, light.size_y = cm.BRASS_FILL_SIZE_M
+        light.color = cm.BRASS_RIM_COLOR
+        light.energy = energy_w
+        light.volume_factor = 0.0
+        light.use_shadow = False
+        obj = atm._link(bpy.data.objects.new(light.name, light), root)
+        obj.location = cm.BRASS_FILL_POS
+        obj.rotation_euler = tuple(math.radians(a) for a in cm.BRASS_FILL_ROTATION_DEG)
+        obj.light_linking.receiver_collection = collection
+
+
 def build(ctx: dict, am=None, rm=None) -> None:
     """Lift the cards and hosts; add banks, burner, plume, motes and the glass spill."""
     if not HAS_BPY:
         return None
     from sets import atmosphere as atm
+    from sets import nine_grade
     from slate_stage.sets import atmosphere_math as _am
     from slate_stage.sets import chapel_math as cm
     from slate_stage.sets import reliquary_math as _rm
@@ -566,13 +617,18 @@ def build(ctx: dict, am=None, rm=None) -> None:
     am, rm = am or _am, rm or _rm
     root = ctx["root"]
     receivers = atm._receiver_collection(root)
-    _apply_lift(root, cm)
-    _boost_host_lights()
+    set_ref = ctx.get("set_ref")
+    _apply_lift(root, cm, set_ref)
+    setup = ctx.get("setup")
+    camera = cm.camera_for_optics(setup.camera_lens_mm, setup.camera_shift) if setup else None
+    _boost_host_lights(set_ref, camera)
+    nine_grade.apply(ctx["root"], cm.nine_grade(set_ref, camera), cm, atm)
     _build_banks(ctx, root, am, rm, cm, receivers, atm)
     _build_burner(ctx, root, am, rm, cm, receivers, atm)
     _build_motes(ctx, root, cm, atm)
     _build_glass_spill(ctx, root, rm, receivers, atm)
     if ctx.get("set_ref") in cm.BRASS_RIM_SETS:
         _build_brass_rim(ctx, root, am, cm, atm)
+        _build_brass_fill(ctx, root, cm, atm)
     atm._log(f"chapel: {sum(len(b['candles']) for b in cm.candle_banks())} bank candles, burner")
     return None

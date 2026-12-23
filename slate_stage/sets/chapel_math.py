@@ -9,8 +9,18 @@ from __future__ import annotations
 
 import math
 import random
+from dataclasses import dataclass
 
-from slate_stage.sets.reliquary_math import FRAME_H, FRAME_W, STATION_Z, _px_to_m, frame_to_world
+from slate_stage.sets.reliquary_math import BOXES as CAMERA_BOXES
+from slate_stage.sets.reliquary_math import (
+    FRAME_H,
+    FRAME_W,
+    GLASS_BOX,
+    STATION_Z,
+    _px_to_m,
+    frame_to_world,
+    optics_for_box,
+)
 
 # --- base / fill lift ---------------------------------------------------------------------
 # Painted layer cards are Emission (1.0) + Diffuse; the lift scales the card emission so the walls,
@@ -23,9 +33,29 @@ LIFTED_SETS = ("reliquary_v1", "reliquary_mechanicus_v1")
 LAYER_LIFT: dict[str, float] = {"wall": 1.5, "housing": 1.3, "candles": 1.12, "foreground": 1.18}
 
 
+# --- reliquary_mechanicus_v1 grade (EP16 v7 parity) -------------------------------------------
+# The host set is graded on its own so ``reliquary_v1`` keeps its numbers. The brass chapel pass
+# read golden and clipped on the EP18 host shots (mean 0.27, dark 13-19%); these values were tuned
+# on real renders against the aired EP16 v7 (mean 0.16-0.19, dark 43-57%).
+MECHANICUS_SET = "reliquary_mechanicus_v1"
+MECHANICUS_LAYER_LIFT: dict[str, float] = {
+    "wall": 1.15,
+    "housing": 1.1,
+    "candles": 1.02,
+    "foreground": 1.05,
+}
+MECHANICUS_CANDLE_LIGHT_W = 36.0  # plate candle point lights (default: atmosphere.LIGHT_ENERGY_W)
+MECHANICUS_FLAME_STRENGTH = 2.2  # plate and bank flame cards (default 4.0 / 5.0)
+MECHANICUS_VOLUME_DENSITY = 0.01  # incense haze (default: atmosphere.CHAPEL_VOLUME_DENSITY)
+MECHANICUS_TUBE_FILAMENT_STRENGTH = 3.0  # vacuum tubes of the 3D screen (material default 13.5)
+
+
 def layer_lift(set_ref: str | None, layer: str) -> float:
     """Emission multiplier of a layer card; 1.0 for sets that keep the plate as painted."""
-    return LAYER_LIFT.get(layer, 1.0) if set_ref in LIFTED_SETS else 1.0
+    if set_ref not in LIFTED_SETS:
+        return 1.0
+    table = MECHANICUS_LAYER_LIFT if set_ref == MECHANICUS_SET else LAYER_LIFT
+    return table.get(layer, 1.0)
 
 
 # --- cogitator glass emission floor -------------------------------------------------------
@@ -41,6 +71,106 @@ HOST_LIGHT_BOOST: dict[str, tuple[float, float, float]] = {
     "ferrum": (24.0, 6.0, 0.03),
     "nine": (6.0, 3.0, 0.08),
 }
+MECHANICUS_HOST_LIGHT_BOOST: dict[str, tuple[float, float, float]] = {
+    "ferrum": (11.0, 4.0, 0.03),
+    "nine": (12.0, 9.0, 0.08),  # IX must stand out from the dark louvred wings at 390 px
+}
+
+
+def host_light_boost(set_ref: str | None) -> dict[str, tuple[float, float, float]]:
+    """``actor id -> (key gain, rim gain, volume factor)`` of the chapel set ``set_ref``."""
+    return MECHANICUS_HOST_LIGHT_BOOST if set_ref == MECHANICUS_SET else HOST_LIGHT_BOOST
+
+
+# --- IX separation on the small cameras -------------------------------------------------------
+# On ``cog_wide`` and ``cog_feed`` IX is 20-30 px wide on a phone and, lit warm, was the same
+# colour and brightness as the wax, brass and candles around it. There (and only there: IX reads on
+# ``cog_close`` and ``cog_gap``) he is separated by tone, not hue: the same warm ivory bone as on
+# those two cameras but brighter, with dark sockets and a red optic, on a soft dark patch that dims
+# the fixtures behind him.
+@dataclass(frozen=True)
+class NineGrade:
+    """Look of IX on one camera; lengths of the shade are in units of the cast-mark scale."""
+
+    key_gain: float  # x staging.KEY_ENERGY
+    rim_gain: float  # x staging.RIM_ENERGY
+    key_color: tuple[float, float, float]
+    bone_tint: tuple[float, float, float]  # colour of the greyed skull at full brightness
+    bone_range: tuple[float, float]  # painted linear luma drawn black / at full bone brightness
+    trim_gain: float  # parchment and claws stay below the bone: a clean skull shape
+    crown_gain: float  # candles and lid on top of the skull
+    paint_mix: float  # hue of the bone: 0 = flat ``bone_tint``, 1 = the painted card
+    optic_gain: float  # the red optic: the one warm accent on the cool skull
+    shade_radius: tuple[float, float]
+    shade_opacity: float
+
+
+NINE_RIG = "skull_mk3"
+NINE_SHADE_DEPTH_Y = 0.3  # behind both hosts (y ~ 0), in front of the screen and plate candles
+NINE_SHADE_CENTER = (0.0, -0.06)  # skull centre from the cast mark, in units of the scale
+NINE_GRADES: dict[str, NineGrade] = {
+    "cog_wide": NineGrade(
+        key_gain=10.0,
+        rim_gain=5.0,  # the staging rim is blue: the only cool edge
+        key_color=(1.0, 0.87, 0.70),
+        bone_tint=(1.0, 0.87, 0.66),
+        bone_range=(0.0, 0.36),
+        trim_gain=0.15,
+        crown_gain=0.42,
+        paint_mix=0.7,
+        optic_gain=3.0,
+        shade_radius=(0.85, 1.05),
+        shade_opacity=0.88,
+    ),
+    "cog_feed": NineGrade(
+        key_gain=7.0,  # the marks put the lights closer to him here
+        rim_gain=5.0,
+        key_color=(1.0, 0.87, 0.70),
+        bone_tint=(1.0, 0.87, 0.66),
+        bone_range=(0.0, 0.34),
+        trim_gain=0.15,
+        crown_gain=0.42,
+        paint_mix=0.7,
+        optic_gain=5.0,
+        shade_radius=(0.95, 1.05),
+        shade_opacity=0.88,
+    ),
+}
+
+
+def camera_for_optics(lens_mm: float, shift: tuple[float, float]) -> str | None:
+    """Set camera whose punch-in optics are ``lens_mm`` / ``shift``; None for any other camera."""
+    for name, box in CAMERA_BOXES.items():
+        want = optics_for_box(box)
+        pairs = zip((lens_mm, *shift), (want["lens_mm"], *want["shift"]), strict=True)
+        if all(math.isclose(a, b, abs_tol=1e-3) for a, b in pairs):
+            return name
+    return None
+
+
+def nine_grade(set_ref: str | None, camera: str | None) -> NineGrade | None:
+    """IX grade of a camera of the mechanicus set; None where he keeps the plain host lights."""
+    return NINE_GRADES.get(camera or "") if set_ref == MECHANICUS_SET else None
+
+
+def nine_shade_card(position, scale: float, grade: NineGrade) -> dict:
+    """``{"px", "center", "size"}`` of the shade behind IX: wide-frame px rect, world centre, m.
+
+    It lies on the sightline through his skull; its left side stops at the CRT glass, so the text
+    is never dimmed.
+    """
+    m_per_px = _px_to_m(position[1])
+    cx = FRAME_W / 2 + (position[0] + NINE_SHADE_CENTER[0] * scale) / m_per_px
+    cy = FRAME_H / 2 - (position[2] + NINE_SHADE_CENTER[1] * scale - STATION_Z) / m_per_px
+    rx, ry = (r * scale / m_per_px for r in grade.shade_radius)
+    x0, x1 = max(cx - rx, GLASS_BOX[2]), cx + rx
+    s = _px_to_m(NINE_SHADE_DEPTH_Y)
+    return {
+        "px": (x0, cy - ry, x1, cy + ry),
+        "center": frame_to_world((x0 + x1) / 2, cy, NINE_SHADE_DEPTH_Y),
+        "size": ((x1 - x0) * s, 2.0 * ry * s),
+    }
+
 
 # --- candle banks -------------------------------------------------------------------------
 BANK_INDEX_BASE = 2000  # flicker index base: apart from the plate lights (0..) and flames (1000..)
@@ -223,10 +353,11 @@ STEEL_RIM_GAIN = 0.7
 BRASS_RIM_REACH_M = 0.55  # strip centre beyond the armor edge (metres)
 BRASS_RIM_FORWARD_M = 0.18  # strip plane in front of the screen origin (towards the camera)
 BRASS_RIM_THICKNESS_M = 0.22  # strip width across its short side
-# ~0.75x the first pass: the bezel bloom (post.py glare) spills onto the glass rect edge above it
-# "right" mirrors off a flat face of the screen that the punch-in cameras show at 4x: at 98 W it
-# was a clipped white rail behind IX on cog_gap, so it is far below the other strips.
-BRASS_RIM_ENERGY_W = {"top": 112.0, "bottom": 60.0, "left": 75.0, "right": 8.0}
+# The strips mirror straight into the camera, so their energy sets the bevel highlight level: at
+# 112/60/75 W they were clipped pale-gold bars. "left" also mirrors off the outer chamfer of the
+# left louvred wing (cog_wide column 146: p95 209 at 11 W). "right" mirrors off a flat face of the
+# screen that the punch-in cameras show at 4x, so it stays the lowest.
+BRASS_RIM_ENERGY_W = {"top": 14.0, "bottom": 9.0, "left": 7.0, "right": 3.0}
 BRASS_RIM_SPECULAR = 2.0  # light specular_factor: dominates the reflection
 BRASS_RIM_DIFFUSE = 0.04  # light diffuse_factor: barely lifts the armor face
 
@@ -268,3 +399,22 @@ def brass_rim_lights() -> list[dict]:
         }
         for i, (name, pos, rot, size) in enumerate(specs)
     ]
+
+
+# --- brass fill: one broad soft reflection for the screen metal ---------------------------------
+# The screen materials are metallic (no diffuse response), so with low rim strips the bezel was a
+# black hole. A large warm area light behind the camera is mirrored evenly by the front faces and
+# shows the brass texture without a line highlight. Linked to the screen rim groups only.
+BRASS_FILL_ENERGY_W = 44.0
+BRASS_FILL_POS = (0.0, -3.0, 2.2)
+BRASS_FILL_ROTATION_DEG = (75.0, 0.0, 0.0)
+BRASS_FILL_SIZE_M = (5.0, 3.0)
+
+# The bronze funnel round the CRT is excluded from the rim and brass fill groups (it lines the
+# glass), and its walls face the screen centre, so as a metal it mirrored nothing and read as a
+# featureless black ring (29% of the cog_feed non-glass pixels below 5/255). On the host copy it
+# is made less metallic and gets its own fill, linked to the funnel alone: no light reaches the
+# glass.
+FUNNEL_NAME_PART = "_InnerFunnel"
+MECHANICUS_FUNNEL_METALLIC = 0.3  # mechanicus_screen Mat_DarkBronze: 0.90
+FUNNEL_FILL_ENERGY_W = 150.0  # placed and sized like the brass fill

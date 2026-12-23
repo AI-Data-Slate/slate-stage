@@ -172,3 +172,24 @@ def test_brass_rim_strips_ring_the_3d_screen_and_only_on_the_mechanicus_set():
     assert all(s["energy_w"] > 0 for s in rim.values())
     # diffuse stays far below specular so the strips read as reflections, never as flat fill
     assert cm.BRASS_RIM_DIFFUSE < 0.1 * cm.BRASS_RIM_SPECULAR
+
+
+def test_mechanicus_grade_is_pinned_and_leaves_reliquary_v1_alone():
+    mech = "reliquary_mechanicus_v1"
+    assert mech == cm.MECHANICUS_SET
+    assert [cm.layer_lift(mech, n) for n in LAYERS] == [1.15, 1.1, 1.02, 1.05]
+    assert [cm.layer_lift("reliquary_v1", n) for n in LAYERS] == [1.5, 1.3, 1.12, 1.18]
+    assert cm.host_light_boost(mech) == {"ferrum": (11.0, 4.0, 0.03), "nine": (12.0, 9.0, 0.08)}
+    assert cm.host_light_boost("reliquary_v1") == {
+        "ferrum": (24.0, 6.0, 0.03),
+        "nine": (6.0, 3.0, 0.08),
+    }
+    assert cm.BRASS_RIM_ENERGY_W == {"top": 14.0, "bottom": 9.0, "left": 7.0, "right": 3.0}
+    assert cm.BRASS_FILL_ENERGY_W == 44.0
+    assert cm.FUNNEL_FILL_ENERGY_W == 150.0
+    assert cm.MECHANICUS_FUNNEL_METALLIC == 0.3
+    assert cm.BRASS_FILL_POS[1] < 0  # in front of the screen, so its front faces mirror it
+    assert cm.MECHANICUS_CANDLE_LIGHT_W == 36.0
+    assert cm.MECHANICUS_FLAME_STRENGTH == 2.2
+    assert cm.MECHANICUS_VOLUME_DENSITY == 0.01
+    assert cm.MECHANICUS_TUBE_FILAMENT_STRENGTH == 3.0
