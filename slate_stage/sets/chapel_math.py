@@ -9,8 +9,18 @@ from __future__ import annotations
 
 import math
 import random
+from dataclasses import dataclass
 
-from slate_stage.sets.reliquary_math import FRAME_H, FRAME_W, STATION_Z, _px_to_m, frame_to_world
+from slate_stage.sets.reliquary_math import BOXES as CAMERA_BOXES
+from slate_stage.sets.reliquary_math import (
+    FRAME_H,
+    FRAME_W,
+    GLASS_BOX,
+    STATION_Z,
+    _px_to_m,
+    frame_to_world,
+    optics_for_box,
+)
 
 # --- base / fill lift ---------------------------------------------------------------------
 # Painted layer cards are Emission (1.0) + Diffuse; the lift scales the card emission so the walls,
@@ -70,6 +80,90 @@ MECHANICUS_HOST_LIGHT_BOOST: dict[str, tuple[float, float, float]] = {
 def host_light_boost(set_ref: str | None) -> dict[str, tuple[float, float, float]]:
     """``actor id -> (key gain, rim gain, volume factor)`` of the chapel set ``set_ref``."""
     return MECHANICUS_HOST_LIGHT_BOOST if set_ref == MECHANICUS_SET else HOST_LIGHT_BOOST
+
+
+# --- IX separation on the small cameras -------------------------------------------------------
+# On ``cog_wide`` and ``cog_feed`` IX is 20-30 px wide on a phone and, lit warm, was the same
+# colour and brightness as the wax, brass and candles around it. There (and only there: IX reads on
+# ``cog_close`` and ``cog_gap``) he is graded as cool bone with dark sockets and a red optic, and
+# stands on a soft dark patch that dims the fixtures behind him.
+@dataclass(frozen=True)
+class NineGrade:
+    """Look of IX on one camera; lengths of the shade are in units of the cast-mark scale."""
+
+    key_gain: float  # x staging.KEY_ENERGY
+    rim_gain: float  # x staging.RIM_ENERGY
+    key_color: tuple[float, float, float]
+    bone_tint: tuple[float, float, float]  # colour of the greyed skull at full brightness
+    bone_range: tuple[float, float]  # painted linear luma drawn black / at full bone brightness
+    trim_gain: float  # parchment, claws, candles and lid stay below the bone: a clean skull shape
+    optic_gain: float  # the red optic: the one warm accent on the cool skull
+    shade_radius: tuple[float, float]
+    shade_opacity: float
+
+
+NINE_RIG = "skull_mk3"
+NINE_SHADE_DEPTH_Y = 0.3  # behind both hosts (y ~ 0), in front of the screen and plate candles
+NINE_SHADE_CENTER = (0.0, -0.06)  # skull centre from the cast mark, in units of the scale
+NINE_GRADES: dict[str, NineGrade] = {
+    "cog_wide": NineGrade(
+        key_gain=9.0,
+        rim_gain=5.0,
+        key_color=(0.78, 0.90, 1.0),
+        bone_tint=(0.72, 0.88, 1.0),
+        bone_range=(0.0, 0.20),
+        trim_gain=0.15,
+        optic_gain=3.0,
+        shade_radius=(0.75, 0.95),
+        shade_opacity=0.92,
+    ),
+    "cog_feed": NineGrade(
+        key_gain=6.0,  # the marks put the lights closer to him here
+        rim_gain=5.0,
+        key_color=(0.78, 0.90, 1.0),
+        bone_tint=(0.72, 0.88, 1.0),
+        bone_range=(0.02, 0.20),
+        trim_gain=0.15,
+        optic_gain=5.0,
+        shade_radius=(0.85, 0.95),
+        shade_opacity=0.92,
+    ),
+}
+
+
+def camera_for_optics(lens_mm: float, shift: tuple[float, float]) -> str | None:
+    """Set camera whose punch-in optics are ``lens_mm`` / ``shift``; None for any other camera."""
+    for name, box in CAMERA_BOXES.items():
+        want = optics_for_box(box)
+        pairs = zip((lens_mm, *shift), (want["lens_mm"], *want["shift"]), strict=True)
+        if all(math.isclose(a, b, abs_tol=1e-3) for a, b in pairs):
+            return name
+    return None
+
+
+def nine_grade(set_ref: str | None, camera: str | None) -> NineGrade | None:
+    """IX grade of a camera of the mechanicus set; None where he keeps the plain host lights."""
+    return NINE_GRADES.get(camera or "") if set_ref == MECHANICUS_SET else None
+
+
+def nine_shade_card(position, scale: float, grade: NineGrade) -> dict:
+    """``{"px", "center", "size"}`` of the shade behind IX: wide-frame px rect, world centre, m.
+
+    It lies on the sightline through his skull; its left side stops at the CRT glass, so the text
+    is never dimmed.
+    """
+    m_per_px = _px_to_m(position[1])
+    cx = FRAME_W / 2 + (position[0] + NINE_SHADE_CENTER[0] * scale) / m_per_px
+    cy = FRAME_H / 2 - (position[2] + NINE_SHADE_CENTER[1] * scale - STATION_Z) / m_per_px
+    rx, ry = (r * scale / m_per_px for r in grade.shade_radius)
+    x0, x1 = max(cx - rx, GLASS_BOX[2]), cx + rx
+    s = _px_to_m(NINE_SHADE_DEPTH_Y)
+    return {
+        "px": (x0, cy - ry, x1, cy + ry),
+        "center": frame_to_world((x0 + x1) / 2, cy, NINE_SHADE_DEPTH_Y),
+        "size": ((x1 - x0) * s, 2.0 * ry * s),
+    }
+
 
 # --- candle banks -------------------------------------------------------------------------
 BANK_INDEX_BASE = 2000  # flicker index base: apart from the plate lights (0..) and flames (1000..)

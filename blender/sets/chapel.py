@@ -76,7 +76,7 @@ def _plume_scales(ctx: dict, am, frames) -> list[tuple[int, float, float]]:
     return [(frame, t, am.smoke_scale(fx, t)) for frame, t in frames]
 
 
-def _boost_host_lights(set_ref: str | None = None) -> None:
+def _boost_host_lights(set_ref: str | None = None, camera: str | None = None) -> None:
     """Lift the DEFAULT host key/rim lights of the chapel hosts (set in ``staging``).
 
     A light with a non-default energy or volume factor (the host-light CLI flags)
@@ -85,9 +85,13 @@ def _boost_host_lights(set_ref: str | None = None) -> None:
     """
     import staging
 
-    from slate_stage.sets.chapel_math import host_light_boost
+    from slate_stage.sets.chapel_math import host_light_boost, nine_grade
 
+    grade = nine_grade(set_ref, camera)
     for actor, (key_gain, rim_gain, volume) in host_light_boost(set_ref).items():
+        graded = grade is not None and actor == "nine"
+        if graded:
+            key_gain, rim_gain = grade.key_gain, grade.rim_gain
         for prefix, default, gain in (
             ("HostKey", staging.KEY_ENERGY, key_gain),
             ("HostRim", staging.RIM_ENERGY, rim_gain),
@@ -101,6 +105,8 @@ def _boost_host_lights(set_ref: str | None = None) -> None:
                 continue
             obj.data.energy = default * gain
             obj.data.volume_factor = volume
+            if graded and prefix == "HostKey":
+                obj.data.color = grade.key_color
 
 
 def _apply_lift(root, cm, set_ref: str = "reliquary_v1") -> None:
@@ -603,6 +609,7 @@ def build(ctx: dict, am=None, rm=None) -> None:
     if not HAS_BPY:
         return None
     from sets import atmosphere as atm
+    from sets import nine_grade
     from slate_stage.sets import atmosphere_math as _am
     from slate_stage.sets import chapel_math as cm
     from slate_stage.sets import reliquary_math as _rm
@@ -612,7 +619,10 @@ def build(ctx: dict, am=None, rm=None) -> None:
     receivers = atm._receiver_collection(root)
     set_ref = ctx.get("set_ref")
     _apply_lift(root, cm, set_ref)
-    _boost_host_lights(set_ref)
+    setup = ctx.get("setup")
+    camera = cm.camera_for_optics(setup.camera_lens_mm, setup.camera_shift) if setup else None
+    _boost_host_lights(set_ref, camera)
+    nine_grade.apply(ctx["root"], cm.nine_grade(set_ref, camera), cm, atm)
     _build_banks(ctx, root, am, rm, cm, receivers, atm)
     _build_burner(ctx, root, am, rm, cm, receivers, atm)
     _build_motes(ctx, root, cm, atm)
