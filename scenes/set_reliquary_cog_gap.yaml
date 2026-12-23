@@ -24,8 +24,8 @@ setups:
     framing: closeup
     cast_marks:
       nine:
-        position: [0.795, 0.0, 1.845]
-        scale: 0.547801
+        position: [0.795, 0.0, 1.9425]
+        scale: 0.242
         rig_variant: r045
 
 beats:

@@ -33,7 +33,7 @@ setups:
         scale: 0.663127
         rig_variant: r045
       ferrum:
-        position: [1.734096, 0.0, -1.34538]
+        position: [1.56, 0.0, -1.34538]
         scale: 1.909091
         rig_variant: staff
 

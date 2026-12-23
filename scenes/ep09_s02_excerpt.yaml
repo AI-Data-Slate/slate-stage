@@ -76,7 +76,7 @@ setups:
       rig_variant: r045
     ferrum:
       position:
-      - 1.159793
+      - 0.86
       - 0.0
       - -0.43062
       scale: 0.818182
@@ -104,15 +104,15 @@ setups:
       position:
       - 0.795
       - 0.0
-      - 1.845
-      scale: 0.547801
+      - 1.9425
+      scale: 0.242
       rig_variant: r045
     ferrum:
       position:
-      - 1.346221
+      - 1.26
       - 0.08
-      - 0.730517
-      scale: 0.688636
+      - 0.759
+      scale: 0.65
       rig_variant: staff
   glass_ref: null
 - id: cog_intercept_green
@@ -142,7 +142,7 @@ setups:
       rig_variant: r045
     ferrum:
       position:
-      - 1.159793
+      - 0.86
       - 0.0
       - -0.43062
       scale: 0.818182

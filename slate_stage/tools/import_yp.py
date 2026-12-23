@@ -40,6 +40,10 @@ DUR = round(T1 - T0, 3)
 KEPT_TURNS = (1, 2, 3, 4, 5)
 BEAT_FRAMES = (0, 40, 363, 693, 755, 1152)
 SKULL_BONE_TARGET = 72.5
+# IX bone height over Ferrum hood height in a shared shot (EP16 v7 parity): the aired
+# skull-cam crop is larger than MAX, so it is brought down to TARGET.
+SHARED_BONE_HOOD_MAX = 1.1
+SHARED_BONE_HOOD_TARGET = 0.75
 CAMERA_FOR_SETUP = {
     "cog_sermon": "cog_close",
     "cog_intercept_amber": "cog_feed",
@@ -216,6 +220,24 @@ def nine_mark(
     return out
 
 
+def cap_shared_nine(
+    nine: dict,
+    ferrum: dict,
+    bone: tuple[float, float],
+    head_ry: float,
+    nine_height_m: float,
+    ferrum_height_m: float,
+) -> dict:
+    """Shrink IX (about its bone centre anchor) when it would dwarf Ferrum's hood."""
+    nine_depth = nine["position"][1] + 8.0
+    ferrum_depth = ferrum["position"][1] + 8.0
+    hood = 2 * head_ry / 100 * ferrum["scale"] * ferrum_height_m / ferrum_depth
+    size = (bone[1] - bone[0]) / 100 * nine["scale"] * nine_height_m / nine_depth
+    if size / hood <= SHARED_BONE_HOOD_MAX:
+        return nine
+    return {**nine, "scale": round(nine["scale"] * SHARED_BONE_HOOD_TARGET * hood / size, 6)}
+
+
 def depth_for(setup_id: str, setup: dict) -> tuple[float, float]:
     """(ferrum_y, nine_y): fixed offsets keep cards off a shared plane (no z-fighting)."""
     ferrum_y = 0.08 if setup_id == "cog_skull_cam" else 0.0
@@ -251,6 +273,14 @@ def build_setups(
                 src, cam, rigs[variant], manifests["adept_v3"], variant, ferrum_y
             ),
         }
+        marks["nine"] = cap_shared_nine(
+            marks["nine"],
+            marks["ferrum"],
+            tuple(rigs["nine_bone"]),
+            rigs[variant]["regions"]["head"]["r"][1],
+            manifests["skull_mk3"].height_m,
+            manifests["adept_v3"].height_m,
+        )
         setups.append(
             {
                 "id": sid,
