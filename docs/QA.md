@@ -227,9 +227,12 @@ touches `stage_qa.json` (scene receipts bind its sha).
 windows are picked; otherwise exit `2`. Frames are selected by decoded frame index in one full
 decode pass, never by a timestamp seek. The video must run at exactly `fps_num/fps_den`, with
 evenly spaced timestamps, and hold exactly `total_frames` frames; otherwise every host window fails
-(exit `1`). The camera that `camera_program` computes for the window (position, rotation, lens,
-shift) must equal `reliquary_math.camera_for(camera)`, and no `camera_moves` entry may be active in
-the window.
+(exit `1`). The setup is resolved at the render timestamp of every sampled frame (`n / fps`, with
+`n` the frame counted from the scene's first frame, as `blender/director.py` keys the camera). It
+must be the same setup at all of them, and the beat's `setup_id` when it names one. At each of those
+timestamps its set and `glass_ref` must be usable and the camera that `camera_program` computes
+(position, rotation, lens, shift) must equal `reliquary_math.camera_for(camera)`. No `camera_moves`
+entry may be active in the window (checked with half a frame of margin on both sides).
 
 Luma is Rec.709 on the encoded RGB values, on a 1920x1080 frame only. The gated values are computed
 and compared without rounding to 8 bits.

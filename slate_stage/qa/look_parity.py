@@ -525,9 +525,13 @@ def _framing_problem(scene: Scene, t: float, camera: str) -> str | None:
 
 
 def _resolve(
-    window: dict, origin: int, scene: Scene, reference: dict, fps: Fraction
+    window: dict, origin: int, scene: Scene, reference: dict, fps: Fraction, frames: list[int]
 ) -> tuple[str, str, str | None]:
-    """``(camera, set_ref, glass_ref)`` of one host window, or ``FrameError``."""
+    """``(camera, set_ref, glass_ref)`` of one host window, or ``FrameError``.
+
+    The effective setup is checked at the render timestamp of each of the absolute ``frames``
+    to be scored, and must be the same one at all of them.
+    """
     if scene.meta.fps != fps:
         raise FrameError(f"scene.yaml fps {scene.meta.fps} is not the manifest's {fps}")
     start, end = window["start_frame"] - origin, window["end_frame"] - origin
@@ -539,18 +543,26 @@ def _resolve(
     for move in scene.camera_moves:
         if move.t_start <= last and move.t_end >= first:
             raise FrameError(f"camera move {move.id!r} is active in the window")
-    t = float((start + 0.5) / fps)
-    setup = active_setup(scene, t)
-    if setup is None or (beat.setup_id and setup.id != beat.setup_id):
-        raise FrameError(f"beat {beat.id!r} names an unknown setup {beat.setup_id!r}")
     camera = window.get("camera")
-    why = (
-        _applies(reference, camera, setup.set_ref)
-        or _glass_problem(setup.glass_ref)
-        or _framing_problem(scene, t, camera)
-    )
-    if why:
-        raise FrameError(f"setup {setup.id!r}: {why}")
+    setup = None
+    for n in sorted(set(frames)):
+        # the renderer's time of a scene frame (blender/director.py keyframe_camera), bit for bit
+        t = (n - origin) / scene.meta.fps
+        shown = active_setup(scene, t)
+        where = f"beat {beat.id!r}: frame {n}"
+        if shown is None:
+            raise FrameError(f"{where} has no setup")
+        expected = beat.setup_id or (setup.id if setup else shown.id)
+        if shown.id != expected:
+            raise FrameError(f"{where} renders setup {shown.id!r}, not {expected!r}")
+        setup = shown
+        why = (
+            _applies(reference, camera, setup.set_ref)
+            or _glass_problem(setup.glass_ref)
+            or _framing_problem(scene, t, camera)
+        )
+        if why:
+            raise FrameError(f"setup {setup.id!r}: {why}")
     return camera, setup.set_ref, setup.glass_ref
 
 
@@ -638,15 +650,16 @@ def check_run(run: Path, *, config: Path | None = None, jobs: int = 4) -> dict:
         try:
             if isinstance(scene, FrameError):
                 raise scene
+            labelled = sample_frames(w["start_frame"], w["end_frame"], float(fps))
             camera, set_ref, glass_ref = _resolve(
-                w, origins[w["scene_id"]], scene, reference, fps
+                w, origins[w["scene_id"]], scene, reference, fps, [n for _, n in labelled]
             )  # fmt: skip
         except FrameError as exc:
             result["reasons"] = [str(exc)]
             continue
         result.update(camera=camera, set_ref=set_ref, glass_ref=glass_ref)
-        samples[wid] = sample_frames(w["start_frame"], w["end_frame"], float(fps))
-        wanted.update({n: (camera, set_ref, glass_ref, thresholds) for _, n in samples[wid]})
+        samples[wid] = labelled
+        wanted.update({n: (camera, set_ref, glass_ref, thresholds) for _, n in labelled})
 
     measured, problem = {}, None
     if wanted:

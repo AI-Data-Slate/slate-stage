@@ -505,6 +505,68 @@ def test_setups_that_do_not_frame_the_camera_fail(tmp_path):
         assert run_cli(run, out)[0] == 0
 
 
+def late_cut(run: Path, camera="cog_gap", **previous) -> None:
+    """Cut into window 2 (frames 2-4) 0.5 us after frame 2, which still renders setup ``prev``.
+
+    ``camera`` is window 2's camera; ``previous`` is how ``prev`` differs from window 2's setup.
+    """
+
+    def change(d):
+        cam = rm.camera_for(camera)
+        d["setups"][0].update(
+            camera_pos=list(cam["position"]), camera_rotation=list(cam["rotation"]),
+            camera_lens_mm=cam["lens_mm"], camera_shift=list(cam["shift"]),
+        )  # fmt: skip
+        d["setups"].append({**d["setups"][0], "id": "prev", **previous})
+        d["beats"][0].update(setup_id="prev", t_end=2 / 30 + 5e-7)
+        d["beats"][1].update(t_start=2 / 30 + 5e-7)
+
+    edit_scene(run, change)
+    edit_manifest(run, lambda d: d["windows"][1].update(camera=camera))
+
+
+def glass_clipped() -> Image.Image:
+    """``cog_gap`` frame with the whole on-screen glass clipped (9.17% of the pixels)."""
+    im = frame()
+    x0, y0, x1, y1 = lp.glass_box("cog_gap", SET)
+    ImageDraw.Draw(im).rectangle((x0, y0, x1 - 1, y1 - 1), fill=(255,) * 3)
+    return im
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("difference", ["camera", "glass_ref"])
+def test_setup_is_checked_at_the_rendered_timestamps(tmp_path, difference):
+    if difference == "camera":  # the rail of 230 is not skipped by scoring as cog_close
+        camera, later = "cog_close", frame("cog_close")
+        opening, glass_ref = frame(rail=230), None
+        cam = rm.camera_for("cog_gap")
+        previous = {
+            "camera_pos": list(cam["position"]), "camera_rotation": list(cam["rotation"]),
+            "camera_lens_mm": cam["lens_mm"], "camera_shift": list(cam["shift"]),
+        }  # fmt: skip
+    else:  # the clipped glass is not masked for a setup without a glass_ref
+        camera, later = "cog_gap", frame()
+        opening, glass_ref = glass_clipped(), "g.png"
+        previous = {"glass_ref": None}
+    run = make_run(tmp_path / "r", (frame(), [opening, later]), n=2)
+    edit_scene(run, lambda d: d["setups"][0].update(glass_ref=glass_ref))
+    late_cut(run, camera, **previous)
+    code, report = run_cli(run, tmp_path / "o.json")
+    got = report["windows"]["ep99:scene_01:w02"]
+    assert code == 1 and not got["passed"] and got["frames"] == [], got
+    assert "'prev'" in got["reasons"][0], got
+
+
+@needs_ffmpeg
+def test_late_cut_without_beat_setup_id_fails(tmp_path):
+    """The beat takes its actor's setup; the opening frame still renders the previous one."""
+    run = make_run(tmp_path / "r", (frame(), frame()), n=2)
+    late_cut(run)
+    edit_scene(run, lambda d: d["beats"][1].pop("setup_id"))
+    code, report = run_cli(run, tmp_path / "o.json")
+    assert code == 1 and not report["windows"]["ep99:scene_01:w02"]["passed"], report
+
+
 @pytest.mark.parametrize("glass_ref", [["g.png"], True, 1, "", " ", {"a": 1}])
 def test_glass_ref_type_is_checked_for_frames_too(glass_ref):
     report = lp.check_frames([frame("cog_wide")], "cog_wide", SET, glass_ref)
