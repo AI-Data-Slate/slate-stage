@@ -18,7 +18,8 @@ TRIM_PARTS = ("scroll", "paper", "backing", "claw")
 # card row (from the top) where candles and lid end; the r045 teeth card is a full-height slice
 CROWN_ROW = {"skull": 0.12, "teeth": 0.12, "head": 0.22}
 CROWN_SOFT = 0.02
-SHADE_FALLOFF = 3.0  # alpha = clamp(falloff * (1 - r)): a dark core with a soft border
+PAINT_FLOOR = 0.02  # darker paint than this is not re-saturated
+SHADE_FALLOFF = 2.0  # alpha = clamp(falloff * (1 - r)): a dark core with a wide soft border
 
 
 def part_of(name: str) -> str:
@@ -40,7 +41,7 @@ def _math(tree, op, a, b=None, clamp=False):
 
 
 def _bone_color(tree, color, grade, gain):
-    """Greyed, tinted and contrasted card colour; only the red optic keeps its hue."""
+    """Contrasted card colour, part painted hue and part flat bone tint; the red optic is lifted."""
     nodes, links = tree.nodes, tree.links
     grey = nodes.new("ShaderNodeRGBToBW")
     links.new(color, grey.inputs["Color"])
@@ -50,9 +51,19 @@ def _bone_color(tree, color, grade, gain):
         curve.inputs[socket].default_value = value
     links.new(grey.outputs["Val"], curve.inputs["Value"])
     level = _math(tree, "MULTIPLY", curve.outputs["Result"], gain)
+    paint = nodes.new("ShaderNodeVectorMath")  # the painted hue at unit luma
+    paint.operation = "SCALE"
+    links.new(color, paint.inputs[0])
+    norm = _math(tree, "DIVIDE", 1.0, _math(tree, "MAXIMUM", grey.outputs["Val"], PAINT_FLOOR))
+    links.new(norm, paint.inputs["Scale"])
+    hue = nodes.new("ShaderNodeMix")
+    hue.data_type = "RGBA"
+    hue.inputs[0].default_value = grade.paint_mix
+    hue.inputs[6].default_value = (*grade.bone_tint, 1.0)
+    links.new(paint.outputs[0], hue.inputs[7])
     bone = nodes.new("ShaderNodeVectorMath")
     bone.operation = "SCALE"
-    bone.inputs[0].default_value = grade.bone_tint
+    links.new(hue.outputs[2], bone.inputs[0])
     links.new(level, bone.inputs["Scale"])
     rgb = nodes.new("ShaderNodeSeparateColor")
     links.new(color, rgb.inputs["Color"])
@@ -70,13 +81,13 @@ def _bone_color(tree, color, grade, gain):
     return mix.outputs[2]
 
 
-def _crown_gain(tree, row: float, trim: float):
-    """``trim`` above ``row`` of the card (candles, lid), 1 on the skull below it."""
+def _crown_gain(tree, row: float, crown: float):
+    """``crown`` above ``row`` of the card (candles, lid), 1 on the skull below it."""
     split = tree.nodes.new("ShaderNodeSeparateXYZ")
     uv = tree.nodes.new("ShaderNodeTexCoord").outputs["UV"]
     tree.links.new(uv, split.inputs["Vector"])
     ramp = tree.nodes.new("ShaderNodeMapRange")
-    values = (1.0 - row - CROWN_SOFT, 1.0 - row + CROWN_SOFT, 1.0, trim)
+    values = (1.0 - row - CROWN_SOFT, 1.0 - row + CROWN_SOFT, 1.0, crown)
     for socket, value in zip(("From Min", "From Max", "To Min", "To Max"), values, strict=True):
         ramp.inputs[socket].default_value = value
     tree.links.new(split.outputs["Y"], ramp.inputs["Value"])
@@ -92,7 +103,7 @@ def _grade_card(obj, grade) -> None:
         source = base.links[0].from_socket
         gain = grade.trim_gain if part in TRIM_PARTS else 1.0
         if part in CROWN_ROW:
-            gain = _crown_gain(tree, CROWN_ROW[part], grade.trim_gain)
+            gain = _crown_gain(tree, CROWN_ROW[part], grade.crown_gain)
         tree.links.new(_bone_color(tree, source, grade, gain), base)
         bsdf.inputs["Specular IOR Level"].default_value = 0.0  # no milky sheen over the sockets
 

@@ -37,15 +37,21 @@ def test_only_the_two_small_cameras_of_the_mechanicus_set_are_graded():
 
 def test_grade_values():
     wide, feed = cm.NINE_GRADES["cog_wide"], cm.NINE_GRADES["cog_feed"]
-    assert (wide.key_gain, wide.rim_gain, wide.bone_range) == (9.0, 5.0, (0.0, 0.20))
-    assert (feed.key_gain, feed.rim_gain, feed.bone_range) == (6.0, 5.0, (0.02, 0.20))
+    assert (wide.key_gain, wide.rim_gain, wide.bone_range) == (10.0, 5.0, (0.0, 0.36))
+    assert (feed.key_gain, feed.rim_gain, feed.bone_range) == (7.0, 5.0, (0.0, 0.34))
     for g in (wide, feed):
-        assert g.key_color == (0.78, 0.90, 1.0)
-        assert g.bone_tint == (0.72, 0.88, 1.0)
-        assert g.shade_opacity == 0.92
-    assert (wide.trim_gain, wide.optic_gain) == (0.15, 3.0)
-    assert (feed.trim_gain, feed.optic_gain) == (0.15, 5.0)
-    assert (wide.shade_radius, feed.shade_radius) == ((0.75, 0.95), (0.85, 0.95))
+        assert (g.trim_gain, g.crown_gain, g.paint_mix) == (0.15, 0.42, 0.7)
+        assert g.shade_opacity == 0.88
+    assert (wide.optic_gain, feed.optic_gain) == (3.0, 5.0)
+    assert (wide.shade_radius, feed.shade_radius) == ((0.85, 1.05), (0.95, 1.05))
+
+
+@pytest.mark.parametrize("camera", sorted(cm.NINE_GRADES))
+def test_bone_stays_warm_ivory(camera):
+    """Same asset as on cog_close / cog_gap: a warm key and bone, never a blue cast."""
+    grade = cm.NINE_GRADES[camera]
+    for r, g, b in (grade.key_color, grade.bone_tint):
+        assert r >= g >= b >= 0.6
 
 
 @pytest.mark.parametrize("camera", ["cog_wide", "cog_feed"])
@@ -70,9 +76,9 @@ def _light(energy):
 
 @pytest.mark.parametrize(
     ("camera", "gain", "color"),
-    [("cog_feed", 6.0, (0.78, 0.90, 1.0)), ("cog_gap", 12.0, staging.KEY_COLOR)],
+    [("cog_feed", 7.0, (1.0, 0.87, 0.70)), ("cog_gap", 12.0, staging.KEY_COLOR)],
 )
-def test_key_light_of_ix_is_cool_only_on_a_graded_camera(monkeypatch, camera, gain, color):
+def test_key_light_of_ix_changes_only_on_a_graded_camera(monkeypatch, camera, gain, color):
     lights = {f"HostKey_{a}": _light(staging.KEY_ENERGY) for a in ("nine", "ferrum")}
     objects = types.SimpleNamespace(get=lights.get)
     fake = types.SimpleNamespace(data=types.SimpleNamespace(objects=objects))

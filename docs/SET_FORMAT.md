@@ -122,8 +122,10 @@ actually added is `grain_linear_amplitude() = grain_strength() * 0.25`.
 
 **IX on the small cameras.** On `reliquary_mechanicus_v1`, `cog_wide` and `cog_feed` show IX only
 20-30 px wide on a phone, so the chapel pass grades him there (`chapel_math.NINE_GRADES`,
-`blender/sets/nine_grade.py`): cool key light, greyed cool bone with dark sockets, a red optic, dim
-parchment, claws and candle crown, no specular sheen, and a soft dark shade card behind him that stops at the CRT glass.
+`blender/sets/nine_grade.py`), by tone rather than hue: the warm ivory of `cog_close` / `cog_gap`
+(warm key, mostly painted hue, a blue rim as the only cool edge), brighter, with dark sockets, a red
+optic, dim parchment and claws, a faintly lit candle crown, no specular sheen, and a soft dark shade
+card behind him that stops at the CRT glass.
 The camera is recognised by its lens and shift; `cog_close`, `cog_gap` and all other sets keep the
 plain host lights. Cast marks and framing are not involved.
 

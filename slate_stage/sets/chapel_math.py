@@ -85,8 +85,9 @@ def host_light_boost(set_ref: str | None) -> dict[str, tuple[float, float, float
 # --- IX separation on the small cameras -------------------------------------------------------
 # On ``cog_wide`` and ``cog_feed`` IX is 20-30 px wide on a phone and, lit warm, was the same
 # colour and brightness as the wax, brass and candles around it. There (and only there: IX reads on
-# ``cog_close`` and ``cog_gap``) he is graded as cool bone with dark sockets and a red optic, and
-# stands on a soft dark patch that dims the fixtures behind him.
+# ``cog_close`` and ``cog_gap``) he is separated by tone, not hue: the same warm ivory bone as on
+# those two cameras but brighter, with dark sockets and a red optic, on a soft dark patch that dims
+# the fixtures behind him.
 @dataclass(frozen=True)
 class NineGrade:
     """Look of IX on one camera; lengths of the shade are in units of the cast-mark scale."""
@@ -96,7 +97,9 @@ class NineGrade:
     key_color: tuple[float, float, float]
     bone_tint: tuple[float, float, float]  # colour of the greyed skull at full brightness
     bone_range: tuple[float, float]  # painted linear luma drawn black / at full bone brightness
-    trim_gain: float  # parchment, claws, candles and lid stay below the bone: a clean skull shape
+    trim_gain: float  # parchment and claws stay below the bone: a clean skull shape
+    crown_gain: float  # candles and lid on top of the skull
+    paint_mix: float  # hue of the bone: 0 = flat ``bone_tint``, 1 = the painted card
     optic_gain: float  # the red optic: the one warm accent on the cool skull
     shade_radius: tuple[float, float]
     shade_opacity: float
@@ -107,26 +110,30 @@ NINE_SHADE_DEPTH_Y = 0.3  # behind both hosts (y ~ 0), in front of the screen an
 NINE_SHADE_CENTER = (0.0, -0.06)  # skull centre from the cast mark, in units of the scale
 NINE_GRADES: dict[str, NineGrade] = {
     "cog_wide": NineGrade(
-        key_gain=9.0,
-        rim_gain=5.0,
-        key_color=(0.78, 0.90, 1.0),
-        bone_tint=(0.72, 0.88, 1.0),
-        bone_range=(0.0, 0.20),
+        key_gain=10.0,
+        rim_gain=5.0,  # the staging rim is blue: the only cool edge
+        key_color=(1.0, 0.87, 0.70),
+        bone_tint=(1.0, 0.87, 0.66),
+        bone_range=(0.0, 0.36),
         trim_gain=0.15,
+        crown_gain=0.42,
+        paint_mix=0.7,
         optic_gain=3.0,
-        shade_radius=(0.75, 0.95),
-        shade_opacity=0.92,
+        shade_radius=(0.85, 1.05),
+        shade_opacity=0.88,
     ),
     "cog_feed": NineGrade(
-        key_gain=6.0,  # the marks put the lights closer to him here
+        key_gain=7.0,  # the marks put the lights closer to him here
         rim_gain=5.0,
-        key_color=(0.78, 0.90, 1.0),
-        bone_tint=(0.72, 0.88, 1.0),
-        bone_range=(0.02, 0.20),
+        key_color=(1.0, 0.87, 0.70),
+        bone_tint=(1.0, 0.87, 0.66),
+        bone_range=(0.0, 0.34),
         trim_gain=0.15,
+        crown_gain=0.42,
+        paint_mix=0.7,
         optic_gain=5.0,
-        shade_radius=(0.85, 0.95),
-        shade_opacity=0.92,
+        shade_radius=(0.95, 1.05),
+        shade_opacity=0.88,
     ),
 }
 
