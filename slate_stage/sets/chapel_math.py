@@ -63,7 +63,7 @@ HOST_LIGHT_BOOST: dict[str, tuple[float, float, float]] = {
 }
 MECHANICUS_HOST_LIGHT_BOOST: dict[str, tuple[float, float, float]] = {
     "ferrum": (11.0, 4.0, 0.03),
-    "nine": (5.0, 2.5, 0.08),
+    "nine": (12.0, 9.0, 0.08),  # IX must stand out from the dark louvred wings at 390 px
 }
 
 
@@ -253,9 +253,10 @@ BRASS_RIM_REACH_M = 0.55  # strip centre beyond the armor edge (metres)
 BRASS_RIM_FORWARD_M = 0.18  # strip plane in front of the screen origin (towards the camera)
 BRASS_RIM_THICKNESS_M = 0.22  # strip width across its short side
 # The strips mirror straight into the camera, so their energy sets the bevel highlight level: at
-# 112/60/75 W they were clipped pale-gold bars. "right" mirrors off a flat face of the screen that
-# the punch-in cameras show at 4x, so it stays the lowest.
-BRASS_RIM_ENERGY_W = {"top": 14.0, "bottom": 9.0, "left": 11.0, "right": 3.0}
+# 112/60/75 W they were clipped pale-gold bars. "left" also mirrors off the outer chamfer of the
+# left louvred wing (cog_wide column 146: p95 209 at 11 W). "right" mirrors off a flat face of the
+# screen that the punch-in cameras show at 4x, so it stays the lowest.
+BRASS_RIM_ENERGY_W = {"top": 14.0, "bottom": 9.0, "left": 7.0, "right": 3.0}
 BRASS_RIM_SPECULAR = 2.0  # light specular_factor: dominates the reflection
 BRASS_RIM_DIFFUSE = 0.04  # light diffuse_factor: barely lifts the armor face
 
@@ -307,3 +308,12 @@ BRASS_FILL_ENERGY_W = 44.0
 BRASS_FILL_POS = (0.0, -3.0, 2.2)
 BRASS_FILL_ROTATION_DEG = (75.0, 0.0, 0.0)
 BRASS_FILL_SIZE_M = (5.0, 3.0)
+
+# The bronze funnel round the CRT is excluded from the rim and brass fill groups (it lines the
+# glass), and its walls face the screen centre, so as a metal it mirrored nothing and read as a
+# featureless black ring (29% of the cog_feed non-glass pixels below 5/255). On the host copy it
+# is made less metallic and gets its own fill, linked to the funnel alone: no light reaches the
+# glass.
+FUNNEL_NAME_PART = "_InnerFunnel"
+MECHANICUS_FUNNEL_METALLIC = 0.3  # mechanicus_screen Mat_DarkBronze: 0.90
+FUNNEL_FILL_ENERGY_W = 150.0  # placed and sized like the brass fill

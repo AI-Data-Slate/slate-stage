@@ -556,17 +556,40 @@ def _build_brass_rim(ctx, root, am, cm, atm) -> None:
                 light.keyframe_insert("energy", frame=frame)
 
 
+def _funnel_receivers(root, cm):
+    """Collection of the CRT funnel meshes of the 3D screen, or None."""
+    if not hasattr(bpy.types, "ObjectLightLinking"):
+        return None
+    stack = [o for o in root.children if o.get("slate_set_layer") == "mechanicus_screen_host"]
+    found = []
+    while stack:
+        obj = stack.pop()
+        stack.extend(obj.children)
+        if obj.type == "MESH" and cm.FUNNEL_NAME_PART in obj.name:
+            found.append(obj)
+    if not found:
+        return None
+    collection = bpy.data.collections.new("Set_funnel_fill_receivers")
+    for obj in found:
+        collection.objects.link(obj)
+    return collection
+
+
 def _build_brass_fill(ctx, root, cm, atm) -> None:
-    """One broad warm reflection per screen rim group, so the metal is not a black hole."""
+    """One broad warm reflection per screen group, so the metal is not a black hole."""
     receivers = _screen_receivers(root)
     if receivers is None:
         return
-    for group, collection in receivers.items():
+    fills = [(name, coll, cm.BRASS_FILL_ENERGY_W) for name, coll in receivers.items()]
+    funnel = _funnel_receivers(root, cm)
+    if funnel is not None:
+        fills.append(("funnel", funnel, cm.FUNNEL_FILL_ENERGY_W))
+    for group, collection, energy_w in fills:
         light = bpy.data.lights.new(f"Set_{group}_fill", "AREA")
         light.shape = "RECTANGLE"
         light.size, light.size_y = cm.BRASS_FILL_SIZE_M
         light.color = cm.BRASS_RIM_COLOR
-        light.energy = cm.BRASS_FILL_ENERGY_W
+        light.energy = energy_w
         light.volume_factor = 0.0
         light.use_shadow = False
         obj = atm._link(bpy.data.objects.new(light.name, light), root)

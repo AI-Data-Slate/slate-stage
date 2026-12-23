@@ -201,7 +201,7 @@ def test_mechanicus_host_boost_and_lift_are_scoped_to_that_set(monkeypatch):
     monkeypatch.setattr(chapel, "bpy", _fake_bpy(lights))
     chapel._boost_host_lights("reliquary_mechanicus_v1")
     assert lights["HostKey_ferrum"].data.energy == pytest.approx(staging.KEY_ENERGY * 11)
-    assert lights["HostRim_nine"].data.energy == pytest.approx(staging.RIM_ENERGY * 2.5)
+    assert lights["HostRim_nine"].data.energy == pytest.approx(staging.RIM_ENERGY * 9)
 
     card, emission = _card("wall")
     chapel._apply_lift(types.SimpleNamespace(children=[card]), cm, "reliquary_mechanicus_v1")
