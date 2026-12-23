@@ -2,14 +2,21 @@
 
 The hosts' art is private, so the numbers it contributes are recorded here: canvas sizes come
 from ``assets/rigs/*/manifest.yaml``, IX's bone span from ``rig_R045.json`` (``bone``), the watch
-head's from ``watch/head.png``, Ferrum's hood from ``rig.json`` (``regions.head``) and the alpha
-extents from the approved PNGs.
+head's from ``watch/head.png``, Ferrum's hood per variant from the ``ferrum_rig_*`` fixtures
+(``regions.head``) and the alpha extents from the approved PNGs. The watch view is measured as
+the union of its drawn layer cards, from the binding recorded in ``test_nine_watch_layout``.
 """
 
 from __future__ import annotations
 
-import pytest
+import json
+from pathlib import Path
 
+import pytest
+from test_import_yp import RIGS, SETUPS
+from test_nine_watch_layout import META, SIZES
+
+from slate_stage.rigs import nine_watch_layout as wl
 from slate_stage.rigs.manifest import load_manifest
 from slate_stage.rigs.paths import manifest_path
 from slate_stage.sets import reliquary_math as rm
@@ -27,7 +34,13 @@ BONE_PCT = {
     "r045": 49.92 - 8.01,  # of the card height
     "watch": (955 - 225) / 1909 * 100,  # head.png bone, in R045 paint px
 }
-HOOD_PCT = 2 * 8.73  # staff and nostaff paint the same hood
+HOOD_PCT = {  # of the card height
+    v: 2
+    * json.loads((Path(__file__).parent / f"fixtures/ferrum_rig_{v}.json").read_text())["regions"][
+        "head"
+    ]["r"][1]
+    for v in ("staff", "nostaff")
+}
 TABLES = [("calibrated", c, t) for c, t in rm.CALIBRATED_CAST_MARKS.items()] + [
     ("host", c, t) for c, t in rm.HOST_FEED_CAST_MARKS.items()
 ]
@@ -46,31 +59,65 @@ def _origin_u(camera: str, mark: dict) -> float:
     return (wide_x - x0) * rm.FRAME_W / (x1 - x0)
 
 
+def _bone_hood(camera: str, table: dict) -> float:
+    nine, ferrum = table["nine"], table["ferrum"]
+    bone = BONE_PCT[nine["rig_variant"]] * _height_px(camera, nine, "skull_mk3")
+    return bone / (HOOD_PCT[ferrum["rig_variant"]] * _height_px(camera, ferrum, "adept_v3"))
+
+
+def _x_extent_px(camera: str, mark: dict) -> tuple[float, float]:
+    """Left and right edge of one host as drawn in the camera crop."""
+    variant = mark["rig_variant"]
+    if variant in CARDS:
+        rig, (w, h), origin_x, alpha = CARDS[variant]
+        width = _height_px(camera, mark, rig) * w / h
+        left = _origin_u(camera, mark) - origin_x / 100 * width
+        return left + alpha[0] / 100 * width, left + alpha[1] / 100 * width
+    assert variant == "watch", variant
+    x, y, z = mark["position"]
+    us = []
+    for name, card in wl.layout(META, SIZES).items():
+        if name not in wl.DRAW_ORDER:
+            continue
+        (w, h), (px, py) = card.size_px, (p / 100 for p in card.pivot_pct)
+        for corner in ((u, v) for u in (-px * w, (1 - px) * w) for v in (-py * h, (1 - py) * h)):
+            dx = card.local_xz[0] + wl._rotate(corner, card.roll_deg)[0] * wl.MPP
+            world = [x + dx * mark["scale"], y + card.depth_m * mark["scale"], z]
+            us.append(_origin_u(camera, {"position": world}))
+    return min(us), max(us)
+
+
+def _assert_inside_frame(camera: str, table: dict) -> None:
+    for actor, mark in table.items():
+        x0, x1 = _x_extent_px(camera, mark)
+        assert x0 >= SIDE_MARGIN_PX and x1 <= rm.FRAME_W - SIDE_MARGIN_PX, (actor, x0, x1)
+
+
 @pytest.mark.parametrize(("kind", "camera", "table"), TABLES, ids=IDS)
 def test_nine_bone_is_head_sized(kind, camera, table):
-    bone = BONE_PCT[table["nine"]["rig_variant"]] * _height_px(camera, table["nine"], "skull_mk3")
-    hood = HOOD_PCT * _height_px(camera, table["ferrum"], "adept_v3")
-    assert bone / hood <= MAX_BONE_HOOD
+    assert _bone_hood(camera, table) <= MAX_BONE_HOOD
 
 
 def test_cog_gap_matches_the_ep16_look():
-    table = rm.CALIBRATED_CAST_MARKS["cog_gap"]
-    bone = BONE_PCT["r045"] * _height_px("cog_gap", table["nine"], "skull_mk3")
-    hood = HOOD_PCT * _height_px("cog_gap", table["ferrum"], "adept_v3")
-    assert 0.7 <= bone / hood <= 0.8
+    assert 0.7 <= _bone_hood("cog_gap", rm.CALIBRATED_CAST_MARKS["cog_gap"]) <= 0.8
 
 
 @pytest.mark.parametrize(("kind", "camera", "table"), TABLES, ids=IDS)
 def test_hosts_inside_the_frame_sideways(kind, camera, table):
-    for actor, mark in table.items():
-        # the watch view is layered; its safe box is covered by test_nine_watch_layout
-        if mark["rig_variant"] not in CARDS:
-            continue
-        rig, (w, h), origin_x, alpha = CARDS[mark["rig_variant"]]
-        width = _height_px(camera, mark, rig) * w / h
-        left = _origin_u(camera, mark) - origin_x / 100 * width
-        x0, x1 = (left + a / 100 * width for a in alpha)
-        assert x0 >= SIDE_MARGIN_PX and x1 <= rm.FRAME_W - SIDE_MARGIN_PX, (actor, x0, x1)
+    _assert_inside_frame(camera, table)
+
+
+@pytest.mark.parametrize("setup_id", list(import_yp.CAMERA_FOR_SETUP))
+def test_importer_emits_framed_head_sized_marks(setup_id):
+    """Regenerating the excerpt must not bring back the oversized IX or the clipped Ferrum."""
+    manifests = {r: load_manifest(manifest_path(r)) for r in ("skull_mk3", "adept_v3")}
+    setups = {s["id"]: s for s in import_yp.build_setups(SETUPS, RIGS, manifests)}
+    camera, marks = import_yp.CAMERA_FOR_SETUP[setup_id], setups[setup_id]["cast_marks"]
+    ratio = _bone_hood(camera, marks)
+    assert ratio <= MAX_BONE_HOOD
+    if camera == "cog_gap":
+        assert 0.7 <= ratio <= 0.8
+    _assert_inside_frame(camera, marks)
 
 
 def test_recorded_canvases_match_the_manifests():
@@ -78,13 +125,3 @@ def test_recorded_canvases_match_the_manifests():
         manifest = load_manifest(manifest_path(rig))
         assert manifest.variants[variant].origin_pct[0] == origin_x
         assert import_yp._variant_dims(manifest, variant) == size
-
-
-def test_importer_caps_an_oversized_nine_and_leaves_a_small_one():
-    ferrum = {"position": [0.0, 0.0, 0.0], "scale": 0.688636}
-    big = {"position": [0.0, 0.0, 0.0], "scale": 0.547801}
-    args = ((8.01, 49.92), 8.73, 1.8, 2.2)
-    capped = import_yp.cap_shared_nine(big, ferrum, *args)
-    hood = HOOD_PCT * ferrum["scale"] * 2.2
-    assert BONE_PCT["r045"] * capped["scale"] * 1.8 / hood == pytest.approx(0.75, abs=1e-4)
-    assert import_yp.cap_shared_nine(capped, ferrum, *args) == capped  # never applied twice
