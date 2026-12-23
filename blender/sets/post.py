@@ -104,7 +104,7 @@ def build(ctx: dict) -> None:
     layers = nodes.new("CompositorNodeRLayers")
     glare = nodes.new("CompositorNodeGlare")
     glare.inputs["Type"].default_value = "Bloom"
-    glare.inputs["Threshold"].default_value = look_math.bloom_threshold()
+    glare.inputs["Threshold"].default_value = look_math.bloom_threshold(ctx.get("set_ref"))
     links.new(layers.outputs["Image"], glare.inputs["Image"])
 
     vw, vh = VIGNETTE_SIZE

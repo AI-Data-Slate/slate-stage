@@ -113,9 +113,9 @@ on `glass_rect_world()` (a missing still logs one line and builds nothing).
 **Post.** Hook `post` (`show` and `hero` only) builds a compositor node group
 (Blender 5.x: `bpy.data.node_groups.new(.., "CompositorNodeTree")` assigned to
 `scene.compositing_node_group`, one `Image` output socket): `Render Layers ->
-Glare (Bloom, Threshold 0.8) -> Mix Multiply (vignette image) -> Mix Add (grain
+Glare (Bloom, Threshold 0.8; 1.6 on reliquary_mechanicus_v1) -> Mix Multiply (vignette image) -> Mix Add (grain
 image) -> Group Output`. Numbers come from `slate_stage/sets/look_math.py`:
-`vignette_gain(r) = cos(pi/5 * min(r, 1)) ** 4`, `bloom_threshold() = 0.8`,
+`vignette_gain(r) = cos(pi/5 * min(r, 1)) ** 4`, `bloom_threshold(set_ref) = 0.8` (1.6 on `reliquary_mechanicus_v1`),
 `grain_strength() = 13/255`. The compositor adds grain to scene-linear values and
 the Standard view transform amplifies it on this dark set, so the amplitude
 actually added is `grain_linear_amplitude() = grain_strength() * 0.25`.

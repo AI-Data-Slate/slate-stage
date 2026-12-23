@@ -23,6 +23,7 @@ def build(ctx: dict):
         return None
     root.name = "ReliquaryMechanicusSet"
     from sets.crt_glass import resolve_glass_png
+    from slate_stage.sets.chapel_math import MECHANICUS_TUBE_FILAMENT_STRENGTH
     from slate_stage.sets.mechanicus_screen_math import sequence_settings
     from slate_stage.sets.reliquary_math import host_screen_placement
 
@@ -41,6 +42,9 @@ def build(ctx: dict):
         else None
     )
     mats = _screen.build_material_library()
+    # this host copy only: the stand-alone mechanicus_screen_v1 keeps its tube glow
+    filament = mats["tube_filament"].node_tree.nodes["Principled BSDF"]
+    filament.inputs["Emission Strength"].default_value = MECHANICUS_TUBE_FILAMENT_STRENGTH
     screen = _screen.build_mechanicus_screen(
         "MechanicusScreen_ReliquaryHost",
         mats=mats,

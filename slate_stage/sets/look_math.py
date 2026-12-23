@@ -11,6 +11,9 @@ import math
 
 GRAIN_LEVELS = 13  # ffmpeg ``noise=alls=13`` on a 0..255 scale
 BLOOM_THRESHOLD = 0.8
+# per set override: at 0.8 the brass, candles and hosts of the mechanicus studio bloomed into a
+# golden veil (EP18: dark fraction 0.19 -> 0.40 on cog_close with the bloom off).
+SET_BLOOM_THRESHOLD = {"reliquary_mechanicus_v1": 1.6}
 # 0.25 speckled dark procedural/linear regions badly (EP16 stage-run-r03 review); 0.04 keeps a
 # subtle film grain that does not smudge CRT typography.
 GRAIN_LINEAR_GAIN = 0.04
@@ -40,6 +43,6 @@ def vignette_gain(r: float) -> float:
     return math.cos(vignette_angle() * min(max(r, 0.0), 1.0)) ** 4
 
 
-def bloom_threshold() -> float:
-    """Glare threshold of the bloom."""
-    return BLOOM_THRESHOLD
+def bloom_threshold(set_ref: str | None = None) -> float:
+    """Glare threshold of the bloom for ``set_ref``."""
+    return SET_BLOOM_THRESHOLD.get(set_ref, BLOOM_THRESHOLD)

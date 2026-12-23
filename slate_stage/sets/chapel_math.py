@@ -23,9 +23,29 @@ LIFTED_SETS = ("reliquary_v1", "reliquary_mechanicus_v1")
 LAYER_LIFT: dict[str, float] = {"wall": 1.5, "housing": 1.3, "candles": 1.12, "foreground": 1.18}
 
 
+# --- reliquary_mechanicus_v1 grade (EP16 v7 parity) -------------------------------------------
+# The host set is graded on its own so ``reliquary_v1`` keeps its numbers. The brass chapel pass
+# read golden and clipped on the EP18 host shots (mean 0.27, dark 13-19%); these values were tuned
+# on real renders against the aired EP16 v7 (mean 0.16-0.19, dark 43-57%).
+MECHANICUS_SET = "reliquary_mechanicus_v1"
+MECHANICUS_LAYER_LIFT: dict[str, float] = {
+    "wall": 1.15,
+    "housing": 1.1,
+    "candles": 1.02,
+    "foreground": 1.05,
+}
+MECHANICUS_CANDLE_LIGHT_W = 36.0  # plate candle point lights (default: atmosphere.LIGHT_ENERGY_W)
+MECHANICUS_FLAME_STRENGTH = 2.2  # plate and bank flame cards (default 4.0 / 5.0)
+MECHANICUS_VOLUME_DENSITY = 0.01  # incense haze (default: atmosphere.CHAPEL_VOLUME_DENSITY)
+MECHANICUS_TUBE_FILAMENT_STRENGTH = 3.0  # vacuum tubes of the 3D screen (material default 13.5)
+
+
 def layer_lift(set_ref: str | None, layer: str) -> float:
     """Emission multiplier of a layer card; 1.0 for sets that keep the plate as painted."""
-    return LAYER_LIFT.get(layer, 1.0) if set_ref in LIFTED_SETS else 1.0
+    if set_ref not in LIFTED_SETS:
+        return 1.0
+    table = MECHANICUS_LAYER_LIFT if set_ref == MECHANICUS_SET else LAYER_LIFT
+    return table.get(layer, 1.0)
 
 
 # --- cogitator glass emission floor -------------------------------------------------------
@@ -41,6 +61,15 @@ HOST_LIGHT_BOOST: dict[str, tuple[float, float, float]] = {
     "ferrum": (24.0, 6.0, 0.03),
     "nine": (6.0, 3.0, 0.08),
 }
+MECHANICUS_HOST_LIGHT_BOOST: dict[str, tuple[float, float, float]] = {
+    "ferrum": (11.0, 4.0, 0.03),
+    "nine": (5.0, 2.5, 0.08),
+}
+
+
+def host_light_boost(set_ref: str | None) -> dict[str, tuple[float, float, float]]:
+    """``actor id -> (key gain, rim gain, volume factor)`` of the chapel set ``set_ref``."""
+    return MECHANICUS_HOST_LIGHT_BOOST if set_ref == MECHANICUS_SET else HOST_LIGHT_BOOST
 
 # --- candle banks -------------------------------------------------------------------------
 BANK_INDEX_BASE = 2000  # flicker index base: apart from the plate lights (0..) and flames (1000..)
@@ -223,10 +252,10 @@ STEEL_RIM_GAIN = 0.7
 BRASS_RIM_REACH_M = 0.55  # strip centre beyond the armor edge (metres)
 BRASS_RIM_FORWARD_M = 0.18  # strip plane in front of the screen origin (towards the camera)
 BRASS_RIM_THICKNESS_M = 0.22  # strip width across its short side
-# ~0.75x the first pass: the bezel bloom (post.py glare) spills onto the glass rect edge above it
-# "right" mirrors off a flat face of the screen that the punch-in cameras show at 4x: at 98 W it
-# was a clipped white rail behind IX on cog_gap, so it is far below the other strips.
-BRASS_RIM_ENERGY_W = {"top": 112.0, "bottom": 60.0, "left": 75.0, "right": 8.0}
+# The strips mirror straight into the camera, so their energy sets the bevel highlight level: at
+# 112/60/75 W they were clipped pale-gold bars. "right" mirrors off a flat face of the screen that
+# the punch-in cameras show at 4x, so it stays the lowest.
+BRASS_RIM_ENERGY_W = {"top": 14.0, "bottom": 9.0, "left": 11.0, "right": 3.0}
 BRASS_RIM_SPECULAR = 2.0  # light specular_factor: dominates the reflection
 BRASS_RIM_DIFFUSE = 0.04  # light diffuse_factor: barely lifts the armor face
 
@@ -268,3 +297,13 @@ def brass_rim_lights() -> list[dict]:
         }
         for i, (name, pos, rot, size) in enumerate(specs)
     ]
+
+
+# --- brass fill: one broad soft reflection for the screen metal ---------------------------------
+# The screen materials are metallic (no diffuse response), so with low rim strips the bezel was a
+# black hole. A large warm area light behind the camera is mirrored evenly by the front faces and
+# shows the brass texture without a line highlight. Linked to the screen rim groups only.
+BRASS_FILL_ENERGY_W = 44.0
+BRASS_FILL_POS = (0.0, -3.0, 2.2)
+BRASS_FILL_ROTATION_DEG = (75.0, 0.0, 0.0)
+BRASS_FILL_SIZE_M = (5.0, 3.0)

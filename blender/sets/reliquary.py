@@ -24,7 +24,7 @@ except ImportError:  # pragma: no cover - exercised only outside Blender
 SET_REF = "reliquary_v1"
 # (warm multiplier, emission strength) for the painted housing plate on the host-capable chapel:
 # a brass lift (R>G>B) so it reads warm brass rather than dark olive (Review #49).
-HOUSING_BRASS = ((2.30, 1.80, 0.95), 2.2)
+HOUSING_BRASS = ((2.30, 1.80, 0.95), 1.5)
 HOUSING_BRASS_GAMMA = 1.6  # > 1 sinks the dark olive body, keeps the painted metal catch-lights
 
 
