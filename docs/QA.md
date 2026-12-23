@@ -223,8 +223,10 @@ together in a short window, but three different frames in every window of three 
 touches `stage_qa.json` (scene receipts bind its sha).
 
 **Input binding (`--run`).** The whole manifest passes `import_long_manifest.validate_manifest`
-(structure, `manifest_sha256`, contiguous windows) and holds only known window kinds before host
-windows are picked; otherwise exit `2`. Frames are selected by decoded frame index in one full
+(structure, `manifest_sha256`, contiguous windows), and every window agrees with
+`schema/routing_matrix.v1.json`, before host windows are picked; otherwise exit `2`. `setup` must be
+known, `kind` and `camera` must equal its matrix entry, and so must `route`, except that a host
+window with a truthy `controls.curse` takes the `censor` route (it is still measured). Frames are selected by decoded frame index in one full
 decode pass, never by a timestamp seek. The video must run at exactly `fps_num/fps_den`, with
 evenly spaced timestamps, and hold exactly `total_frames` frames; otherwise every host window fails
 (exit `1`). The setup is resolved at the render timestamp of every sampled frame (`n / fps`, with
@@ -246,10 +248,11 @@ and compared without rounding to 8 bits.
 
 p50 and p90 are reported (as 8-bit levels), not gated. The rail band is the right outer chamfer of the 3D brass
 bezel, projected from `mechanicus_screen_math` / `reliquary_math` (`look_parity.rail_box`);
-`cog_close` does not frame it. It takes the p95 of the whole band, so a bright prop crossing the
-band can also trip it, and a hot strip holding under 5% of the band's pixels (2 px of 44 on
-`cog_gap`, full height) does not. That is deliberate: gating every pixel column at 190 instead
-fails 62 of the 91 aired EP16 v7 windows on their narrow highlights.
+`cog_close` does not frame it. The value is the highest exact nearest-rank p95 of any
+`RAIL_STRIP_PX` (8px) wide contiguous vertical strip of the band, sliding by 1px (the whole band if
+it is narrower). Limit of the rule: a 1px strip shorter than 40% of the band height passes (it is at
+most 5% of the 8px strip). A full-height 1px strip fails, and so can a bright prop covering more
+than 5% of one 8px strip.
 
 **Glass rule.** When the setup has a `glass_ref` (emissive CRT card), the on-screen part of
 `reliquary_math.glass_rect_for_set` is left out of mean, p50, p90, clip and dark fraction.
@@ -257,9 +260,7 @@ fails 62 of the 91 aired EP16 v7 windows on their narrow highlights.
 neither null nor a non-empty string fails.
 
 **Fail closed.** Unreadable or missing frame or video, missing manifest, zero host windows,
-missing or schema-invalid `scene.yaml`, a window whose `kind` contradicts its route or camera
-(`host` means `candidate_stage`; any other kind means neither that route nor a camera; exit `2`),
-no matching beat, a camera/set outside `applies_to` of
+missing or schema-invalid `scene.yaml`, no matching beat, a camera/set outside `applies_to` of
 `slate_stage/qa/reference/ep16_v7_look.json`, an effective camera that is not the calibrated one, or
 a frame that is not 1920x1080. A NaN, infinite or oversized number in the config, manifest or scene
 is an input error (exit `2`). Once the arguments parse, every error, expected or not, replaces the
@@ -278,11 +279,12 @@ not require the receipt to exist).
 **Calibration** (thresholds above, three frames per host window). The EP16 v7 figures are not
 from the unmodified run: they need a manifest copy with a shortened outro (below).
 
-- Aired EP16 v7 (scene files regenerated with `import_long_manifest`): 4 of 91 windows fail.
-  `cog_feed` 3 of 34 on rail p95 (192.7, 199.1, 197.9; `scene_05` w04, w05, w12), `cog_wide` 1 of 14
-  on dark fraction (0.742, `scene_06` w12), `cog_gap` 0 of 31, `cog_close` 0 of 12. The aired master
-  is the painted-plate composite and has no 3D rail, so its rail readings are painted art. Its outro
-  was cut to 19464 frames while its manifest still says 19555, so `--run` rejects the pair as is;
+- Aired EP16 v7 (scene files regenerated with `import_long_manifest`), all 91 host windows:
+  7 fail. Rail p95 fails 6 in `cog_feed` (max 212.1), 0 in `cog_gap` (max 188.8), 0 in `cog_wide`
+  and `cog_close`. Dark fraction fails 1 `cog_wide` window (0.742 with the glass left out, `scene_06` w12). The aired
+  master is the painted-plate composite and has no 3D rail, so its rail readings are painted art:
+  these rail failures say nothing about the 3D bezel, and a `--run` of this master does not pass.
+  Its outro was cut to 19464 frames while its manifest still says 19555, so `--run` rejects the pair as is;
   these numbers come from a copy of the manifest with the outro window shortened and re-signed.
 - EP17 r007: 98 of 98 fail on mean and clip.
 

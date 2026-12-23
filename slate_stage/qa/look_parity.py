@@ -30,6 +30,7 @@ from pydantic import ValidationError
 
 from slate_stage.camera_program import active_setup, camera_state_at
 from slate_stage.qa.ssim import UsageError
+from slate_stage.routing import load_matrix
 from slate_stage.schema import Scene
 from slate_stage.sets import mechanicus_screen_math as msm
 from slate_stage.sets import reliquary_math as rm
@@ -49,6 +50,7 @@ DARK_LEVEL = 0.12  # a pixel below this is dark
 MAX_MEAN = 0.24
 MAX_CLIP_FRACTION = 0.005
 MAX_RAIL_P95 = 190  # 0-255
+RAIL_STRIP_PX = 8  # width of the vertical strips of the rail box that are measured
 MIN_DARK_FRACTION = 0.35
 MAX_DARK_FRACTION = 0.70
 DEFAULT_THRESHOLDS: dict[str, float] = {
@@ -62,7 +64,6 @@ DEFAULT_THRESHOLDS: dict[str, float] = {
 SAMPLE_INSET_S = 0.5  # opening / end samples stay this far inside the window (cuts, fades)
 _EPISODE_RE = re.compile(r"[a-z0-9_]+")
 _SCENE_RE = re.compile(r"[A-Za-z0-9_]+")
-WINDOW_KINDS = frozenset({"host", "insert", "specialist", "bookend"})  # long_manifest.schema.json
 MAX_NUMBER = 1e12  # no config, manifest or scene number is anywhere near this
 MAX_FPS = 1000
 DECODE_TIMEOUT_S = 1800
@@ -193,10 +194,23 @@ def _exact_stats(rgb: Image.Image, luma: Image.Image, mask: Image.Image | None) 
     }
 
 
-def _exact_p95(luma: Image.Image) -> float:
-    """Nearest-rank 95th percentile, 0-255."""
-    values = sorted(memoryview(luma.tobytes()).cast("i"))
-    return values[(95 * len(values) + 99) // 100 - 1] / LUMA_ONE
+def _strip_p95(luma: Image.Image) -> float:
+    """Largest nearest-rank 95th percentile of any ``RAIL_STRIP_PX``-wide vertical strip, 0-255.
+
+    The strip slides by 1px; a narrower image is measured whole.
+    """
+    values = memoryview(luma.tobytes()).cast("i").tolist()
+    width, height = luma.size
+    strip = min(RAIL_STRIP_PX, width)
+    columns = [values[x::width] for x in range(width)]
+    rank = (95 * strip * height + 99) // 100 - 1
+    return (
+        max(
+            sorted(v for column in columns[x : x + strip] for v in column)[rank]
+            for x in range(width - strip + 1)
+        )
+        / LUMA_ONE
+    )
 
 
 def _glass_problem(glass_ref: object) -> str | None:
@@ -234,7 +248,7 @@ def frame_stats(
     out.update(_exact_stats(rgb, luma, mask))
     out["glass_excluded"] = list(excluded) if excluded else None
     box = rail_box(camera) if set_ref in BRASS_RIM_SETS else None
-    out["rail_p95"] = _exact_p95(luma.crop(box)) if box else None
+    out["rail_p95"] = _strip_p95(luma.crop(box)) if box else None
     return out
 
 
@@ -566,12 +580,32 @@ def _resolve(
     return camera, setup.set_ref, setup.glass_ref
 
 
+def _route_problem(window: dict, matrix: dict) -> str | None:
+    """``"field: reason"`` where a window contradicts the routing matrix, else ``None``."""
+    for field in ("setup", "kind", "camera", "route"):
+        if field not in window:
+            return f"{field}: missing {field}"
+    setup = window["setup"]
+    spec = matrix["setups"].get(setup) if isinstance(setup, str) else None
+    if spec is None:
+        return f"setup: unknown setup {setup!r}"
+    controls = window.get("controls")
+    if controls is not None and not isinstance(controls, dict):
+        return "controls: must be an object"
+    want = {key: spec[key] for key in ("kind", "camera", "route")}
+    if spec["kind"] == "host" and (controls or {}).get("curse"):
+        want["route"] = matrix["censor"]["route"]
+    for field, expected in want.items():
+        if window[field] != expected:
+            return f"{field}: {window[field]!r}, but setup {setup!r} requires {expected!r}"
+    return None
+
+
 def _read_manifest(run: Path) -> tuple[dict, list[dict], dict[str, int], Fraction]:
     """``(manifest, host windows, scene origin frames, fps)``; ``UsageError`` when unusable.
 
-    The whole manifest is validated (structure, digest, contiguous windows) before any window is
-    picked by ``kind``, and ``kind`` must agree with the window's route and camera: a host window
-    is rendered by the stage (``candidate_stage``), every other one is not and names no camera.
+    The whole manifest is validated (structure, digest, contiguous windows, every window against
+    the routing matrix) before any window is picked by ``kind``.
     """
     path = run / "manifest" / "long_manifest.json"
     try:
@@ -587,16 +621,9 @@ def _read_manifest(run: Path) -> tuple[dict, list[dict], dict[str, int], Fractio
         origins: dict[str, int] = {}
         for w in windows:
             wid = w["window_id"]
-            if w["kind"] not in WINDOW_KINDS:
-                raise UsageError(f"cannot use {path}: {wid}: unknown kind {w['kind']!r}")
-            host = w["kind"] == "host"
-            if host != (w["route"] == "candidate_stage") or (
-                not host and w.get("camera") is not None
-            ):
-                raise UsageError(
-                    f"cannot use {path}: {wid}: kind {w['kind']!r} contradicts route "
-                    f"{w['route']!r} and camera {w.get('camera')!r}"
-                )
+            problem = _route_problem(w, load_matrix())
+            if problem:
+                raise UsageError(f"cannot use {path}: {wid}: {problem}")
             if type(w["start_frame"]) is not int or type(w["end_frame"]) is not int:
                 raise UsageError(f"cannot use {path}: {wid}: frames must be integers")
             if not _SCENE_RE.fullmatch(w["scene_id"]):

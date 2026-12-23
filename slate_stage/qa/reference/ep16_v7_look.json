@@ -19,7 +19,7 @@
     "clip_fraction": 0.0032,
     "dark_fraction": 0.4787,
     "glass_excluded": null,
-    "rail_p95": 151.3592
+    "rail_p95": 170.0046
   },
   "stats_glass_excluded": {
     "mean": 0.1764,
@@ -33,7 +33,7 @@
       176,
       1080
     ],
-    "rail_p95": 151.3592
+    "rail_p95": 170.0046
   },
   "applies_to": {
     "reliquary_mechanicus_v1": [

@@ -169,9 +169,9 @@ def test_sample_frames_stay_inside_the_window():
 # --- recorded measurements of the real frames (full frame, no glass_ref) ------------------------
 
 RECORDED = {
-    "ep16_v7_t2": (0.1787, 0.0032, 0.4787, 151.3592, []),
-    "cog_gap_after": (0.1936, 0.0001, 0.5842, 174.6132, []),
-    "cog_gap_before": (0.2636, 0.0026, 0.3884, 242.5364, ["mean", "rail p95"]),
+    "ep16_v7_t2": (0.1787, 0.0032, 0.4787, 170.0046, []),
+    "cog_gap_after": (0.1936, 0.0001, 0.5842, 175.4728, []),
+    "cog_gap_before": (0.2636, 0.0026, 0.3884, 242.749, ["mean", "rail p95"]),
     "r007_opening": (0.4037, 0.0550, 0.0505, 255, ["mean", "clip", "dark", "rail p95"]),
 }
 
@@ -226,7 +226,7 @@ def make_run(root: Path, frames_per_window=None, n=6, rate="30") -> Path:
         start, end = i * n, (i + 1) * n
         windows.append(
             {"window_id": f"ep99:scene_01:w0{i + 1}", "scene_id": "scene_01", "kind": "host",
-             "camera": "cog_gap", "start_frame": start, "end_frame": end,
+             "setup": "cog_skull_cam", "camera": "cog_gap", "start_frame": start, "end_frame": end,
              "route": "candidate_stage", "display": "none"}
         )  # fmt: skip
         beats.append(
@@ -237,8 +237,8 @@ def make_run(root: Path, frames_per_window=None, n=6, rate="30") -> Path:
     images += [frame()] * 2
     windows.append(
         {"window_id": "ep99:outro:w01", "scene_id": "outro", "kind": "bookend",
-         "start_frame": end, "end_frame": end + 2, "route": "retained_compositor",
-         "display": "none"}
+         "setup": "outro", "camera": None, "start_frame": end, "end_frame": end + 2,
+         "route": "retained_compositor", "display": "none"}
     )  # fmt: skip
     manifest = {
         "schema_version": ilm.SCHEMA_VERSION, "episode": "ep99", "fps_num": 30, "fps_den": 1,
@@ -323,7 +323,7 @@ def test_run_mode_fails_closed(tmp_path):
     scene.write_text(good_scene)
 
     edit_manifest(run, lambda d: d["windows"][0].update(camera="cog_nope"))
-    assert run_cli(run, out)[0] == 1
+    assert run_cli(run, out)[0] == 2
 
     def longer(d):  # the last window ends past the end of the video
         d["windows"][-1]["end_frame"] = d["total_frames"] = 606
@@ -447,23 +447,73 @@ def test_manifest_is_validated_before_filtering(tmp_path):
         (lambda d: d.pop("total_frames"), True, "total_frames"),
         (lambda d: d.update(schema_version="x"), True, "schema_version"),
         (lambda d: d["windows"][0].pop("route"), True, "route"),
-        # a host window relabelled as anything else still carries the host route and camera
-        *[
-            (lambda d, k=k: d["windows"][1].update(kind=k), True, "contradicts")
-            for k in ("insert", "specialist", "bookend")
-        ],
-        (
-            lambda d: d["windows"][1].update(kind="insert", route="retained_compositor"),
-            True,
-            "contradicts",
-        ),
-        (lambda d: d["windows"][1].update(route="retained_compositor"), True, "contradicts"),
     ]:
         manifest.write_text(good)
         edit_manifest(run, change, resign)
         code, report = run_cli(run, out)
         assert code == 2 and report["passed"] is False and why in report["reasons"][0], report
         assert "manifest_sha256" not in report
+
+
+@needs_ffmpeg
+def test_resigned_manifest_contradicting_the_routing_matrix_is_an_error(tmp_path):
+    """A re-digested manifest must not hide the bright w02 (PR #71 review)."""
+    run, out = make_run(tmp_path / "r", (frame(), frame(bright=150))), tmp_path / "o.json"
+    manifest = run / "manifest/long_manifest.json"
+    good = manifest.read_text()
+    assert run_cli(run, out)[0] == 1
+    cursed = {"controls": {"curse": True}}
+    for index, update, field in [
+        (1, {"kind": "insert"}, "kind"),
+        (1, {"kind": "bookend"}, "kind"),
+        (1, {"setup": "exhibit"}, "kind"),
+        (1, {"setup": "cog_sermon"}, "camera"),
+        (1, {"setup": "nope"}, "setup"),
+        (1, {"setup": ["cog_skull_cam"]}, "setup"),
+        (1, {"camera": "cog_wide"}, "camera"),
+        (1, {"camera": None}, "camera"),
+        (1, {"route": "retained_compositor"}, "route"),
+        (1, cursed, "route"),  # a cursed host window is retained
+        (1, {"controls": {"curse": False}, "route": "retained_compositor"}, "route"),
+        (1, {"controls": ["curse"]}, "controls"),
+        (2, {"kind": "insert"}, "kind"),
+        (2, {"camera": "cog_gap"}, "camera"),
+        (2, {"route": "candidate_stage"}, "route"),
+        (2, {**cursed, "route": "candidate_stage"}, "route"),
+    ]:
+        manifest.write_text(good)
+        edit_manifest(run, lambda d, i=index, u=update: d["windows"][i].update(u))
+        wid = json.loads(manifest.read_text())["windows"][index]["window_id"]
+        code, report = run_cli(run, out)
+        assert code == 2 and report["passed"] is False, (update, report)
+        assert f"{wid}: {field}" in report["reasons"][0], (update, report["reasons"])
+
+    for index, field in [(1, "kind"), (1, "setup"), (1, "camera"), (2, "camera"), (2, "setup")]:
+        manifest.write_text(good)
+        edit_manifest(run, lambda d, i=index, f=field: d["windows"][i].pop(f))
+        code, report = run_cli(run, out)
+        assert code == 2 and f"missing {field}" in report["reasons"][0], (field, report)
+
+
+@needs_ffmpeg
+def test_legitimate_non_host_windows_are_accepted(tmp_path):
+    for setup, kind in [("exhibit", "insert"), ("cog_primus", "specialist"), ("intro", "bookend")]:
+        run = make_run(tmp_path / setup)
+        edit_manifest(run, lambda d, s=setup, k=kind: d["windows"][-1].update(setup=s, kind=k))
+        code, report = run_cli(run, tmp_path / "o.json")
+        assert code == 0 and len(report["windows"]) == 2, (setup, report)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(("bright", "expected"), [(70, 0), (150, 1)])
+def test_cursed_host_window_is_still_measured(tmp_path, bright, expected):
+    run = make_run(tmp_path / "r", (frame(), frame(bright=bright)))
+    curse = {"controls": {"curse": True}, "route": "retained_compositor"}
+    edit_manifest(run, lambda d: d["windows"][1].update(curse))
+    code, report = run_cli(run, tmp_path / "o.json")
+    second = report["windows"]["ep99:scene_01:w02"]
+    assert code == expected and len(second["frames"]) == 3, report
+    assert second["passed"] is (expected == 0)
 
 
 def move(**kw):
@@ -533,7 +583,8 @@ def late_cut(run: Path, camera="cog_gap", **previous) -> None:
         d["beats"][1].update(t_start=2 / 30 + 5e-7)
 
     edit_scene(run, change)
-    edit_manifest(run, lambda d: d["windows"][1].update(camera=camera))
+    setup = {"cog_gap": "cog_skull_cam", "cog_close": "cog_sermon"}[camera]
+    edit_manifest(run, lambda d: d["windows"][1].update(camera=camera, setup=setup))
 
 
 def glass_clipped() -> Image.Image:
@@ -644,14 +695,45 @@ def test_exact_rail_limit():
         assert (reasons(im) == []) is ok
 
 
-@pytest.mark.parametrize(("columns", "p95"), [(2, 100), (3, 235)])
-def test_rail_p95_is_pooled_over_the_band(columns, p95):
-    """Hot columns under 5% of the 44 px band pass by design (docs/QA.md): the aired look has
-    narrow highlights above the limit."""
-    x0, top, _, bottom = lp.rail_box("cog_gap")
+def hot_column(x_offset=20, luma=235, rows=None):
+    """A passing frame with one 1px vertical strip inside the cog_gap rail band."""
     im = frame()
-    ImageDraw.Draw(im).rectangle((x0 + 3, top, x0 + 2 + columns, bottom - 1), fill=(235,) * 3)
-    assert lp.frame_stats(im, "cog_gap", SET)["rail_p95"] == p95
+    x0, top, _, bottom = lp.rail_box("cog_gap")
+    x = x0 + x_offset
+    ImageDraw.Draw(im).rectangle((x, top, x, top + (rows or bottom - top) - 1), fill=(luma,) * 3)
+    return im
+
+
+@pytest.mark.parametrize("x_offset", [0, 20, 43])
+def test_one_hot_rail_column_fails(x_offset):
+    im = hot_column(x_offset)
+    assert lp.frame_stats(im, "cog_gap", SET)["rail_p95"] == 235
+    assert reasons(im) == ["rail p95 235.0 > 190"]
+
+
+def test_rail_strip_p95_is_nearest_rank():
+    # 8 x 1080 = 8640 px: nearest rank 8208, so 432 hot rows (40%) are above p95 and 433 reach it
+    assert lp.RAIL_STRIP_PX == 8
+    for x_offset in (0, 20, 43):
+        assert lp.frame_stats(hot_column(x_offset, rows=432), "cog_gap", SET)["rail_p95"] == 100
+        assert lp.frame_stats(hot_column(x_offset, rows=433), "cog_gap", SET)["rail_p95"] == 235
+
+
+def test_rail_box_narrower_than_the_strip_is_measured_whole():
+    im = Image.new("I", (3, 100), 100 * lp.LUMA_ONE)
+    im.paste(235 * lp.LUMA_ONE, (1, 0, 2, 15))  # 15 of 300 px: exactly 5%
+    assert lp._strip_p95(im) == 100
+    im.paste(235 * lp.LUMA_ONE, (1, 0, 2, 16))
+    assert lp._strip_p95(im) == 235
+
+
+@needs_ffmpeg
+def test_run_mode_fails_on_one_hot_rail_column(tmp_path):
+    run = make_run(tmp_path / "r", (frame(), hot_column()))
+    code, report = run_cli(run, tmp_path / "o.json")
+    assert code == 1
+    assert [w["passed"] for w in report["windows"].values()] == [True, False]
+    assert "rail p95" in report["windows"]["ep99:scene_01:w02"]["reasons"][0]
 
 
 # --- bad numbers and the failure receipt ----------------------------------------------------------
