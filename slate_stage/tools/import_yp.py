@@ -7,7 +7,8 @@ Usage::
 Writes the excerpt scene YAML, 30 fps cues + performance JSON, the trimmed mix wav
 and the two per-shot glass PNGs. Nothing private is committed: ``cache/`` and
 ``work/`` are gitignored. Cast marks are projected from the aired setup landmarks
-(never hand-typed), so apparent character size matches the aired cut per setup.
+so apparent character size matches the aired cut per setup, except the ``HAND_FRAMED``
+marks, which come from ``reliquary_math.CALIBRATED_CAST_MARKS``.
 """
 
 from __future__ import annotations
@@ -40,6 +41,9 @@ DUR = round(T1 - T0, 3)
 KEPT_TURNS = (1, 2, 3, 4, 5)
 BEAT_FRAMES = (0, 40, 363, 693, 755, 1152)
 SKULL_BONE_TARGET = 72.5
+# Marks the aired crop cannot give a shared shot: it makes IX dwarf Ferrum's hood (cog_gap) and
+# pushes Ferrum off the right edge (cog_gap, cog_feed). The hand-calibrated table wins for these.
+HAND_FRAMED = {"cog_gap": ("nine", "ferrum"), "cog_feed": ("ferrum",)}
 CAMERA_FOR_SETUP = {
     "cog_sermon": "cog_close",
     "cog_intercept_amber": "cog_feed",
@@ -251,6 +255,8 @@ def build_setups(
                 src, cam, rigs[variant], manifests["adept_v3"], variant, ferrum_y
             ),
         }
+        for actor in HAND_FRAMED.get(cam, ()):
+            marks[actor] = rm.cast_marks_for(cam)[actor]
         setups.append(
             {
                 "id": sid,

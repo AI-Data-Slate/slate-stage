@@ -100,6 +100,17 @@ def carrier(
     return out
 
 
+def rest_surface() -> list[tuple[float, float]]:
+    """Root-local ``(x, z)`` metres of the mesh Blender draws at rest (anchor at 0,0, z up).
+
+    The sheet settled (pre-rolled) on a level, still skull - a real hanging sheet even when no
+    bake runs (a keyless hold).
+    """
+    level = carrier([0.0], [0.0])
+    local = local_surface(solve(level)[0], level[0][:3], 0.0, 0.0, socket_px(0.0, 0.0))
+    return [(x * wl.MPP, -y * wl.MPP) for x, y in local]
+
+
 # --------------------------------------------------------------------------- wind field
 
 

@@ -57,7 +57,7 @@ CALIBRATED_CAST_MARKS: dict[str, dict[str, dict]] = {
     "cog_wide": {
         "nine": {"position": [0.684, 0.0, 1.722], "scale": 0.663127, "rig_variant": "r045"},
         "ferrum": {
-            "position": [1.734096, 0.0, -1.34538],
+            "position": [1.56, 0.0, -1.34538],
             "scale": 1.909091,
             "rig_variant": "staff",
         },
@@ -65,7 +65,7 @@ CALIBRATED_CAST_MARKS: dict[str, dict[str, dict]] = {
     "cog_feed": {
         "nine": {"position": [0.643388, -0.02, 1.275188], "scale": 0.417013, "rig_variant": "r045"},
         "ferrum": {
-            "position": [1.159793, 0.0, -0.43062],
+            "position": [0.86, 0.0, -0.43062],
             "scale": 0.818182,
             "rig_variant": "nostaff",
         },
@@ -79,10 +79,10 @@ CALIBRATED_CAST_MARKS: dict[str, dict[str, dict]] = {
         },
     },
     "cog_gap": {
-        "nine": {"position": [0.795, 0.0, 1.845], "scale": 0.547801, "rig_variant": "r045"},
+        "nine": {"position": [0.795, 0.0, 1.9425], "scale": 0.242, "rig_variant": "r045"},
         "ferrum": {
-            "position": [1.346221, 0.08, 0.730517],
-            "scale": 0.688636,
+            "position": [1.26, 0.08, 0.759],
+            "scale": 0.65,
             "rig_variant": "staff",
         },
     },
@@ -96,7 +96,7 @@ CALIBRATED_CAST_MARKS: dict[str, dict[str, dict]] = {
 # calibrated against ``glass_rect_in_camera`` (screen left, hosts right, no overlap, no clip).
 HOST_FEED_CAST_MARKS: dict[str, dict[str, dict]] = {
     "cog_feed": {
-        "nine": {"position": [0.98, 0.04, 2.07], "scale": 0.34, "rig_variant": "watch"},
+        "nine": {"position": [0.768, 0.04, 1.915], "scale": 0.2, "rig_variant": "watch"},
         "ferrum": {
             "position": [0.98, 0.0, 0.62],
             "scale": 0.46,

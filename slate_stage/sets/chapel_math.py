@@ -224,7 +224,9 @@ BRASS_RIM_REACH_M = 0.55  # strip centre beyond the armor edge (metres)
 BRASS_RIM_FORWARD_M = 0.18  # strip plane in front of the screen origin (towards the camera)
 BRASS_RIM_THICKNESS_M = 0.22  # strip width across its short side
 # ~0.75x the first pass: the bezel bloom (post.py glare) spills onto the glass rect edge above it
-BRASS_RIM_ENERGY_W = {"top": 112.0, "bottom": 60.0, "left": 75.0, "right": 98.0}
+# "right" mirrors off a flat face of the screen that the punch-in cameras show at 4x: at 98 W it
+# was a clipped white rail behind IX on cog_gap, so it is far below the other strips.
+BRASS_RIM_ENERGY_W = {"top": 112.0, "bottom": 60.0, "left": 75.0, "right": 8.0}
 BRASS_RIM_SPECULAR = 2.0  # light specular_factor: dominates the reflection
 BRASS_RIM_DIFFUSE = 0.04  # light diffuse_factor: barely lifts the armor face
 

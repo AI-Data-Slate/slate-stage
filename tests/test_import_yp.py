@@ -173,7 +173,8 @@ def _setups():
 
 
 def test_projected_actor_height_matches_aired_per_setup():
-    """Every shot keeps the aired Nine/Ferrum size ratio (the 1.92x owner regression)."""
+    """Every shot keeps the aired Nine/Ferrum size ratio (the 1.92x owner regression),
+    except the ``HAND_FRAMED`` marks, which are the calibrated table's."""
     m = _manifests()
     fit = iy.SKULL_BONE_TARGET / (RIGS["nine_bone"][1] - RIGS["nine_bone"][0])
     for s in _setups():
@@ -190,8 +191,16 @@ def test_projected_actor_height_matches_aired_per_setup():
             / rm.frame_h_m_at(cam, fy)
             * rm.FRAME_H
         )
+        hand = iy.HAND_FRAMED.get(cam, ())
+        for actor in hand:
+            assert marks[actor] == rm.cast_marks_for(cam)[actor]
+        if "ferrum" not in hand:
+            assert fer_px == pytest.approx(src["adept"]["h"], rel=1e-3)
+        if "nine" in hand:
+            continue
         assert nine_px == pytest.approx(iy.resolve_skull(src)["h"] * fit, rel=1e-3)
-        assert fer_px == pytest.approx(src["adept"]["h"], rel=1e-3)
+        if "ferrum" in hand:
+            continue
         aired = iy.resolve_skull(src)["h"] * fit / src["adept"]["h"]
         assert nine_px / fer_px == pytest.approx(aired, rel=1e-3)
 
