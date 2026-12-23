@@ -204,6 +204,90 @@ Pass `transitions_sheet.png` to `vision_analyze` with this prompt (pass = yes, y
 
 Audio/loudness QA stays in youtube-pilot.
 
+## Look parity against aired EP16 v7 (`qa.look_parity`)
+
+Fails a host frame that is brighter or more washed out than the aired look (the EP17 r007 golden
+bloom passed every other gate). Pure Python; needs the `ffmpeg` binary for `--run`.
+
+```sh
+uv run python -m slate_stage.qa.look_parity --image F.png --camera cog_gap \
+  --set-ref reliquary_mechanicus_v1 [--glass-ref G.png] [--config FILE] [--json OUT]
+uv run python -m slate_stage.qa.look_parity --run RUN_DIR [--config FILE] [--json OUT]
+```
+
+Exit `0` pass, `1` gate failure, `2` input error. `--run` reads `manifest/long_manifest.json`,
+takes camera from each `kind: host` window and set/`glass_ref` from the beat of
+`stage_scenes/<scene>/scene.yaml` with the same frame range, and samples three frames of
+`final/<episode>_final.mp4` (0.5 s inside the opening, the middle, 0.5 s inside the end; closer
+together in a short window, but three different frames in every window of three or more). It never
+touches `stage_qa.json` (scene receipts bind its sha).
+
+**Input binding (`--run`).** The whole manifest passes `import_long_manifest.validate_manifest`
+(structure, `manifest_sha256`, contiguous windows), and every window agrees with
+`schema/routing_matrix.v1.json`, before host windows are picked; otherwise exit `2`. `setup` must be
+known, `kind` and `camera` must equal its matrix entry, and so must `route`, except that a host
+window with a truthy `controls.curse` takes the `censor` route (it is still measured). Frames are selected by decoded frame index in one full
+decode pass, never by a timestamp seek. The video must run at exactly `fps_num/fps_den`, with
+evenly spaced timestamps, and hold exactly `total_frames` frames; otherwise every host window fails
+(exit `1`). The setup is resolved at the render timestamp of every sampled frame (`n / fps`, with
+`n` the frame counted from the scene's first frame, as `blender/director.py` keys the camera). It
+must be the same setup at all of them, and the beat's `setup_id` when it names one. At each of those
+timestamps its set and `glass_ref` must be usable and the camera that `camera_program` computes
+(position, rotation, lens, shift) must equal `reliquary_math.camera_for(camera)`. No `camera_moves`
+entry may be active in the window (checked with half a frame of margin on both sides).
+
+Luma is Rec.709 on the encoded RGB values, on a 1920x1080 frame only. The gated values are computed
+and compared without rounding to 8 bits.
+
+| Check | Fails when | Applies to |
+|---|---|---|
+| mean | `> 0.24` | every host frame |
+| clip fraction (luma > 0.95) | `> 0.005` | every host frame |
+| dark fraction (luma < 0.12) | outside `[0.35, 0.70]` | every host frame |
+| rim-rail p95 (0-255) | `> 190` | `reliquary_mechanicus_v1` cameras that frame the rail: `cog_wide`, `cog_gap`, `cog_feed` |
+
+p50 and p90 are reported (as 8-bit levels), not gated. The rail band is the right outer chamfer of the 3D brass
+bezel, projected from `mechanicus_screen_math` / `reliquary_math` (`look_parity.rail_box`);
+`cog_close` does not frame it. The value is the highest exact nearest-rank p95 of any
+`RAIL_STRIP_PX` (8px) wide contiguous vertical strip of the band, sliding by 1px (the whole band if
+it is narrower). Limit of the rule: a 1px strip shorter than 40% of the band height passes (it is at
+most 5% of the 8px strip). A full-height 1px strip fails, and so can a bright prop covering more
+than 5% of one 8px strip.
+
+**Glass rule.** When the setup has a `glass_ref` (emissive CRT card), the on-screen part of
+`reliquary_math.glass_rect_for_set` is left out of mean, p50, p90, clip and dark fraction.
+`--image` cannot know the setup, so it masks only when `--glass-ref` is given. A `glass_ref` that is
+neither null nor a non-empty string fails.
+
+**Fail closed.** Unreadable or missing frame or video, missing manifest, zero host windows,
+missing or schema-invalid `scene.yaml`, no matching beat, a camera/set outside `applies_to` of
+`slate_stage/qa/reference/ep16_v7_look.json`, an effective camera that is not the calibrated one, or
+a frame that is not 1920x1080. A NaN, infinite or oversized number in the config, manifest or scene
+is an input error (exit `2`). Once the arguments parse, every error, expected or not, replaces the
+`--json` file with a `passed: false` report.
+
+**Overrides.** Only `--config FILE` (`config=` in Python), a JSON object with any of `max_mean`,
+`max_clip_fraction`, `max_rail_p95`, `min_dark_fraction`, `max_dark_fraction`. Unknown keys and
+non-finite or oversized values are errors. No environment variable is read. The report records the file name,
+its sha256 and the values under `override`.
+
+**Stage host.** `look_parity.stage_qa_check(frames, camera, set_ref, glass_ref)` returns the
+`{"rc", "report"}` entry for `windows[wid].checks["look_parity"]`. For `stage_build --merge-qa`,
+write `--json OUT_DIR/qa_look_parity.json` after the render; the merge then enforces it (it does
+not require the receipt to exist).
+
+**Calibration** (thresholds above, three frames per host window). The EP16 v7 figures are not
+from the unmodified run: they need a manifest copy with a shortened outro (below).
+
+- Aired EP16 v7 (scene files regenerated with `import_long_manifest`), all 91 host windows:
+  7 fail. Rail p95 fails 6 in `cog_feed` (max 212.1), 0 in `cog_gap` (max 188.8), 0 in `cog_wide`
+  and `cog_close`. Dark fraction fails 1 `cog_wide` window (0.742 with the glass left out, `scene_06` w12). The aired
+  master is the painted-plate composite and has no 3D rail, so its rail readings are painted art:
+  these rail failures say nothing about the 3D bezel, and a `--run` of this master does not pass.
+  Its outro was cut to 19464 frames while its manifest still says 19555, so `--run` rejects the pair as is;
+  these numbers come from a copy of the manifest with the outro window shortened and re-signed.
+- EP17 r007: 98 of 98 fail on mean and clip.
+
 ## Portrait (9:16) gates
 
 | Gate | Invocation | Rule |

@@ -1,0 +1,46 @@
+{
+  "schema_version": "slate-stage/look-reference/v1",
+  "description": "Aired EP16 v7 look, measured by slate_stage.qa.look_parity (Rec.709 luma).",
+  "provenance": {
+    "window_id": "ep16:scene_01:w01",
+    "setup": "cog_skull_cam",
+    "camera": "cog_gap",
+    "set_ref": "reliquary_mechanicus_v1",
+    "timestamp_s": 2.0,
+    "frame": 60,
+    "video": "ep16/chapel-link-r49/mirror-v10/owner-r67/ep16-v7.mp4",
+    "video_sha256": "bbd9f0c948f98849b0b3196108d59dd509205cd941cd35d1f628dcbea5c81e43",
+    "note": "The aired master is the painted-plate composite of this framing: it has no 3D rim rail, so rail_p95 here reads painted art."
+  },
+  "stats": {
+    "mean": 0.1787,
+    "p50": 0.1255,
+    "p90": 0.3725,
+    "clip_fraction": 0.0032,
+    "dark_fraction": 0.4787,
+    "glass_excluded": null,
+    "rail_p95": 170.0046
+  },
+  "stats_glass_excluded": {
+    "mean": 0.1764,
+    "p50": 0.1216,
+    "p90": 0.3725,
+    "clip_fraction": 0.0027,
+    "dark_fraction": 0.4963,
+    "glass_excluded": [
+      0,
+      0,
+      176,
+      1080
+    ],
+    "rail_p95": 170.0046
+  },
+  "applies_to": {
+    "reliquary_mechanicus_v1": [
+      "cog_wide",
+      "cog_close",
+      "cog_gap",
+      "cog_feed"
+    ]
+  }
+}

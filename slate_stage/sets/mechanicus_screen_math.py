@@ -34,6 +34,12 @@ _ARMOR: dict[str, dict[str, float]] = {
 }
 _BEZEL_MARGIN: dict[str, float] = {"reliquary": 0.148, "compact": 0.125}
 _BEZEL_CHAMFER = 0.155
+# Outer front chamfer of the brass bezel (``blender/sets/mechanicus_screen.py`` ``bezel_profiles``,
+# x ``scale``): the flange ring steps in by ``BEZEL_EDGE_STEP`` from ``BEZEL_FLANGE_Y`` to
+# ``BEZEL_FRONT_Y``. Its right-hand face is the rim rail ``qa.look_parity`` measures.
+BEZEL_EDGE_STEP = 0.024
+BEZEL_FLANGE_Y = -0.044
+BEZEL_FRONT_Y = -0.065
 # Reliquary extras that stand outside the armor box: tube racks, crest, lower console.
 _RACK_REACH = 0.105 + 0.10
 _CREST_RISE = 0.148 + 0.072
