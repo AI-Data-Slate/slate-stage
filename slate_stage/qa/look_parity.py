@@ -11,28 +11,38 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 import math
 import re
 import shutil
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
+import tempfile
+import threading
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from fractions import Fraction
 from pathlib import Path
 
 import yaml
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageMath
+from pydantic import ValidationError
 
+from slate_stage.camera_program import active_setup, camera_state_at
 from slate_stage.qa.ssim import UsageError
+from slate_stage.schema import Scene
 from slate_stage.sets import mechanicus_screen_math as msm
 from slate_stage.sets import reliquary_math as rm
 from slate_stage.sets.chapel_math import BRASS_RIM_SETS
 from slate_stage.tools.fsutil import atomic_write_text
+from slate_stage.tools.import_long_manifest import ImportErr, validate_manifest
 
 SIZE = (rm.FRAME_W, rm.FRAME_H)
 REFERENCE_PATH = Path(__file__).with_name("reference") / "ep16_v7_look.json"
 REC709 = (0.2126, 0.7152, 0.0722)
+LUMA_ONE = 10_000  # exact luma is an integer: 1/10000 of an 8-bit level
+LUMA_WEIGHTS = tuple(round(w * LUMA_ONE) for w in REC709)
+LUMA_WHITE = 255 * LUMA_ONE
 CLIP_LEVEL = 0.95  # a pixel above this is clipped
 DARK_LEVEL = 0.12  # a pixel below this is dark
 
@@ -52,10 +62,28 @@ DEFAULT_THRESHOLDS: dict[str, float] = {
 SAMPLE_INSET_S = 0.5  # opening / end samples stay this far inside the window (cuts, fades)
 _EPISODE_RE = re.compile(r"[a-z0-9_]+")
 _SCENE_RE = re.compile(r"[A-Za-z0-9_]+")
+WINDOW_KINDS = frozenset({"host", "insert", "specialist", "bookend"})  # long_manifest.schema.json
+MAX_NUMBER = 1e12  # no config, manifest or scene number is anywhere near this
+MAX_FPS = 1000
+DECODE_TIMEOUT_S = 1800
+_SHOWINFO_CONFIG_RE = re.compile(r"config in time_base: (\d+/\d+), frame_rate: (\d+/\d+)")
+_SHOWINFO_FRAME_RE = re.compile(r"\[Parsed_showinfo\S* @ \S+\] \[info\] n: *(\d+) pts: *(\S+)")
 
 
 class FrameError(ValueError):
     """One frame cannot be measured (the gate fails)."""
+
+
+def _check_numbers(value: object, where: str) -> None:
+    """``UsageError`` on a NaN, infinite or absurdly large number anywhere in ``value``."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _check_numbers(item, f"{where}.{key}")
+    elif isinstance(value, list | tuple):
+        for i, item in enumerate(value):
+            _check_numbers(item, f"{where}[{i}]")
+    elif isinstance(value, int | float) and not -MAX_NUMBER <= value <= MAX_NUMBER:
+        raise UsageError(f"{where} is not a usable number (must be finite and below 1e12)")
 
 
 # --- geometry ----------------------------------------------------------------------------------
@@ -107,7 +135,7 @@ def glass_box(camera: str, set_ref: str) -> tuple[int, int, int, int] | None:
 
 
 def luma_image(frame: Image.Image) -> Image.Image:
-    """8-bit Rec.709 luma of the (gamma-encoded) RGB values."""
+    """8-bit Rec.709 luma of the (gamma-encoded) RGB values: for reported values, not limits."""
     return frame.convert("RGB").convert("L", (*REC709, 0))
 
 
@@ -134,29 +162,79 @@ def stats_from_histogram(hist: list[int]) -> dict:
     }
 
 
+def _exact_luma(rgb: Image.Image) -> Image.Image:
+    """32-bit integer luma in 1/10000 of an 8-bit level (no rounding)."""
+    r, g, b = rgb.split()
+    wr, wg, wb = LUMA_WEIGHTS
+    return ImageMath.lambda_eval(
+        lambda a: a["r"] * wr + a["g"] * wg + a["b"] * wb, r=r, g=g, b=b
+    )  # fmt: skip
+
+
+def _exact_stats(rgb: Image.Image, luma: Image.Image, mask: Image.Image | None) -> dict:
+    """The gated whole-frame statistics, from integer sums and counts."""
+    hist = rgb.histogram(mask)
+    total = sum(hist[:256])
+    level_sum = sum(
+        weight * level * count
+        for c, weight in enumerate(LUMA_WEIGHTS)
+        for level, count in enumerate(hist[c * 256 : (c + 1) * 256])
+    )
+
+    def share(test) -> float:
+        hits = ImageMath.lambda_eval(lambda a: test(a["y"]), y=luma).convert("L")
+        return hits.histogram(mask)[1] / total
+
+    clip, dark = round(CLIP_LEVEL * LUMA_WHITE), round(DARK_LEVEL * LUMA_WHITE)
+    return {
+        "mean": level_sum / (total * LUMA_WHITE),
+        "clip_fraction": share(lambda y: y > clip),
+        "dark_fraction": share(lambda y: y < dark),
+    }
+
+
+def _exact_p95(luma: Image.Image) -> float:
+    """Nearest-rank 95th percentile, 0-255."""
+    values = sorted(memoryview(luma.tobytes()).cast("i"))
+    return values[(95 * len(values) + 99) // 100 - 1] / LUMA_ONE
+
+
+def _glass_problem(glass_ref: object) -> str | None:
+    """Reason why ``glass_ref`` cannot switch the glass rule, else ``None``."""
+    if glass_ref is None or (isinstance(glass_ref, str) and glass_ref.strip()):
+        return None
+    return f"glass_ref must be a non-empty string or null, got {glass_ref!r}"
+
+
 def frame_stats(
     frame: Image.Image, camera: str, set_ref: str, glass_ref: str | None = None
 ) -> dict:
     """Luma stats of one 1920x1080 frame, plus ``rail_p95`` where the set has a rim rail.
 
     With a ``glass_ref`` the emissive CRT card is not part of the look: the on-screen glass rect
-    is left out of every statistic except the rail.
+    is left out of every statistic except the rail. Gated values are exact; p50 and p90 are
+    8-bit levels.
     """
     if frame.size != SIZE:
         raise FrameError(f"frame is {frame.width}x{frame.height}, expected {SIZE[0]}x{SIZE[1]}")
     if camera not in rm.BOXES:
         raise FrameError(f"unknown camera {camera!r}")
-    luma = luma_image(frame)
+    problem = _glass_problem(glass_ref)
+    if problem:
+        raise FrameError(problem)
+    rgb = frame.convert("RGB")
+    luma = _exact_luma(rgb)
     mask = None
     excluded = glass_box(camera, set_ref) if glass_ref else None
     if excluded:
         mask = Image.new("L", SIZE, 255)
         x0, y0, x1, y1 = excluded
         ImageDraw.Draw(mask).rectangle((x0, y0, x1 - 1, y1 - 1), fill=0)
-    out = stats_from_histogram(luma.histogram(mask))
+    out = stats_from_histogram(luma_image(rgb).histogram(mask))
+    out.update(_exact_stats(rgb, luma, mask))
     out["glass_excluded"] = list(excluded) if excluded else None
     box = rail_box(camera) if set_ref in BRASS_RIM_SETS else None
-    out["rail_p95"] = _percentile(luma.crop(box).histogram(), 0.95) if box else None
+    out["rail_p95"] = _exact_p95(luma.crop(box)) if box else None
     return out
 
 
@@ -171,7 +249,7 @@ def load_thresholds(config: Path | None = None) -> tuple[dict[str, float], dict 
     try:
         raw = Path(config).read_bytes()
         doc = json.loads(raw)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise UsageError(f"cannot read config {config}: {exc}") from None
     if not isinstance(doc, dict) or not doc:
         raise UsageError("config must be a non-empty JSON object")
@@ -181,8 +259,7 @@ def load_thresholds(config: Path | None = None) -> tuple[dict[str, float], dict 
     for key, value in doc.items():
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise UsageError(f"config {key} must be a number")
-        if not math.isfinite(value):
-            raise UsageError(f"config {key} must be finite")
+        _check_numbers(value, f"config {key}")
     values.update(doc)
     record = {"config": Path(config).name, "sha256": hashlib.sha256(raw).hexdigest(), "values": doc}
     return values, record
@@ -214,14 +291,14 @@ def judge(stats: dict, thresholds: dict) -> list[str]:
     t = thresholds
     out = []
     if not stats["mean"] <= t["max_mean"]:
-        out.append(f"mean {stats['mean']:.3f} > {t['max_mean']}")
+        out.append(f"mean {stats['mean']:.6g} > {t['max_mean']}")
     if not stats["clip_fraction"] <= t["max_clip_fraction"]:
-        out.append(f"clip {stats['clip_fraction']:.4f} > {t['max_clip_fraction']}")
+        out.append(f"clip {stats['clip_fraction']:.6g} > {t['max_clip_fraction']}")
     dark = stats["dark_fraction"]
     if not dark <= t["max_dark_fraction"]:
-        out.append(f"dark {dark:.3f} > {t['max_dark_fraction']}")
+        out.append(f"dark {dark:.6g} > {t['max_dark_fraction']}")
     if not dark >= t["min_dark_fraction"]:
-        out.append(f"dark {dark:.3f} < {t['min_dark_fraction']}")
+        out.append(f"dark {dark:.6g} < {t['min_dark_fraction']}")
     rail = stats["rail_p95"]  # None only where the set has no rail or it is out of frame
     if rail is not None and not rail <= t["max_rail_p95"]:
         out.append(f"rail p95 {rail} > {t['max_rail_p95']}")
@@ -260,6 +337,9 @@ def check_frames(
     thresholds, override = load_thresholds(config)
     reference = load_reference()
     why = _applies(reference, camera, set_ref)
+    problem = _glass_problem(glass_ref)
+    if problem:
+        why, glass_ref = why or problem, repr(glass_ref)
     results = [] if why else [
         _check_frame(f, camera, set_ref, glass_ref, thresholds) for f in frames
     ]  # fmt: skip
@@ -300,103 +380,214 @@ def stage_qa_check(
 
 
 def sample_frames(start: int, end: int, fps: float) -> list[tuple[str, int]]:
-    """``(label, absolute frame)`` for the opening, middle and end of window ``[start, end)``."""
+    """``(label, absolute frame)`` for the opening, middle and end of window ``[start, end)``.
+
+    The three frames are distinct in every window of three frames or more.
+    """
     n = end - start
-    inset = min(round(SAMPLE_INSET_S * fps), (n - 1) // 2)
+    inset = min(round(SAMPLE_INSET_S * fps), max((n + 1) // 2 - 2, 0))
     return [("opening", start + inset), ("middle", start + n // 2), ("end", end - 1 - inset)]
 
 
-def extract_frame(video: Path, frame: int, fps: float) -> Image.Image:
-    """Decode frame ``frame`` of ``video`` with ffmpeg (BT.709 matrix)."""
-    seek = max(frame - 0.5, 0) / fps  # half a frame early: the first frame at or after is ``frame``
-    argv = [
-        "ffmpeg", "-v", "error", "-nostdin", "-ss", f"{seek:.6f}", "-i", str(video),
-        "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=in_color_matrix=bt709,format=rgb24",
-        "-f", "image2pipe", "-c:v", "png", "-",
-    ]  # fmt: skip
+def _select_expression(frames: list[int]) -> str:
+    """``select`` expression for the frame indices; a balanced tree (ffmpeg limits the depth)."""
+    if len(frames) == 1:
+        return f"eq(n,{frames[0]})"
+    half = len(frames) // 2
+    return f"({_select_expression(frames[:half])}+{_select_expression(frames[half:])})"
+
+
+def _read_ppm(stream) -> Image.Image | None:
+    """Next binary PPM of ffmpeg's image pipe, ``None`` at the end."""
+    if not stream.readline().startswith(b"P6"):
+        return None
     try:
-        done = subprocess.run(argv, capture_output=True, timeout=300, check=False)  # noqa: S603
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise FrameError(f"ffmpeg: {exc}") from None
-    if done.returncode or not done.stdout:
-        tail = done.stderr.decode(errors="replace").strip()[-200:]
-        raise FrameError(f"no frame {frame} in {video.name} (ffmpeg rc {done.returncode}) {tail}")
-    image = Image.open(io.BytesIO(done.stdout))
-    image.load()
+        width, height = map(int, stream.readline().split())
+        stream.readline()  # maximum value
+        return Image.frombytes("RGB", (width, height), stream.read(width * height * 3))
+    except ValueError as exc:
+        raise FrameError(f"broken image from ffmpeg: {exc}") from None
+
+
+def _check_timeline(log: str, fps: Fraction, total_frames: int | None) -> None:
+    """``FrameError`` unless ``showinfo`` saw a constant ``fps`` (and ``total_frames`` frames)."""
+    config = _SHOWINFO_CONFIG_RE.search(log)
+    if not config:
+        raise FrameError("cannot read the video frame rate")
+    time_base, rate = config.groups()
+    if rate.endswith("/0") or Fraction(rate) != fps:
+        raise FrameError(f"video frame rate {rate} is not the expected {fps}")
+    seen = _SHOWINFO_FRAME_RE.findall(log)
+    if total_frames is not None and len(seen) != total_frames:
+        raise FrameError(f"video has {len(seen)} decoded frames, the manifest {total_frames}")
+    ticks = 1 / (fps * Fraction(time_base))  # per frame
+    try:
+        times = [int(pts) for _, pts in seen]
+    except ValueError:
+        raise FrameError("video frame rate is unknown: a frame has no timestamp") from None
+    for n, pts in enumerate(times):
+        # one tick of slack: the time base of some containers cannot hold the exact time
+        if abs(pts - times[0] - n * ticks) > (0 if ticks.denominator == 1 else 1):
+            raise FrameError(f"video frame rate is not a constant {fps}: frame {n} is off")
+
+
+def decode_frames(
+    video: Path, frames: list[int], fps: float | Fraction, total_frames: int | None = None
+) -> Iterator[tuple[int, Image.Image]]:
+    """Yield ``(index, image)`` for the ascending decoded-frame indices ``frames`` (BT.709 matrix).
+
+    One decode pass, no seeking. With ``total_frames`` the whole video is decoded and must hold
+    exactly that many frames; without it decoding stops at the last wanted frame. The frame rate
+    must be ``fps`` and constant. A violation raises ``FrameError`` at the END of the iteration:
+    trust the images only once the iterator is exhausted.
+    """
+    filters = (
+        f"showinfo=checksum=0,select='{_select_expression(frames)}',"
+        "scale=in_color_matrix=bt709,format=rgb24"
+    )
+    argv = [
+        "ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-v", "level+info", "-i", str(video),
+        "-map", "0:v:0", "-vf", filters, "-fps_mode", "passthrough",
+        *([] if total_frames is not None else ["-frames:v", str(len(frames))]),
+        "-f", "image2pipe", "-c:v", "ppm", "-",
+    ]  # fmt: skip
+    with tempfile.TemporaryFile() as log_file:
+        try:
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=log_file)  # noqa: S603
+        except OSError as exc:
+            raise FrameError(f"ffmpeg: {exc}") from None
+        timer = threading.Timer(DECODE_TIMEOUT_S, proc.kill)
+        timer.start()
+        got = 0
+        try:
+            while (image := _read_ppm(proc.stdout)) is not None:
+                if got == len(frames):
+                    raise FrameError("ffmpeg returned more frames than selected")
+                yield frames[got], image
+                got += 1
+            code = proc.wait()
+        finally:
+            timer.cancel()
+            proc.kill()
+            proc.stdout.close()
+            proc.wait()
+        log_file.seek(0)
+        log = log_file.read().decode(errors="replace")
+    if code:
+        errors = [line for line in log.splitlines() if "[error]" in line or "[fatal]" in line]
+        raise FrameError(f"cannot decode {video.name} (ffmpeg rc {code}) {' '.join(errors)[-200:]}")
+    _check_timeline(log, Fraction(fps).limit_denominator(1_000_000), total_frames)
+    if got != len(frames):
+        raise FrameError(f"no frame {frames[got]} in {video.name}")
+
+
+def extract_frame(video: Path, frame: int, fps: float) -> Image.Image:
+    """Decoded frame number ``frame`` of ``video``, which must run at ``fps`` (BT.709 matrix)."""
+    ((_, image),) = decode_frames(Path(video), [frame], fps)
     return image
 
 
-def _load_scene(run: Path, scene_id: str) -> dict:
-    path = run / "stage_scenes" / scene_id / "scene.yaml"
+def _load_scene(run: Path, scene_id: str) -> Scene:
+    """The validated scene; ``UsageError`` on unusable numbers, ``FrameError`` on the rest."""
+    name = f"stage_scenes/{scene_id}/scene.yaml"
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        setups = {s["id"]: s for s in doc["setups"]}
-        beats = {(b["frame_start"], b["frame_end"]): b["setup_id"] for b in doc["beats"]}
-    except (OSError, UnicodeError, yaml.YAMLError, KeyError, TypeError) as exc:
-        raise FrameError(
-            f"cannot read stage_scenes/{scene_id}/scene.yaml: {type(exc).__name__}"
-        ) from None
-    return {"setups": setups, "beats": beats}
+        doc = yaml.safe_load((run / name).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise FrameError(f"cannot read {name}: {type(exc).__name__}") from None
+    except (ValueError, RecursionError) as exc:  # e.g. an integer with too many digits
+        raise UsageError(f"cannot use {name}: {exc}") from None
+    _check_numbers(doc, name)
+    try:
+        scene = Scene.model_validate(doc)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(map(str, first["loc"]))
+        raise FrameError(f"cannot use {name}: {where}: {first['msg']}") from None
+    _check_numbers(scene.model_dump(), name)  # again: numbers may have been quoted strings
+    return scene
 
 
-def _optics_match(setup: dict, camera: str) -> bool:
-    """The setup really frames ``camera`` (no manifest/scene mix-up)."""
-    want = rm.camera_for(camera)
-    try:
-        return math.isclose(setup["camera_lens_mm"], want["lens_mm"], abs_tol=1e-3) and all(
-            math.isclose(a, b, abs_tol=1e-6)
-            for a, b in zip(setup["camera_shift"], want["shift"], strict=True)
-        )
-    except (KeyError, TypeError, ValueError):
-        return False
+def _framing_problem(scene: Scene, t: float, camera: str) -> str | None:
+    """How the effective camera at ``t`` differs from the calibrated ``camera``, else ``None``."""
+    want, got = rm.camera_for(camera), camera_state_at(scene, t)
+    for name, have, expected, tolerance in (
+        ("position", got.position, want["position"], 1e-6),
+        ("rotation", got.rotation, want["rotation"], 1e-6),
+        ("lens", (got.lens_mm,), (want["lens_mm"],), 1e-3),
+        ("shift", got.shift, want["shift"], 1e-6),
+    ):
+        if not all(
+            math.isclose(a, b, rel_tol=0, abs_tol=tolerance)
+            for a, b in zip(have, expected, strict=True)
+        ):
+            return f"{name} {tuple(have)} does not match camera {camera!r} {tuple(expected)}"
+    return None
 
 
 def _resolve(
-    window: dict, origin: int, scene: dict, reference: dict
+    window: dict, origin: int, scene: Scene, reference: dict, fps: Fraction
 ) -> tuple[str, str, str | None]:
     """``(camera, set_ref, glass_ref)`` of one host window, or ``FrameError``."""
-    key = (window["start_frame"] - origin, window["end_frame"] - origin)
-    setup = scene["setups"].get(scene["beats"].get(key))
-    if setup is None:
-        raise FrameError(f"no scene.yaml beat covers frames {key[0]}-{key[1]} of the scene")
-    camera, set_ref = window.get("camera"), setup.get("set_ref")
-    why = _applies(reference, camera, set_ref)
+    if scene.meta.fps != fps:
+        raise FrameError(f"scene.yaml fps {scene.meta.fps} is not the manifest's {fps}")
+    start, end = window["start_frame"] - origin, window["end_frame"] - origin
+    beat = next((b for b in scene.beats if (b.frame_start, b.frame_end) == (start, end)), None)
+    if beat is None:
+        raise FrameError(f"no scene.yaml beat covers frames {start}-{end} of the scene")
+    # Half a frame of slack on both sides: a move that ends on a cut still owns the first frame.
+    first, last = (start - 0.5) / fps, (end - 0.5) / fps
+    for move in scene.camera_moves:
+        if move.t_start <= last and move.t_end >= first:
+            raise FrameError(f"camera move {move.id!r} is active in the window")
+    t = float((start + 0.5) / fps)
+    setup = active_setup(scene, t)
+    if setup is None or (beat.setup_id and setup.id != beat.setup_id):
+        raise FrameError(f"beat {beat.id!r} names an unknown setup {beat.setup_id!r}")
+    camera = window.get("camera")
+    why = (
+        _applies(reference, camera, setup.set_ref)
+        or _glass_problem(setup.glass_ref)
+        or _framing_problem(scene, t, camera)
+    )
     if why:
-        raise FrameError(why)
-    if not _optics_match(setup, camera):
-        raise FrameError(f"setup {setup.get('id')!r} optics do not match camera {camera!r}")
-    return camera, set_ref, setup.get("glass_ref")
+        raise FrameError(f"setup {setup.id!r}: {why}")
+    return camera, setup.set_ref, setup.glass_ref
 
 
-def _read_manifest(run: Path) -> tuple[dict, list[dict], dict[str, int], float]:
-    """``(manifest, host windows, scene origin frames, fps)``; ``UsageError`` when unusable."""
+def _read_manifest(run: Path) -> tuple[dict, list[dict], dict[str, int], Fraction]:
+    """``(manifest, host windows, scene origin frames, fps)``; ``UsageError`` when unusable.
+
+    The whole manifest is validated (structure, digest, contiguous windows) before any window is
+    picked by ``kind``.
+    """
     path = run / "manifest" / "long_manifest.json"
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-        fps = doc["fps_num"] / doc["fps_den"]
-        episode, windows = doc["episode"], doc["windows"]
+        _check_numbers(doc, "manifest")
+        validate_manifest(doc)
+        windows = doc["windows"]
+        fps = Fraction(doc["fps_num"], doc["fps_den"])
+        if fps > MAX_FPS:
+            raise UsageError(f"cannot use {path}: fps {fps} is above {MAX_FPS}")
+        if not (isinstance(doc["episode"], str) and _EPISODE_RE.fullmatch(doc["episode"])):
+            raise UsageError(f"cannot use {path}: invalid episode")
         origins: dict[str, int] = {}
         for w in windows:
+            wid = w["window_id"]
+            if w["kind"] not in WINDOW_KINDS:
+                raise UsageError(f"cannot use {path}: {wid}: unknown kind {w['kind']!r}")
+            if type(w["start_frame"]) is not int or type(w["end_frame"]) is not int:
+                raise UsageError(f"cannot use {path}: {wid}: frames must be integers")
+            if not _SCENE_RE.fullmatch(w["scene_id"]):
+                raise UsageError(f"cannot use {path}: {wid}: invalid scene_id")
             origins.setdefault(w["scene_id"], w["start_frame"])
-        hosts = [w for w in windows if w["kind"] == "host"]
-        ids = [w["window_id"] for w in hosts]
-        ok = (
-            fps > 0
-            and isinstance(episode, str)
-            and _EPISODE_RE.fullmatch(episode)
-            and len(set(ids)) == len(ids)
-            and all(
-                _SCENE_RE.fullmatch(w["scene_id"])
-                and type(w["start_frame"]) is int
-                and type(w["end_frame"]) is int
-                and 0 <= w["start_frame"] < w["end_frame"]
-                for w in hosts
-            )
-        )
-    except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError) as exc:
+    except ImportErr as exc:
+        raise UsageError(f"cannot use {path}: {exc}") from None
+    except (
+        OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError
+    ) as exc:  # fmt: skip
         raise UsageError(f"cannot use {path}: {type(exc).__name__}: {exc}") from None
-    if not ok:
-        raise UsageError(f"cannot use {path}: invalid fps, episode or host windows")
+    hosts = [w for w in windows if w["kind"] == "host"]
     if not hosts:
         raise UsageError("manifest has zero host windows")
     return doc, hosts, origins, fps
@@ -405,6 +596,18 @@ def _read_manifest(run: Path) -> tuple[dict, list[dict], dict[str, int], float]:
 def _sha256(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _measure(video: Path, wanted: dict[int, tuple], fps: Fraction, total: int, jobs: int) -> dict:
+    """``{frame: result}`` of the ``wanted`` ``{frame: _check_frame arguments}``, in one decode."""
+    results: dict[int, Future] = {}
+    slots = threading.Semaphore(2 * jobs)  # bounds the decoded frames held in memory
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for n, image in decode_frames(video, sorted(wanted), fps, total):
+            slots.acquire()
+            results[n] = pool.submit(_check_frame, image, *wanted[n])
+            results[n].add_done_callback(lambda _: slots.release())
+    return {n: future.result() for n, future in results.items()}
 
 
 def check_run(run: Path, *, config: Path | None = None, jobs: int = 4) -> dict:
@@ -419,48 +622,54 @@ def check_run(run: Path, *, config: Path | None = None, jobs: int = 4) -> dict:
     if not shutil.which("ffmpeg"):
         raise UsageError("ffmpeg not found")
     video_sha = _sha256(video)
-    scenes: dict[str, dict | FrameError] = {}
+    scenes: dict[str, Scene | FrameError] = {}
     for sid in {w["scene_id"] for w in hosts}:
         try:
             scenes[sid] = _load_scene(run, sid)
         except FrameError as exc:
             scenes[sid] = exc
 
-    def one(window: dict) -> dict:
-        result: dict = {"passed": False, "reasons": [], "frames": []}
+    windows: dict[str, dict] = {}
+    samples: dict[str, list[tuple[str, int]]] = {}
+    wanted: dict[int, tuple] = {}
+    for w in hosts:
+        wid, scene = w["window_id"], scenes[w["scene_id"]]
+        windows[wid] = result = {"passed": False, "reasons": [], "frames": []}
         try:
-            scene = scenes[window["scene_id"]]
             if isinstance(scene, FrameError):
                 raise scene
             camera, set_ref, glass_ref = _resolve(
-                window, origins[window["scene_id"]], scene, reference
-            )
-        except (FrameError, KeyError, TypeError, AttributeError) as exc:
+                w, origins[w["scene_id"]], scene, reference, fps
+            )  # fmt: skip
+        except FrameError as exc:
             result["reasons"] = [str(exc)]
-            return result
+            continue
         result.update(camera=camera, set_ref=set_ref, glass_ref=glass_ref)
-        for label, n in sample_frames(window["start_frame"], window["end_frame"], fps):
-            try:
-                source = extract_frame(video, n, fps)
-                res = _check_frame(source, camera, set_ref, glass_ref, thresholds)
-            except (FrameError, OSError) as exc:
-                res = {"passed": False, "reasons": [str(exc)]}
-            result["frames"].append({"sample": label, "frame": n, **res})
-        result["reasons"] = [
-            f"{f['sample']}: {r}" for f in result["frames"] for r in f["reasons"]
-        ]  # fmt: skip
-        result["passed"] = not result["reasons"]
-        return result
+        samples[wid] = sample_frames(w["start_frame"], w["end_frame"], float(fps))
+        wanted.update({n: (camera, set_ref, glass_ref, thresholds) for _, n in samples[wid]})
 
-    with ThreadPoolExecutor(max_workers=max(jobs, 1)) as pool:
-        results = list(pool.map(one, hosts))
-    windows = {w["window_id"]: r for w, r in zip(hosts, results, strict=True)}
+    measured, problem = {}, None
+    if wanted:
+        try:
+            measured = _measure(video, wanted, fps, doc["total_frames"], max(jobs, 1))
+        except FrameError as exc:
+            problem = str(exc)  # nothing decoded from this video can be trusted
+    for wid, labelled in samples.items():
+        result = windows[wid]
+        if problem is None:
+            result["frames"] = [{"sample": s, "frame": n, **measured[n]} for s, n in labelled]
+            result["reasons"] = [
+                f"{f['sample']}: {r}" for f in result["frames"] for r in f["reasons"]
+            ]
+        else:
+            result["reasons"] = [problem]
+        result["passed"] = not result["reasons"]
     failed = [wid for wid, r in windows.items() if not r["passed"]]
     return {
         "passed": not failed,
         "episode": doc["episode"],
         "video_sha256": video_sha,
-        "manifest_sha256": doc.get("manifest_sha256"),
+        "manifest_sha256": doc["manifest_sha256"],
         "reasons": [f"{len(failed)} of {len(windows)} host windows failed"] if failed else [],
         "windows": windows,
         "reference": reference,
@@ -504,10 +713,12 @@ def main(argv: list[str] | None = None) -> int:
                 raise UsageError("--camera, --set-ref and --glass-ref belong to --image")
             report = check_run(args.run, config=args.config)
         code = 0 if report["passed"] else 1
-    except UsageError as exc:
-        print(f"look_parity: {exc}", file=sys.stderr)
-        report, code = {"passed": False, "reasons": [str(exc)]}, 2
-    text = json.dumps(report, indent=2) + "\n"
+        text = json.dumps(report, indent=2) + "\n"
+    except Exception as exc:  # whatever happened, an earlier green receipt must not survive
+        why = str(exc) if isinstance(exc, UsageError) else f"{type(exc).__name__}: {exc}"
+        print(f"look_parity: {why}", file=sys.stderr)
+        report, code = {"passed": False, "reasons": [why]}, 2
+        text = json.dumps(report, indent=2) + "\n"
     if args.json:
         try:
             atomic_write_text(args.json, text)

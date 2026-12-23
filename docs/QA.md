@@ -218,10 +218,21 @@ uv run python -m slate_stage.qa.look_parity --run RUN_DIR [--config FILE] [--jso
 Exit `0` pass, `1` gate failure, `2` input error. `--run` reads `manifest/long_manifest.json`,
 takes camera from each `kind: host` window and set/`glass_ref` from the beat of
 `stage_scenes/<scene>/scene.yaml` with the same frame range, and samples three frames of
-`final/<episode>_final.mp4` (0.5 s inside the opening, the middle, 0.5 s inside the end). It never
+`final/<episode>_final.mp4` (0.5 s inside the opening, the middle, 0.5 s inside the end; closer
+together in a short window, but three different frames in every window of three or more). It never
 touches `stage_qa.json` (scene receipts bind its sha).
 
-Luma is Rec.709 on the encoded RGB values, on a 1920x1080 frame only.
+**Input binding (`--run`).** The whole manifest passes `import_long_manifest.validate_manifest`
+(structure, `manifest_sha256`, contiguous windows) and holds only known window kinds before host
+windows are picked; otherwise exit `2`. Frames are selected by decoded frame index in one full
+decode pass, never by a timestamp seek. The video must run at exactly `fps_num/fps_den`, with
+evenly spaced timestamps, and hold exactly `total_frames` frames; otherwise every host window fails
+(exit `1`). The camera that `camera_program` computes for the window (position, rotation, lens,
+shift) must equal `reliquary_math.camera_for(camera)`, and no `camera_moves` entry may be active in
+the window.
+
+Luma is Rec.709 on the encoded RGB values, on a 1920x1080 frame only. The gated values are computed
+and compared without rounding to 8 bits.
 
 | Check | Fails when | Applies to |
 |---|---|---|
@@ -230,23 +241,26 @@ Luma is Rec.709 on the encoded RGB values, on a 1920x1080 frame only.
 | dark fraction (luma < 0.12) | outside `[0.35, 0.70]` | every host frame |
 | rim-rail p95 (0-255) | `> 190` | `reliquary_mechanicus_v1` cameras that frame the rail: `cog_wide`, `cog_gap`, `cog_feed` |
 
-p50 and p90 are reported, not gated. The rail band is the right outer chamfer of the 3D brass
+p50 and p90 are reported (as 8-bit levels), not gated. The rail band is the right outer chamfer of the 3D brass
 bezel, projected from `mechanicus_screen_math` / `reliquary_math` (`look_parity.rail_box`);
 `cog_close` does not frame it. It takes the p95 of the whole band, so a bright prop crossing the
 band can also trip it.
 
 **Glass rule.** When the setup has a `glass_ref` (emissive CRT card), the on-screen part of
 `reliquary_math.glass_rect_for_set` is left out of mean, p50, p90, clip and dark fraction.
-`--image` cannot know the setup, so it masks only when `--glass-ref` is given.
+`--image` cannot know the setup, so it masks only when `--glass-ref` is given. A `glass_ref` that is
+neither null nor a non-empty string fails.
 
 **Fail closed.** Unreadable or missing frame or video, missing manifest, zero host windows,
-missing `scene.yaml` or matching beat, a camera/set outside `applies_to` of
-`slate_stage/qa/reference/ep16_v7_look.json`, setup optics that disagree with the camera, or a
-frame that is not 1920x1080.
+missing or schema-invalid `scene.yaml`, no matching beat, a camera/set outside `applies_to` of
+`slate_stage/qa/reference/ep16_v7_look.json`, an effective camera that is not the calibrated one, or
+a frame that is not 1920x1080. A NaN, infinite or oversized number in the config, manifest or scene
+is an input error (exit `2`). Once the arguments parse, every error, expected or not, replaces the
+`--json` file with a `passed: false` report.
 
 **Overrides.** Only `--config FILE` (`config=` in Python), a JSON object with any of `max_mean`,
 `max_clip_fraction`, `max_rail_p95`, `min_dark_fraction`, `max_dark_fraction`. Unknown keys and
-non-finite values are errors. No environment variable is read. The report records the file name,
+non-finite or oversized values are errors. No environment variable is read. The report records the file name,
 its sha256 and the values under `override`.
 
 **Stage host.** `look_parity.stage_qa_check(frames, camera, set_ref, glass_ref)` returns the
@@ -257,9 +271,11 @@ not require the receipt to exist).
 **Calibration** (thresholds above, three frames per host window):
 
 - Aired EP16 v7 (scene files regenerated with `import_long_manifest`): 4 of 91 windows fail.
-  `cog_feed` 3 of 34 on rail p95 (193, 199, 198; `scene_05` w04, w05, w12), `cog_wide` 1 of 14 on
-  dark fraction (0.741, `scene_06` w12), `cog_gap` 0 of 31, `cog_close` 0 of 12. The aired master
-  is the painted-plate composite and has no 3D rail, so its rail readings are painted art.
+  `cog_feed` 3 of 34 on rail p95 (192.7, 199.1, 197.9; `scene_05` w04, w05, w12), `cog_wide` 1 of 14
+  on dark fraction (0.742, `scene_06` w12), `cog_gap` 0 of 31, `cog_close` 0 of 12. The aired master
+  is the painted-plate composite and has no 3D rail, so its rail readings are painted art. Its outro
+  was cut to 19464 frames while its manifest still says 19555, so `--run` rejects the pair as is;
+  these numbers come from a copy of the manifest with the outro window shortened and re-signed.
 - EP17 r007: 98 of 98 fail on mean and clip.
 
 ## Portrait (9:16) gates

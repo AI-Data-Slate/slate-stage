@@ -14,6 +14,7 @@ from slate_stage.qa import look_parity as lp
 from slate_stage.qa.ssim import UsageError
 from slate_stage.sets import mechanicus_screen_math as msm
 from slate_stage.sets import reliquary_math as rm
+from slate_stage.tools import import_long_manifest as ilm
 from slate_stage.tools.stage_build import merge_qa
 
 SET = "reliquary_mechanicus_v1"
@@ -168,10 +169,10 @@ def test_sample_frames_stay_inside_the_window():
 # --- recorded measurements of the real frames (full frame, no glass_ref) ------------------------
 
 RECORDED = {
-    "ep16_v7_t2": (0.1784, 0.0031, 0.4781, 151, []),
-    "cog_gap_after": (0.1937, 0.0001, 0.5838, 175, []),
-    "cog_gap_before": (0.2637, 0.0026, 0.3876, 243, ["mean", "rail p95"]),
-    "r007_opening": (0.4036, 0.0547, 0.0505, 255, ["mean", "clip", "dark", "rail p95"]),
+    "ep16_v7_t2": (0.1787, 0.0032, 0.4787, 151.3592, []),
+    "cog_gap_after": (0.1936, 0.0001, 0.5842, 174.6132, []),
+    "cog_gap_before": (0.2636, 0.0026, 0.3884, 242.5364, ["mean", "rail p95"]),
+    "r007_opening": (0.4037, 0.0550, 0.0505, 255, ["mean", "clip", "dark", "rail p95"]),
 }
 
 
@@ -195,40 +196,84 @@ def test_reference_ships_with_provenance():
 # --- run mode -----------------------------------------------------------------------------------
 
 
-def make_run(root: Path, frames_per_window=None, n=6) -> Path:
-    """Two host windows and one bookend, lossless enough to keep the measured levels."""
+def sign(doc: dict) -> dict:
+    doc["manifest_sha256"] = ilm.manifest_digest(doc)
+    return doc
+
+
+def encode(path: Path, frames: list, rate="30") -> None:
+    """One video frame per image, lossless in YUV."""
+    raw = b"".join(f.tobytes() for f in frames)
+    subprocess.run(
+        [FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1920x1080",
+         "-r", rate, "-i", "-", "-vf", "scale=out_color_matrix=bt709,format=yuv420p",
+         "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", str(path)],
+        input=raw, check=True,
+    )  # fmt: skip
+
+
+def make_run(root: Path, frames_per_window=None, n=6, rate="30") -> Path:
+    """Host windows of ``n`` frames plus a 2-frame bookend, with a signed manifest.
+
+    A window is one image (repeated) or a list of ``n`` images.
+    """
     frames_per_window = frames_per_window or (frame(), frame())
     for sub in ("manifest", "final", "stage_scenes/scene_01"):
         (root / sub).mkdir(parents=True)
-    windows, beats = [], []
-    for i in range(len(frames_per_window)):
+    windows, beats, images = [], [], []
+    for i, content in enumerate(frames_per_window):
+        images += content if isinstance(content, list) else [content] * n
+        start, end = i * n, (i + 1) * n
         windows.append(
             {"window_id": f"ep99:scene_01:w0{i + 1}", "scene_id": "scene_01", "kind": "host",
-             "camera": "cog_gap", "start_frame": i * n, "end_frame": (i + 1) * n}
+             "camera": "cog_gap", "start_frame": start, "end_frame": end,
+             "route": "candidate_stage", "display": "none"}
         )  # fmt: skip
-        beats.append({"frame_start": i * n, "frame_end": (i + 1) * n, "setup_id": "gap"})
+        beats.append(
+            {"id": f"b{i}", "t_start": start / 30, "t_end": end / 30, "actor_id": "nine",
+             "actions": {}, "frame_start": start, "frame_end": end, "setup_id": "gap"}
+        )  # fmt: skip
     end = len(windows) * n
+    images += [frame()] * 2
     windows.append(
         {"window_id": "ep99:outro:w01", "scene_id": "outro", "kind": "bookend",
-         "start_frame": end, "end_frame": end + 2}
+         "start_frame": end, "end_frame": end + 2, "route": "retained_compositor",
+         "display": "none"}
     )  # fmt: skip
-    manifest = {"episode": "ep99", "fps_num": 30, "fps_den": 1, "windows": windows}
-    (root / "manifest/long_manifest.json").write_text(json.dumps(manifest))
+    manifest = {
+        "schema_version": ilm.SCHEMA_VERSION, "episode": "ep99", "fps_num": 30, "fps_den": 1,
+        "sample_rate": 48000, "total_frames": end + 2, "total_samples": (end + 2) * 1600,
+        "audio_master": {}, "inputs": {}, "windows": windows, "speech_turns": [], "bookends": [],
+        "exceptions": [],
+    }  # fmt: skip
+    (root / "manifest/long_manifest.json").write_text(json.dumps(sign(manifest)))
     cam = rm.camera_for("cog_gap")
-    setup = {"id": "gap", "set_ref": SET, "camera_lens_mm": cam["lens_mm"],
+    setup = {"id": "gap", "set_ref": SET, "camera_pos": list(cam["position"]),
+             "camera_rotation": list(cam["rotation"]), "camera_lens_mm": cam["lens_mm"],
              "camera_shift": list(cam["shift"])}  # fmt: skip
-    (root / "stage_scenes/scene_01/scene.yaml").write_text(
-        yaml.safe_dump({"setups": [setup], "beats": beats})
-    )
-    raw = b"".join(f.tobytes() * n for f in frames_per_window)
-    subprocess.run(
-        [FFMPEG, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1920x1080",
-         "-r", "30", "-i", "-", "-vf", "scale=out_color_matrix=bt709,format=yuv420p",
-         "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0",
-         str(root / "final/ep99_final.mp4")],
-        input=raw, check=True,
-    )  # fmt: skip
+    scene = {
+        "meta": {"fps": 30, "resolution": [1920, 1080], "aspect": "16:9"},
+        "cast": [{"id": "nine", "rig_ref": "skull_mk3", "setup_id": "gap",
+                  "facing": "right"}],
+        "setups": [setup], "beats": beats, "audio": {"stems": [], "cues_ref": "cues.json"},
+    }  # fmt: skip
+    (root / "stage_scenes/scene_01/scene.yaml").write_text(yaml.safe_dump(scene))
+    encode(root / "final/ep99_final.mp4", images, rate)
     return root
+
+
+def edit_manifest(run: Path, change, resign=True) -> None:
+    path = run / "manifest/long_manifest.json"
+    doc = json.loads(path.read_text())
+    change(doc)
+    path.write_text(json.dumps(sign(doc) if resign else doc))
+
+
+def edit_scene(run: Path, change) -> None:
+    path = run / "stage_scenes/scene_01/scene.yaml"
+    doc = yaml.safe_load(path.read_text())
+    change(doc)
+    path.write_text(yaml.safe_dump(doc))
 
 
 needs_ffmpeg = pytest.mark.skipif(not FFMPEG, reason="ffmpeg not installed")
@@ -263,12 +308,13 @@ def test_run_mode_fails_closed(tmp_path):
     video = run / "final/ep99_final.mp4"
     good_manifest, good_scene = manifest.read_text(), scene.read_text()
 
-    for before, after, why in [
-        (SET, "mystery_v1", "unknown set"),
-        ("camera_lens_mm: ", "camera_lens_mm: 1", "optics"),
-        ("frame_end: 6", "frame_end: 7", "no scene.yaml beat"),
+    for change, why in [
+        (lambda d: d["setups"][0].update(set_ref="mystery_v1"), "unknown set"),
+        (lambda d: d["setups"][0].update(camera_lens_mm=1200.0), "does not match camera"),
+        (lambda d: d["beats"][0].update(frame_end=5, t_end=5 / 30), "no scene.yaml beat"),
     ]:
-        scene.write_text(good_scene.replace(before, after))
+        scene.write_text(good_scene)
+        edit_scene(run, change)
         code, report = run_cli(run, out)
         first = report["windows"]["ep99:scene_01:w01"]
         assert code == 1 and why in first["reasons"][0], first
@@ -276,23 +322,22 @@ def test_run_mode_fails_closed(tmp_path):
     assert run_cli(run, out)[0] == 1
     scene.write_text(good_scene)
 
-    doc = json.loads(good_manifest)
-    doc["windows"][0]["camera"] = "cog_nope"
-    manifest.write_text(json.dumps(doc))
+    edit_manifest(run, lambda d: d["windows"][0].update(camera="cog_nope"))
     assert run_cli(run, out)[0] == 1
 
-    doc = json.loads(good_manifest)
-    doc["windows"][1].update(start_frame=600, end_frame=606)  # past the end of the video
-    manifest.write_text(json.dumps(doc))
-    scene.write_text(good_scene.replace("frame_end: 12", "frame_end: 606").replace(
-        "frame_start: 6", "frame_start: 600"))  # fmt: skip
-    code, report = run_cli(run, out)
-    assert code == 1 and "no frame" in report["windows"]["ep99:scene_01:w02"]["reasons"][0]
-    scene.write_text(good_scene)
+    def longer(d):  # the last window ends past the end of the video
+        d["windows"][-1]["end_frame"] = d["total_frames"] = 606
 
-    doc = json.loads(good_manifest)
-    doc["windows"] = doc["windows"][-1:]
-    manifest.write_text(json.dumps(doc))
+    manifest.write_text(good_manifest)
+    edit_manifest(run, longer)
+    code, report = run_cli(run, out)
+    assert code == 1 and "606" in report["windows"]["ep99:scene_01:w02"]["reasons"][0]
+
+    def bookends_only(d):
+        d["windows"] = [{**d["windows"][-1], "start_frame": 0}]
+
+    manifest.write_text(good_manifest)
+    edit_manifest(run, bookends_only)
     code, report = run_cli(run, out)
     assert code == 2 and "zero host windows" in report["reasons"][0]
     manifest.unlink()
@@ -303,6 +348,296 @@ def test_run_mode_fails_closed(tmp_path):
     assert run_cli(run, out)[0] == 1
     video.unlink()
     assert run_cli(run, out)[0] == 2
+
+
+# --- manifest, frame identity and framing (PR #71 review) ----------------------------------------
+
+
+def test_samples_are_distinct_from_three_frames_up():
+    for fps in (24, 30, 60):
+        for n in range(3, 150):
+            (_, a), (_, b), (_, c) = lp.sample_frames(7, 7 + n, fps)
+            assert 7 <= a < b < c < 7 + n, (fps, n)
+    assert [n for _, n in lp.sample_frames(0, 2, 30)] == [0, 1, 1]
+    assert [n for _, n in lp.sample_frames(4, 5, 30)] == [4, 4, 4]
+
+
+@needs_ffmpeg
+def test_short_window_measures_each_of_its_frames(tmp_path):
+    bright = frame(bright=150)
+    run = make_run(tmp_path / "r", ([bright, frame(), bright],), n=3)
+    code, report = run_cli(run, tmp_path / "o.json")
+    got = report["windows"]["ep99:scene_01:w01"]["frames"]
+    assert code == 1
+    assert [(f["frame"], f["passed"]) for f in got] == [(0, False), (1, True), (2, False)]
+
+
+@needs_ffmpeg
+def test_video_frame_rate_and_count_must_match_the_manifest(tmp_path):
+    out = tmp_path / "o.json"
+    for rate in ("15", "30000/1001", "60"):
+        run = make_run(tmp_path / rate.replace("/", "_"), rate=rate)
+        code, report = run_cli(run, out)
+        assert code != 0 and "frame rate" in json.dumps(report), rate
+
+    run = make_run(tmp_path / "count")
+    for frames in (13, 15):
+        encode(run / "final/ep99_final.mp4", [frame()] * frames)
+        code, report = run_cli(run, out)
+        assert code != 0 and f"{frames} decoded frames" in json.dumps(report)
+
+
+@needs_ffmpeg
+def test_uneven_timestamps_are_rejected(tmp_path):
+    """Nominal rate and frame count agree, but one frame is shown at the wrong time."""
+    run = make_run(tmp_path / "r")
+    video = run / "final/ep99_final.mp4"
+    uneven = tmp_path / "uneven.mp4"
+    subprocess.run(
+        [FFMPEG, "-v", "error", "-i", str(video), "-vf", "setpts=PTS+gte(N\\,4)*3/(30*TB)",
+         "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", str(uneven)],
+        check=True,
+    )  # fmt: skip
+    uneven.replace(video)
+    code, report = run_cli(run, tmp_path / "o.json")
+    assert code != 0 and "frame rate" in json.dumps(report)
+
+
+@needs_ffmpeg
+def test_extract_frame_selects_by_index(tmp_path):
+    video = tmp_path / "v.mp4"
+    levels = [40, 80, 120, 160]
+    encode(video, [Image.new("RGB", (1920, 1080), (v,) * 3) for v in levels])
+    for i, level in enumerate(levels):
+        assert lp.extract_frame(video, i, 30).getpixel((9, 9))[0] == pytest.approx(level, abs=2)
+    with pytest.raises(lp.FrameError, match="no frame 4"):
+        lp.extract_frame(video, 4, 30)
+    with pytest.raises(lp.FrameError, match="frame rate"):
+        lp.extract_frame(video, 1, 15)
+
+
+@needs_ffmpeg
+def test_many_samples_in_one_decode_pass(tmp_path):
+    """ffmpeg limits expression depth: a long episode selects about 300 frames."""
+    video = tmp_path / "v.mp4"
+    subprocess.run(
+        [FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=s=64x36:r=30", "-frames:v", "700",
+         str(video)], check=True,
+    )  # fmt: skip
+    wanted = list(range(0, 700, 2))
+    assert [n for n, _ in lp.decode_frames(video, wanted, 30, 700)] == wanted
+
+
+@needs_ffmpeg
+def test_manifest_is_validated_before_filtering(tmp_path):
+    run, out = make_run(tmp_path / "r", (frame(), frame(bright=150))), tmp_path / "o.json"
+    manifest = run / "manifest/long_manifest.json"
+    good = manifest.read_text()
+
+    def hide(d):
+        d["windows"][1]["kind"] = "hosst"
+
+    def gap(d):
+        d["windows"][1]["start_frame"] += 1
+
+    for change, resign, why in [
+        (hide, False, "manifest_sha256 mismatch"),
+        (hide, True, "kind"),
+        (gap, True, "not contiguous"),
+        (lambda d: d.pop("total_frames"), True, "total_frames"),
+        (lambda d: d.update(schema_version="x"), True, "schema_version"),
+        (lambda d: d["windows"][0].pop("route"), True, "route"),
+    ]:
+        manifest.write_text(good)
+        edit_manifest(run, change, resign)
+        code, report = run_cli(run, out)
+        assert code == 2 and report["passed"] is False and why in report["reasons"][0], report
+        assert "manifest_sha256" not in report
+
+
+def move(**kw):
+    return {"id": "m", "setup_id": "gap", "target_setup_id": "gap", "t_start": 0.05,
+            "t_end": 0.1, **kw}  # fmt: skip
+
+
+@needs_ffmpeg
+def test_setups_that_do_not_frame_the_camera_fail(tmp_path):
+    run, out = make_run(tmp_path / "r"), tmp_path / "o.json"
+    scene = run / "stage_scenes/scene_01/scene.yaml"
+    good = scene.read_text()
+    cam = rm.camera_for("cog_gap")
+    x, y, z = cam["position"]
+
+    def setup(**kw):
+        return lambda d: d["setups"][0].update(kw)
+
+    for change, why in [
+        (setup(camera_pos=[x + 0.5, y, z]), "position"),
+        (setup(camera_rotation=[90.0, 0.0, 5.0]), "rotation"),
+        (setup(camera_rotation=[0.0, 0.0, 0.0]), "position"),  # stub station
+        (setup(camera_shift=[0.0, 0.0]), "shift"),
+        (setup(glass_ref=["g.png"]), "glass_ref"),
+        (setup(glass_ref={"a": 1}), "glass_ref"),
+        (setup(glass_ref=True), "glass_ref"),
+        (setup(glass_ref=""), "glass_ref"),
+        (setup(glass_ref="  "), "glass_ref"),
+        (lambda d: d.update(camera_moves=[move()]), "camera move"),
+        (lambda d: d.update(camera_moves=[move(move_kind="orbit")]), "camera move"),
+        (lambda d: d["meta"].update(fps=15), "fps"),
+        (lambda d: d["beats"][0].update(setup_id="ghost"), "ghost"),
+    ]:
+        scene.write_text(good)
+        edit_scene(run, change)
+        code, report = run_cli(run, out)
+        reason = report["windows"]["ep99:scene_01:w01"]["reasons"][0]
+        assert code == 1 and why in reason, (why, reason)
+
+    # a move elsewhere in the scene does not touch window 1, only window 2 (frames 6-12)
+    scene.write_text(good)
+    edit_scene(run, lambda d: d.update(camera_moves=[move(t_start=0.25, t_end=0.3)]))
+    code, report = run_cli(run, out)
+    assert code == 1
+    assert [w["passed"] for w in report["windows"].values()] == [True, False]
+
+    for value in ("g.png", None):
+        scene.write_text(good)
+        edit_scene(run, setup(glass_ref=value))
+        assert run_cli(run, out)[0] == 0
+
+
+@pytest.mark.parametrize("glass_ref", [["g.png"], True, 1, "", " ", {"a": 1}])
+def test_glass_ref_type_is_checked_for_frames_too(glass_ref):
+    report = lp.check_frames([frame("cog_wide")], "cog_wide", SET, glass_ref)
+    assert not report["passed"] and "glass_ref" in report["reasons"][0]
+    assert lp.stage_qa_check([frame("cog_wide")], "cog_wide", SET, glass_ref)["rc"] == 1
+
+
+# --- exact luma (chromatic pixels between two 8-bit levels) --------------------------------------
+
+
+def paint(*bands):
+    """Full-width bands ``(rows, rgb)`` from the top; the last one fills the rest."""
+    im = Image.new("RGB", (1920, 1080), bands[-1][1])
+    y = 0
+    for rows, rgb in bands[:-1]:
+        ImageDraw.Draw(im).rectangle((0, y, 1919, y + rows - 1), fill=rgb)
+        y += rows
+    return im
+
+
+def y709(rgb):
+    return (2126 * rgb[0] + 7152 * rgb[1] + 722 * rgb[2]) / 10000
+
+
+def test_exact_mean_limit():
+    # both colours round to the same 8-bit luma, on either side of the 0.24 limit
+    dark = (10, 10, 10)
+    for rgb, ok in [((112, 112, 112), True), ((112, 112, 118), False)]:
+        assert round(y709(rgb)) == 112
+        im = paint((540, dark), (540, rgb))
+        mean = (10 + y709(rgb)) / 2 / 255
+        got = lp.frame_stats(im, "cog_close", SET)
+        assert got["mean"] == pytest.approx(mean, abs=1e-12)
+        assert (mean <= 0.24) is ok
+        assert (reasons(im, "cog_close") == []) is ok
+
+
+def test_exact_clip_level():
+    over, under = (242, 242, 246), (242, 242, 245)  # 0.95 * 255 = 242.25
+    assert y709(over) > 242.25 > y709(under) and round(y709(over)) == 242
+    for rgb, ok in [(under, True), (over, False)]:
+        im = paint((540, (10, 10, 10)), (8, rgb), (532, (70, 70, 70)))
+        got = lp.frame_stats(im, "cog_close", SET)
+        assert got["clip_fraction"] == (0 if ok else 8 / 1080)
+        assert (reasons(im, "cog_close") == []) is ok
+
+
+def test_exact_dark_level():
+    dark, light = (29, 31, 31), (30, 31, 30)  # 0.12 * 255 = 30.6
+    assert y709(dark) < 30.6 < y709(light) and round(y709(dark)) == round(y709(light)) == 31
+    for rgb, fraction, ok in [(light, 0.5, True), (dark, 0.75, False)]:
+        im = paint((540, (10, 10, 10)), (270, rgb), (270, (100, 100, 100)))
+        assert lp.frame_stats(im, "cog_close", SET)["dark_fraction"] == fraction
+        assert (reasons(im, "cog_close") == []) is ok
+
+
+def test_exact_rail_limit():
+    for rgb, ok in [((190, 190, 190), True), ((190, 190, 194), False), ((191, 190, 189), False)]:
+        assert round(y709(rgb)) == 190
+        im = frame(rail=None)
+        x0, top, x1, bottom = lp.rail_box("cog_gap")
+        ImageDraw.Draw(im).rectangle((x0, top, x1 - 1, bottom - 1), fill=rgb)
+        assert lp.frame_stats(im, "cog_gap", SET)["rail_p95"] == y709(rgb)
+        assert (reasons(im) == []) is ok
+
+
+# --- bad numbers and the failure receipt ----------------------------------------------------------
+
+BIG = 10**400
+GREEN = '{"passed": true}'
+
+
+@pytest.mark.parametrize("value", [str(BIG), "-" + str(BIG), "1e999", "NaN", "1" * 5000, "1e300"])
+def test_bad_config_numbers_replace_the_receipt(tmp_path, value):
+    png, cfg, out = tmp_path / "f.png", tmp_path / "c.json", tmp_path / "o.json"
+    frame().save(png)
+    cfg.write_text(f'{{"max_mean": {value}}}')
+    out.write_text(GREEN)
+    argv = ["--image", str(png), "--camera", "cog_gap", "--set-ref", SET]
+    assert lp.main([*argv, "--config", str(cfg), "--json", str(out)]) == 2
+    assert json.loads(out.read_text())["passed"] is False
+    assert lp.stage_qa_check([png], "cog_gap", SET, config=cfg)["rc"] == 2
+
+
+@needs_ffmpeg
+def test_bad_run_numbers_replace_the_receipt(tmp_path):
+    run, out = make_run(tmp_path / "r"), tmp_path / "o.json"
+    manifest = run / "manifest/long_manifest.json"
+    scene = run / "stage_scenes/scene_01/scene.yaml"
+    good_manifest, good_scene = manifest.read_text(), scene.read_text()
+
+    def check():
+        out.write_text(GREEN)
+        code, report = run_cli(run, out)
+        assert code == 2 and report["passed"] is False and report["reasons"], report
+
+    for key in ("fps_num", "fps_den", "total_frames"):
+        for value in (float("inf"), float("nan"), BIG, 0, -30, "30", True, None):
+            manifest.write_text(good_manifest)
+            edit_manifest(run, lambda d, k=key, v=value: d.update({k: v}))
+            check()
+    for value in (BIG, float("inf"), 6.0):
+        manifest.write_text(good_manifest)
+        edit_manifest(run, lambda d, v=value: d["windows"][0].update(end_frame=v))
+        check()
+    manifest.write_text(good_manifest)
+
+    lens = rm.camera_for("cog_gap")["lens_mm"]
+    assert f"camera_lens_mm: {lens}" in good_scene
+    for text in (str(BIG), ".inf", ".nan", "1.0e+300", "1" * 5000, "'1e999'"):
+        scene.write_text(good_scene.replace(f"camera_lens_mm: {lens}", f"camera_lens_mm: {text}"))
+        check()
+    for key in ("camera_pos", "camera_rotation"):
+        scene.write_text(good_scene)
+        edit_scene(run, lambda d, k=key: d["setups"][0].update({k: [BIG, 0, 0]}))
+        check()
+
+
+def test_unexpected_exception_replaces_the_receipt(tmp_path, monkeypatch, capsys):
+    def boom(*_a, **_k):
+        raise RuntimeError("boom")
+
+    out = tmp_path / "o.json"
+    out.write_text(GREEN)
+    monkeypatch.setattr(lp, "check_run", boom)
+    assert lp.main(["--run", str(tmp_path), "--json", str(out)]) == 2
+    report = json.loads(out.read_text())
+    assert report["passed"] is False and "RuntimeError" in report["reasons"][0]
+    monkeypatch.setattr(lp, "check_run", lambda *a, **k: {"passed": True, "x": object()})
+    out.write_text(GREEN)
+    assert lp.main(["--run", str(tmp_path), "--json", str(out)]) == 2
+    assert json.loads(out.read_text())["passed"] is False
+    capsys.readouterr()
 
 
 # --- real artifacts (opt in: SLATE_ARTIFACTS_ROOT=<artifacts>/slate-stage) ---------------------
@@ -329,10 +664,10 @@ def test_real_files_match_the_recorded_numbers(name):
         im = lp.extract_frame(artifact(video), 15, 30)
     mean, clip, dark, rail, _ = RECORDED[name]
     got = lp.frame_stats(im, "cog_gap", SET)
-    assert got["mean"] == pytest.approx(mean, abs=0.002)
-    assert got["clip_fraction"] == pytest.approx(clip, abs=0.001)
-    assert got["dark_fraction"] == pytest.approx(dark, abs=0.005)
-    assert got["rail_p95"] == pytest.approx(rail, abs=2)
+    assert got["mean"] == pytest.approx(mean, abs=0.0001)
+    assert got["clip_fraction"] == pytest.approx(clip, abs=0.0001)
+    assert got["dark_fraction"] == pytest.approx(dark, abs=0.0001)
+    assert got["rail_p95"] == pytest.approx(rail, abs=0.0001)
 
 
 @real
