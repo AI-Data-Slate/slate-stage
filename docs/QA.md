@@ -204,6 +204,64 @@ Pass `transitions_sheet.png` to `vision_analyze` with this prompt (pass = yes, y
 
 Audio/loudness QA stays in youtube-pilot.
 
+## Look parity against aired EP16 v7 (`qa.look_parity`)
+
+Fails a host frame that is brighter or more washed out than the aired look (the EP17 r007 golden
+bloom passed every other gate). Pure Python; needs the `ffmpeg` binary for `--run`.
+
+```sh
+uv run python -m slate_stage.qa.look_parity --image F.png --camera cog_gap \
+  --set-ref reliquary_mechanicus_v1 [--glass-ref G.png] [--config FILE] [--json OUT]
+uv run python -m slate_stage.qa.look_parity --run RUN_DIR [--config FILE] [--json OUT]
+```
+
+Exit `0` pass, `1` gate failure, `2` input error. `--run` reads `manifest/long_manifest.json`,
+takes camera from each `kind: host` window and set/`glass_ref` from the beat of
+`stage_scenes/<scene>/scene.yaml` with the same frame range, and samples three frames of
+`final/<episode>_final.mp4` (0.5 s inside the opening, the middle, 0.5 s inside the end). It never
+touches `stage_qa.json` (scene receipts bind its sha).
+
+Luma is Rec.709 on the encoded RGB values, on a 1920x1080 frame only.
+
+| Check | Fails when | Applies to |
+|---|---|---|
+| mean | `> 0.24` | every host frame |
+| clip fraction (luma > 0.95) | `> 0.005` | every host frame |
+| dark fraction (luma < 0.12) | outside `[0.35, 0.70]` | every host frame |
+| rim-rail p95 (0-255) | `> 190` | `reliquary_mechanicus_v1` cameras that frame the rail: `cog_wide`, `cog_gap`, `cog_feed` |
+
+p50 and p90 are reported, not gated. The rail band is the right outer chamfer of the 3D brass
+bezel, projected from `mechanicus_screen_math` / `reliquary_math` (`look_parity.rail_box`);
+`cog_close` does not frame it. It takes the p95 of the whole band, so a bright prop crossing the
+band can also trip it.
+
+**Glass rule.** When the setup has a `glass_ref` (emissive CRT card), the on-screen part of
+`reliquary_math.glass_rect_for_set` is left out of mean, p50, p90, clip and dark fraction.
+`--image` cannot know the setup, so it masks only when `--glass-ref` is given.
+
+**Fail closed.** Unreadable or missing frame or video, missing manifest, zero host windows,
+missing `scene.yaml` or matching beat, a camera/set outside `applies_to` of
+`slate_stage/qa/reference/ep16_v7_look.json`, setup optics that disagree with the camera, or a
+frame that is not 1920x1080.
+
+**Overrides.** Only `--config FILE` (`config=` in Python), a JSON object with any of `max_mean`,
+`max_clip_fraction`, `max_rail_p95`, `min_dark_fraction`, `max_dark_fraction`. Unknown keys and
+non-finite values are errors. No environment variable is read. The report records the file name,
+its sha256 and the values under `override`.
+
+**Stage host.** `look_parity.stage_qa_check(frames, camera, set_ref, glass_ref)` returns the
+`{"rc", "report"}` entry for `windows[wid].checks["look_parity"]`. For `stage_build --merge-qa`,
+write `--json OUT_DIR/qa_look_parity.json` after the render; the merge then enforces it (it does
+not require the receipt to exist).
+
+**Calibration** (thresholds above, three frames per host window):
+
+- Aired EP16 v7 (scene files regenerated with `import_long_manifest`): 4 of 91 windows fail.
+  `cog_feed` 3 of 34 on rail p95 (193, 199, 198; `scene_05` w04, w05, w12), `cog_wide` 1 of 14 on
+  dark fraction (0.741, `scene_06` w12), `cog_gap` 0 of 31, `cog_close` 0 of 12. The aired master
+  is the painted-plate composite and has no 3D rail, so its rail readings are painted art.
+- EP17 r007: 98 of 98 fail on mean and clip.
+
 ## Portrait (9:16) gates
 
 | Gate | Invocation | Rule |
