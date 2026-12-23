@@ -57,11 +57,7 @@ def _make_cloth(obj, card) -> None:
     """
     rows, cols = ns.ROWS, ns.COLS
     v_tex = ns.texture_rows()
-    # Rest shape: the sheet settled (pre-rolled) on a level, still skull - a real hanging sheet
-    # even when no bake runs (a keyless hold).
-    level = ns.carrier([0.0], [0.0])
-    rest = ns.local_surface(ns.solve(level)[0], level[0][:3], 0.0, 0.0, ns.socket_px(0.0, 0.0))
-    verts = [(x * wl.MPP, 0.0, -y * wl.MPP) for x, y in rest]
+    verts = [(x, 0.0, z) for x, z in ns.rest_surface()]
     uvs = []
     for r in range(rows):
         for c in range(cols):

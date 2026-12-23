@@ -4,7 +4,8 @@ The hosts' art is private, so the numbers it contributes are recorded here: canv
 from ``assets/rigs/*/manifest.yaml``, IX's bone span from ``rig_R045.json`` (``bone``), the watch
 head's from ``watch/head.png``, Ferrum's hood per variant from the ``ferrum_rig_*`` fixtures
 (``regions.head``) and the alpha extents from the approved PNGs. The watch view is measured as
-the union of its drawn layer cards, from the binding recorded in ``test_nine_watch_layout``.
+the union of its head and claw cards (binding recorded in ``test_nine_watch_layout``) and the
+solved rest mesh that Blender draws in place of the flat paper card.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import pytest
 from test_import_yp import RIGS, SETUPS
 from test_nine_watch_layout import META, SIZES
 
+from slate_stage.rigs import nine_scroll as ns
 from slate_stage.rigs import nine_watch_layout as wl
 from slate_stage.rigs.manifest import load_manifest
 from slate_stage.rigs.paths import manifest_path
@@ -75,9 +77,15 @@ def _x_extent_px(camera: str, mark: dict) -> tuple[float, float]:
         return left + alpha[0] / 100 * width, left + alpha[1] / 100 * width
     assert variant == "watch", variant
     x, y, z = mark["position"]
-    us = []
-    for name, card in wl.layout(META, SIZES).items():
-        if name not in wl.DRAW_ORDER:
+    cards = wl.layout(META, SIZES)
+    # The paper is not its texture card: nine_watch._make_cloth draws the solved sheet, root-local.
+    paper_y = y + cards["paper"].depth_m * mark["scale"]
+    us = [
+        _origin_u(camera, {"position": [x + vx * mark["scale"], paper_y, z]})
+        for vx, _ in ns.rest_surface()
+    ]
+    for name, card in cards.items():
+        if name not in wl.DRAW_ORDER or name == "paper":
             continue
         (w, h), (px, py) = card.size_px, (p / 100 for p in card.pivot_pct)
         for corner in ((u, v) for u in (-px * w, (1 - px) * w) for v in (-py * h, (1 - py) * h)):
@@ -118,6 +126,18 @@ def test_importer_emits_framed_head_sized_marks(setup_id):
     if camera == "cog_gap":
         assert 0.7 <= ratio <= 0.8
     _assert_inside_frame(camera, marks)
+
+
+def test_watch_framing_measures_the_solved_paper_mesh(monkeypatch):
+    """One drawn vertex past the margin must fail, though the flat paper card still fits."""
+    camera = "cog_feed"
+    table = rm.HOST_FEED_CAST_MARKS[camera]
+    assert table["nine"]["rig_variant"] == "watch"
+    _assert_inside_frame(camera, table)
+    rest = ns.rest_surface()
+    monkeypatch.setattr(ns, "rest_surface", lambda: [*rest[:-1], (10.0, rest[-1][1])])
+    with pytest.raises(AssertionError, match="nine"):
+        _assert_inside_frame(camera, table)
 
 
 def test_recorded_canvases_match_the_manifests():
