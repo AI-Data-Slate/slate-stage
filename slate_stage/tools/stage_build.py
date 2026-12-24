@@ -50,7 +50,8 @@ from slate_stage.tools.fsutil import atomic_write_text
 MAX_SCENE_S = 86_400.0  # a scene longer than a day is a typo, not a render
 MAX_FRAMES = 2_000_000
 HOSTS = ("mbp", "gaming", "felix")
-# felix (M4) is a slow overflow host: its weight keeps LPT from giving it more than small shots.
+# felix (M4) is weighted as a slow overflow host. The weight favors other hosts but caps nothing:
+# with enough work queued on them, LPT can still give felix a long shot.
 HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34, "felix": 15.2}
 COLAB_CU_PER_FRAME = 0.002  # planning estimate only; colab is dry-run/mocked in this repo
 # Same contract as slice_render.SYNC_FILES: render_scene.py imports bench/batch.py and the set,
@@ -133,6 +134,20 @@ def parse_resolution(text: str | None, default: tuple[int, int]) -> tuple[int, i
 
 
 # --- path confinement --------------------------------------------------------------------------
+
+# media-run and ssh put these paths into command lines for POSIX, PowerShell and cmd shells.
+_SHELL_SAFE_RE = re.compile(r"[\w .+@=,/-]+")
+
+
+def check_shell_safe(paths) -> None:
+    """Refuse any path carrying shell syntax before it can reach a worker."""
+    for p in paths:
+        if not _SHELL_SAFE_RE.fullmatch(str(p)):
+            raise BuildError(
+                f"path {str(p)!r} is unsafe for remote shells: "
+                "use letters, digits, space and _.+@=,/- only",
+                2,
+            )
 
 
 def confine(repo: Path, p: Path | str, what: str) -> str:
@@ -984,7 +999,9 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
             raise BuildError("\n".join(errors) or "scene failed to load", 2)
         sync = sync_list(repo, [f for f in input_files(repo, scene_file, scene) if f.exists()])
         run_id = uuid.uuid4().hex[:12]
+        check_shell_safe([repo, scene_rel, out_rel, *sync])
         plan = build_plan(args, scene, repo, scene_rel, out_rel, sync, run_id)
+        check_shell_safe(s[k] for s in plan["shots"] for k in ("rel_dir", "final_rel"))
         for s in plan["shots"]:
             confine(repo, s["rel_dir"], "stage path")
             confine(repo, s["final_rel"], "shot path")

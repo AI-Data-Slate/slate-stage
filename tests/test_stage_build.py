@@ -184,11 +184,12 @@ def test_lpt_assign_gives_felix_the_fewest_frames(target):
     jobs = [job(i, n) for i, n in enumerate([4000] * 6 + [40, 30, 20], start=1)]
     queues = dispatch.lpt_assign(jobs, sb.parse_target(target), sb.HOST_SEC_PER_FRAME)
     frames = {h: sum(j["frames"] for j in q) for h, q in queues.items()}
+    assert frames["felix"] > 0, frames  # it does take overflow
     assert all(frames["felix"] < n for h, n in frames.items() if h != "felix"), frames
     assert sum(frames.values()) == sum(j["frames"] for j in jobs)
 
 
-def test_felix_job_renders_through_media_run_without_free_gpu(tmp_path):
+def test_felix_job_argv_targets_felix_without_free_gpu(tmp_path):
     argv = sb.job_argv("felix", job(1, 3), tmp_path, "scenes/sample.yaml", "show", (64, 64))
     assert argv[argv.index("--target") + 1] == "felix" and "--free-gpu" not in argv
     assert argv[argv.index("tools/render_scene.py") + 1] == "felix"
@@ -530,6 +531,41 @@ def test_full_main_renders_resumes_and_reports(tmp_path):
     failed = json.loads((tmp_path / "out/s/render_metrics.json").read_text())
     assert failed["success"] is False and failed["errors"]
     assert sb.main([*base, "--resume"], runner=Pool(tmp_path)) == 0
+
+
+@pytest.mark.parametrize("target", ["felix", "gaming+felix"])
+def test_full_main_with_felix_preflights_promotes_and_resumes(tmp_path, target):
+    _scene_file(tmp_path)
+    args = ["--scene", "scenes/sample.yaml", "--out", "out/s", "--repo", str(tmp_path)]
+    args += ["--target", target]
+    pool = Pool(tmp_path)
+    assert sb.main(args, runner=pool) == 0
+    assert [a[a.index("--target") + 1] for a in pool.sites] == sb.parse_target(target)
+    finals = sorted((tmp_path / "out/s").glob("shot_*"))
+    assert finals and len(finals) == len(pool.calls)
+    hosts = {json.loads((d / sb.RECEIPT).read_text())["host"] for d in finals}
+    assert hosts <= set(sb.parse_target(target))
+    if target == "felix":
+        assert hosts == {"felix"}
+    again = Pool(tmp_path)
+    assert sb.main([*args, "--resume"], runner=again) == 0
+    assert again.calls == [] and again.sites == []
+
+
+@pytest.mark.parametrize("name", ["a$(id)", "a`id`", 'a";id;"', "a';id;'", "a&b", "a\nb"])
+@pytest.mark.parametrize("where", ["checkout", "scene", "out"])
+def test_shell_unsafe_paths_are_refused_before_dispatch(tmp_path, capsys, name, where):
+    repo = tmp_path / (name if where == "checkout" else "repo")
+    scene = f"{name}.yaml" if where == "scene" else "sample.yaml"
+    _scene_file(repo, scene)
+    out = name if where == "out" else "out/s"
+    args = ["--scene", f"scenes/{scene}", "--out", out, "--repo", str(repo), "--target", "felix"]
+    assert sb.main(args, runner=lambda *a, **k: pytest.fail("must not dispatch")) == 2
+    assert "unsafe for remote shells" in capsys.readouterr().err
+
+
+def test_ordinary_punctuation_in_paths_is_still_accepted():
+    sb.check_shell_safe(["/home/u/my repo/é-1_2.3", "scenes/a+b,c=d@e.yaml"])
 
 
 def test_resume_notices_resolution_profile_and_scene_changes(tmp_path):
