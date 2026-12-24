@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from png_util import make_png
 
+from slate_stage.tools import dispatch
 from slate_stage.tools import stage_build as sb
 
 
@@ -161,7 +162,14 @@ def test_site_preflight_runs_per_host_and_failure_is_exit_2(tmp_path):
 def test_parse_target_and_resolution():
     assert sb.parse_target("mbp+gaming") == ["mbp", "gaming"]
     assert sb.parse_target("colab") == ["colab"]
-    for bad in ("", "felix", "mbp+mbp", "mbp+colab"):
+    assert sb.parse_target("felix") == ["felix"]
+    assert sb.parse_target("gaming+felix") == ["gaming", "felix"]
+    assert sb.parse_target("mbp+felix") == ["mbp", "felix"]
+    assert sb.parse_target("mbp+gaming+felix") == ["mbp", "gaming", "felix"]
+    assert sb.parse_target("felix+gaming") == ["gaming", "felix"]  # felix is always last
+    with pytest.raises(sb.BuildError, match="felix"):
+        sb.parse_target("squig")
+    for bad in ("", "squig", "mbp+mbp", "mbp+colab", "felix+colab", "felix+felix"):
         with pytest.raises(sb.BuildError) as e:
             sb.parse_target(bad)
         assert e.value.code == 2
@@ -169,6 +177,21 @@ def test_parse_target_and_resolution():
     assert sb.parse_resolution(None, (7, 9)) == (7, 9)
     with pytest.raises(sb.BuildError):
         sb.parse_resolution("big", (1, 1))
+
+
+@pytest.mark.parametrize("target", ["gaming+felix", "felix+mbp", "mbp+gaming+felix"])
+def test_lpt_assign_gives_felix_the_fewest_frames(target):
+    jobs = [job(i, n) for i, n in enumerate([4000] * 6 + [40, 30, 20], start=1)]
+    queues = dispatch.lpt_assign(jobs, sb.parse_target(target), sb.HOST_SEC_PER_FRAME)
+    frames = {h: sum(j["frames"] for j in q) for h, q in queues.items()}
+    assert all(frames["felix"] < n for h, n in frames.items() if h != "felix"), frames
+    assert sum(frames.values()) == sum(j["frames"] for j in jobs)
+
+
+def test_felix_job_renders_through_media_run_without_free_gpu(tmp_path):
+    argv = sb.job_argv("felix", job(1, 3), tmp_path, "scenes/sample.yaml", "show", (64, 64))
+    assert argv[argv.index("--target") + 1] == "felix" and "--free-gpu" not in argv
+    assert argv[argv.index("tools/render_scene.py") + 1] == "felix"
 
 
 def test_pool_promotes_every_shot_atomically(tmp_path):
@@ -400,7 +423,7 @@ def test_cli_errors_exit_2(tmp_path, capsys):
     assert (
         sb.main(["--scene", str(tmp_path / "no.yaml"), "--out", "o", "--repo", str(tmp_path)]) == 2
     )
-    assert sb.main(["--scene", "x", "--out", "o", "--target", "felix"]) == 2
+    assert sb.main(["--scene", "x", "--out", "o", "--target", "squig"]) == 2
     for bad in ("../o", "/etc/o"):
         assert sb.main(["--scene", "x", "--out", bad, "--repo", str(tmp_path)]) == 2
 

@@ -1,7 +1,7 @@
-"""Build a whole scene on the media-run pool: shot jobs over mbp/gaming, atomic staging, resume.
+"""Build a whole scene on the media-run pool: shot jobs on mbp/gaming/felix, atomic staging, resume.
 
     python -m slate_stage.tools.stage_build --scene scenes/ep09_s02.yaml --out out/ep09
-        [--target mbp+gaming|mbp|gaming|colab] [--profile show] [--resolution WxH]
+        [--target HOST[+HOST...]|colab] [--profile show] [--resolution WxH]   (mbp, gaming, felix)
         [--dry-run] [--resume] [--jobs N] [--repo .]
     python -m slate_stage.tools.stage_build --merge-qa OUT_DIR [--json PATH]
 
@@ -49,8 +49,9 @@ from slate_stage.tools.fsutil import atomic_write_text
 
 MAX_SCENE_S = 86_400.0  # a scene longer than a day is a typo, not a render
 MAX_FRAMES = 2_000_000
-HOSTS = ("mbp", "gaming")
-HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34}
+HOSTS = ("mbp", "gaming", "felix")
+# felix (M4) is a slow overflow host: its weight keeps LPT from giving it more than small shots.
+HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34, "felix": 15.2}
 COLAB_CU_PER_FRAME = 0.002  # planning estimate only; colab is dry-run/mocked in this repo
 # Same contract as slice_render.SYNC_FILES: render_scene.py imports bench/batch.py and the set,
 # rig and Glass art live under cache/. Entries missing from the checkout are not synced.
@@ -113,8 +114,10 @@ def parse_target(target: str) -> list[str]:
     if parts == ["colab"]:
         return ["colab"]
     if not parts or any(p not in HOSTS for p in parts) or len(set(parts)) != len(parts):
-        raise BuildError(f"bad --target {target!r}: want mbp, gaming, mbp+gaming or colab", 2)
-    return parts
+        raise BuildError(
+            f"bad --target {target!r}: want {', '.join(HOSTS)} (joined with '+') or colab", 2
+        )
+    return sorted(parts, key=lambda p: p == "felix")  # overflow host last, others as given
 
 
 def parse_resolution(text: str | None, default: tuple[int, int]) -> tuple[int, int]:
