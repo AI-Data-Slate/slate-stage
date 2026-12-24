@@ -564,6 +564,21 @@ def test_shell_unsafe_paths_are_refused_before_dispatch(tmp_path, capsys, name, 
     assert "unsafe for remote shells" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("where", ["checkout", "scene", "out"])
+def test_colab_plan_accepts_paths_only_a_remote_shell_would_refuse(
+    tmp_path, capsys, monkeypatch, where
+):
+    monkeypatch.setattr(sb.budget, "HOST_COLAB", tmp_path / "host.jsonl")
+    name = "editor's cut"  # colab only plans locally, so nothing is ever interpolated
+    repo = tmp_path / (name if where == "checkout" else "repo")
+    scene = f"{name}.yaml" if where == "scene" else "sample.yaml"
+    _scene_file(repo, scene)
+    out = f"out/{name}" if where == "out" else "out/s"
+    args = ["--scene", f"scenes/{scene}", "--out", out, "--repo", str(repo), "--target", "colab"]
+    assert sb.main([*args, "--dry-run"]) == 0
+    assert json.loads(capsys.readouterr().out)["est_colab_cu"] > 0
+
+
 def test_ordinary_punctuation_in_paths_is_still_accepted():
     sb.check_shell_safe(["/home/u/my repo/é-1_2.3", "scenes/a+b,c=d@e.yaml"])
 

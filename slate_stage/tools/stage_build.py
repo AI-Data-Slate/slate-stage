@@ -999,15 +999,18 @@ def main(argv=None, runner: Callable = _real_runner) -> int:
             raise BuildError("\n".join(errors) or "scene failed to load", 2)
         sync = sync_list(repo, [f for f in input_files(repo, scene_file, scene) if f.exists()])
         run_id = uuid.uuid4().hex[:12]
-        check_shell_safe([repo, scene_rel, out_rel, *sync])
+        targets = parse_target(args.target)
+        remote = "colab" not in targets  # colab only plans locally: no shell ever sees its paths
+        if remote:
+            check_shell_safe([repo, scene_rel, out_rel, *sync])
         plan = build_plan(args, scene, repo, scene_rel, out_rel, sync, run_id)
-        check_shell_safe(s[k] for s in plan["shots"] for k in ("rel_dir", "final_rel"))
+        if remote:
+            check_shell_safe(s[k] for s in plan["shots"] for k in ("rel_dir", "final_rel"))
         for s in plan["shots"]:
             confine(repo, s["rel_dir"], "stage path")
             confine(repo, s["final_rel"], "shot path")
             confine(repo, s["final_rel"] + ".prev", "parked path")
-        targets = parse_target(args.target)
-        if "colab" in targets:
+        if not remote:
             try:
                 budget.check_colab(
                     budget.current_month(), plan["est_cu"], path=repo / "budget" / "colab.jsonl"
