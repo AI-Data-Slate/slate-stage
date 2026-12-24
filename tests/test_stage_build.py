@@ -541,7 +541,7 @@ def test_full_main_with_felix_preflights_promotes_and_resumes(tmp_path, target):
     pool = Pool(tmp_path)
     assert sb.main(args, runner=pool) == 0
     assert [a[a.index("--target") + 1] for a in pool.sites] == sb.parse_target(target)
-    finals = sorted((tmp_path / "out/s").glob("shot_*"))
+    finals = sorted((tmp_path / "out/s/shots").glob("shot_*"))
     assert finals and len(finals) == len(pool.calls)
     hosts = {json.loads((d / sb.RECEIPT).read_text())["host"] for d in finals}
     assert hosts <= set(sb.parse_target(target))
