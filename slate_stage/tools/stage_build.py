@@ -52,7 +52,7 @@ MAX_FRAMES = 2_000_000
 HOSTS = ("mbp", "gaming", "felix")
 # felix (M4) is weighted as a slow overflow host. The weight favors other hosts but caps nothing:
 # with enough work queued on them, LPT can still give felix a long shot.
-HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34, "felix": 15.2}
+HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34, "felix": 0.50}
 COLAB_CU_PER_FRAME = 0.002  # planning estimate only; colab is dry-run/mocked in this repo
 # Same contract as slice_render.SYNC_FILES: render_scene.py imports bench/batch.py and the set,
 # rig and Glass art live under cache/. Entries missing from the checkout are not synced.

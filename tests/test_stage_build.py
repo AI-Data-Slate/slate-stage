@@ -189,6 +189,14 @@ def test_lpt_assign_gives_felix_the_fewest_frames(target):
     assert sum(frames.values()) == sum(j["frames"] for j in jobs)
 
 
+def test_felix_takes_a_real_share_of_a_mixed_scene_and_finishes_with_mbp():
+    """EP18 scene_01's shot lengths. A felix weight far above its speed leaves it idle."""
+    jobs = [job(i, n) for i, n in enumerate([518, 271, 390, 187, 328, 355, 195], start=1)]
+    queues = dispatch.lpt_assign(jobs, sb.parse_target("mbp+felix"), sb.HOST_SEC_PER_FRAME)
+    frames = {h: sum(j["frames"] for j in q) for h, q in queues.items()}
+    assert 0.2 < frames["felix"] / sum(frames.values()) < 0.4, frames
+
+
 def test_felix_job_argv_targets_felix_without_free_gpu(tmp_path):
     argv = sb.job_argv("felix", job(1, 3), tmp_path, "scenes/sample.yaml", "show", (64, 64))
     assert argv[argv.index("--target") + 1] == "felix" and "--free-gpu" not in argv
