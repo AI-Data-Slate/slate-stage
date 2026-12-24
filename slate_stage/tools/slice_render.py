@@ -50,7 +50,7 @@ if TYPE_CHECKING:  # control-host only: the media-run worker venvs have no pydan
     from slate_stage.schema import Scene
 
 MEDIA_RUN = Path(os.environ.get("SLATE_LAB_ROOT") or Path.home() / "lab") / "bin" / "media-run"
-HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34, "felix": 15.2}
+HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34, "felix": 0.50}
 TOTAL_FRAMES = 1152
 EXCERPT_T0 = 407 / 30
 EXCERPT_DUR = 38.400
