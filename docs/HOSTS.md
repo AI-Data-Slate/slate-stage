@@ -10,6 +10,10 @@
 
 One 48-frame animation per cell, Blender 5.3.1, 1920×1080. Wall time includes PNG writes and first-frame render setup but excludes process launch, scene construction and encoding. No warm-up or best-of selection. The 5 s dolly plays at 48/5 fps; playback duration is not render speed. See [raw results](../bench/results/) and [six-frame sheets](../bench/qa/). macOS RSS is a process high-water mark (bytes), not dedicated VRAM. Windows peak memory was not sampled.
 
+## Render targets (`stage_build --target`)
+
+`--target` takes `mbp`, `gaming`, `felix` or any `+` combination (`gaming+felix`, `mbp+gaming+felix`); the default stays `mbp+gaming`. felix is a weighted overflow host: shots are assigned longest-first by projected finish time, with planning weights `mbp` 0.23, `gaming` 0.34 and `felix` 15.2 s/frame (`HOST_SEC_PER_FRAME`), so it takes less work than the faster hosts. The 15.2 figure is conservative: one `stage_build --target felix` run of `scenes/sample.yaml` (240 frames, `show`, 1920×1080) took 0.30 s/frame including per-shot sync and Blender start-up. That is not a like-for-like benchmark against the other hosts, so the weight is unchanged. The weight is not a size limit: once the others have enough queued, felix can be given a long shot. Every host in the target is preflighted when there is work to render, including one that ends up with no shots, so leave an unreachable host out of `--target`. Checkout, scene, input and output paths may use only letters, digits, space and `_.+@=,/-`, because they are passed to remote shells.
+
 ## Reproduce
 
 From the worktree, run `~/lab/bin/media-run run --target mbp --dir "$PWD" --sync bench -- python bench/batch.py mbp`. Substitute `felix` at both positions for the other Mac. Both used `/Applications/Blender.app/Contents/MacOS/Blender` (Homebrew cask), EEVEE Metal and Cycles GPU Metal. Keep hosts awake; both had an active console login. Logged-out operation wasn't tested.
