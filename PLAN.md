@@ -111,8 +111,10 @@ Routing (until SS-SET1 ticket 1 replaces these numbers):
   than mbp, more than the GPU core ratio explains; SS-SET1 ticket 1 re-measures before any finals use.
 - skavenblight: Rhubarb 1.14.0, faster-whisper words, cues/performance builds, unit tests via `skrun`.
   No video renders (owner rule).
-- squig: M5 Pro, always on, also serves local models; rendering comes first (Ian 2026-12-25). Render queue and
-  `render_scene.py` only until its rate is measured for `stage_build`.
+- squig: M5 Pro, always on, also serves local models; rendering comes first (Ian 2026-12-25). Render queue,
+  `render_scene.py` and the `bench/batch.py` benchmark only; not a `stage_build` target until its rate
+  is measured. The queue takes its own lease. For a direct `media-run` (either script), claim
+  `box-lease claim squig` first and release it after.
 - Colab: **no default use.** The T4 was slower than gaming and mbp on every profile (and slower than
   felix for Cycles); L4/G4 were unavailable (503). Spike cost 0.44 CU for about 11 GPU-minutes
   (~0.04 CU/min). Burst only when both hold: (a) an L4/G4 run of the `show` profile beats mbp, measured
@@ -171,4 +173,4 @@ E9 (idea) 3D cast upgrade.
 
 ## 9. Non-goals (v1)
 Full 3D cast, real-time interactive sandbox, Godot game, paid video models, rendering on
-omarchy/skavenblight/squig, replacing the TTS/script pipeline.
+omarchy/skavenblight, replacing the TTS/script pipeline.

@@ -10,6 +10,10 @@
 
 One 48-frame animation per cell, Blender 5.3.1, 1920×1080. Wall time includes PNG writes and first-frame render setup but excludes process launch, scene construction and encoding. No warm-up or best-of selection. The 5 s dolly plays at 48/5 fps; playback duration is not render speed. See [raw results](../bench/results/) and [six-frame sheets](../bench/qa/). macOS RSS is a process high-water mark (bytes), not dedicated VRAM. Windows peak memory was not sampled.
 
+squig (M5 Pro, Blender 5.3.1) has one leased 48-frame `eevee_full` run, 2026-12-25: 2.7544 s/frame
+([record](../bench/results/squig-eevee_full.json), [sheet](../bench/qa/squig.png)), with a 5 s
+VideoToolbox MP4. `eevee_fast` and `cycles_64` are not measured, and it is not a `stage_build` target.
+
 ## Render targets (`stage_build --target`)
 
 `--target` takes `mbp`, `gaming`, `felix` or any `+` combination (`gaming+felix`, `mbp+gaming+felix`); the default stays `mbp+gaming`. felix is a weighted overflow host: shots are assigned longest-first by projected finish time, with planning weights `mbp` 0.23, `gaming` 0.34 and `felix` 0.50 s/frame (`HOST_SEC_PER_FRAME`), so it takes less work than the faster hosts. Only the ratios matter. felix's weight comes from a like-for-like run of EP18 scene_01 (2,244 frames, `show`, 1920×1080, `stage_build` from media-worker, 2026-12-23): mbp 0.482 s/frame and felix 1.045 s/frame, so 0.23 × 1.045 / 0.482 = 0.50. Those figures include per-shot sync and Blender start-up; the `mbp` and `gaming` weights are unchanged. The table above is the older `bench/batch.py` scene and does not set these weights. The weight is not a size limit: once the others have enough queued, felix can be given a long shot. Every host in the target is preflighted when there is work to render, including one that ends up with no shots, so leave an unreachable host out of `--target`. Checkout, scene, input and output paths may use only letters, digits, space and `_.+@=,/-`, because they are passed to remote shells.

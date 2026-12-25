@@ -20,13 +20,19 @@ Headless Blender render benchmark for the E0 kickoff. Committed artifacts:
 - `eevee_full` — EEVEE, volumetrics + soft shadows.
 - `cycles_64` — Cycles, 64 spp + denoise, OptiX (Windows) / Metal (macOS).
 
-Run via `media-run` (never on omarchy/skavenblight/squig):
+Run via `media-run` (never on omarchy/skavenblight). squig is allowed for this benchmark, but a direct
+run takes no lease by itself (only the render queue does), so claim one and release it after:
 
 ```
 media-run run --target gaming --free-gpu --dir <worktree> --sync bench -- \
   python bench/batch.py gaming
 media-run run --target mbp   --dir <worktree> --sync bench -- \
   python bench/batch.py mbp
+
+box-lease claim squig --reason "slate bench"   # prints lease_id
+media-run run --target squig --dir <worktree> --sync bench --sync blender -- \
+  python bench/batch.py squig --profile eevee_full
+box-lease release squig --lease <lease_id>
 ```
 
 ## Show profile kill line (SS-SET1, 12 lights, 1080p, 48 frames)

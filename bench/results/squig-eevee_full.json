@@ -1,0 +1,13 @@
+{
+  "host": "squig",
+  "profile": "eevee_full",
+  "frames": 48,
+  "width": 1920,
+  "height": 1080,
+  "wall_s": 132.213,
+  "sec_per_frame": 2.7544,
+  "backend": "METAL",
+  "device": "Apple M5 Pro / Metal API",
+  "blender": "5.3.1",
+  "process_peak_rss_kb": 588251136
+}

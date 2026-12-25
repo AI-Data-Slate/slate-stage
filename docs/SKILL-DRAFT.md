@@ -16,7 +16,9 @@ edits, director/rig/set code, previews, final renders, benchmarks, Colab bursts.
 ## Hard rules
 - omarchy is the control plane: no Blender, no renders, no full test suites there. Tests:
   `skrun -- 'uv run ruff check . && uv run pytest -q'` from the worktree. Renders only through
-  `~/lab/bin/media-run` on gaming, mbp or felix. Never render on skavenblight or squig.
+  `~/lab/bin/media-run` on gaming, mbp or felix. Never render on skavenblight. squig: render queue,
+  `tools/render_scene.py` and `bench/batch.py` only (not `stage_build`); the queue takes its own lease,
+  a direct run needs `box-lease claim squig` first and a release after.
 - `.blend` files are build outputs. Scenes are `scene.yaml` + committed `bpy` Python. Large binaries
   (frames, EXR, MP4, full-res art) never go in git; `out/` is gitignored.
 - Character art comes only from approved youtube-pilot assets (`adept_v3`, `skull_mk3` R045, `scum_v2`).
@@ -106,7 +108,8 @@ lands; PLAN.md §4 is the routing source of truth.
 - Worker shells refuse inline `python -c`, heredocs and `rm -rf`: write probes to `$TMPDIR/*.py`.
 
 ## Review checklist (reviewer profile)
-- No Blender/render commands targeting omarchy, skavenblight or squig.
+- No Blender/render commands targeting omarchy or skavenblight. squig only via the render queue, or a
+  manually leased `tools/render_scene.py` / `bench/batch.py` run; never `stage_build`.
 - New render code uses a named profile and verifies the device.
 - No full-res art, frames or `.blend` files added to git.
 - Files <= 400 LOC; `bpy` imports only under `blender/`.
