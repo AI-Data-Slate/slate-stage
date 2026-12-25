@@ -41,7 +41,7 @@ from batch import blender_binary  # noqa: E402
 
 SITE_PACKAGES = ("PyYAML", "pydantic", "Pillow")
 SITE_IMPORT = "import sys; sys.path.insert(0, sys.argv[1]); import pydantic, yaml, PIL"
-HOSTS = ("gaming", "mbp", "felix")
+HOSTS = ("gaming", "mbp", "felix", "squig")
 
 
 class SubprocessRunner:
