@@ -167,9 +167,10 @@ def test_parse_target_and_resolution():
     assert sb.parse_target("mbp+felix") == ["mbp", "felix"]
     assert sb.parse_target("mbp+gaming+felix") == ["mbp", "gaming", "felix"]
     assert sb.parse_target("felix+gaming") == ["gaming", "felix"]  # felix is always last
-    with pytest.raises(sb.BuildError, match="felix"):
-        sb.parse_target("squig")
-    for bad in ("", "squig", "mbp+mbp", "mbp+colab", "felix+colab", "felix+felix"):
+    assert sb.parse_target("mbp+squig") == ["mbp", "squig"]
+    with pytest.raises(sb.BuildError, match="squig"):
+        sb.parse_target("skavenblight")
+    for bad in ("", "skavenblight", "mbp+mbp", "mbp+colab", "felix+colab", "felix+felix"):
         with pytest.raises(sb.BuildError) as e:
             sb.parse_target(bad)
         assert e.value.code == 2
@@ -195,6 +196,14 @@ def test_felix_takes_a_real_share_of_a_mixed_scene_and_finishes_with_mbp():
     queues = dispatch.lpt_assign(jobs, sb.parse_target("mbp+felix"), sb.HOST_SEC_PER_FRAME)
     frames = {h: sum(j["frames"] for j in q) for h, q in queues.items()}
     assert 0.2 < frames["felix"] / sum(frames.values()) < 0.4, frames
+
+
+def test_squig_shares_a_mixed_scene_evenly_with_mbp():
+    """EP18 scene_01's shot lengths. squig measured level with mbp, so neither should idle."""
+    jobs = [job(i, n) for i, n in enumerate([518, 271, 390, 187, 328, 355, 195], start=1)]
+    queues = dispatch.lpt_assign(jobs, sb.parse_target("mbp+squig"), sb.HOST_SEC_PER_FRAME)
+    frames = {h: sum(j["frames"] for j in q) for h, q in queues.items()}
+    assert 0.4 < frames["squig"] / sum(frames.values()) < 0.6, frames
 
 
 def test_felix_job_argv_targets_felix_without_free_gpu(tmp_path):
