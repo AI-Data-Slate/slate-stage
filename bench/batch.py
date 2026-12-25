@@ -87,7 +87,7 @@ def run(host, profiles=None, lights=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("host", choices=("gaming", "mbp", "felix"))
+    parser.add_argument("host", choices=("gaming", "mbp", "felix", "squig"))
     parser.add_argument(
         "--profile", action="append", dest="profiles", help="run only this profile (repeatable)"
     )
