@@ -441,7 +441,11 @@ def test_cli_errors_exit_2(tmp_path, capsys):
     assert (
         sb.main(["--scene", str(tmp_path / "no.yaml"), "--out", "o", "--repo", str(tmp_path)]) == 2
     )
-    assert sb.main(["--scene", "x", "--out", "o", "--target", "squig"]) == 2
+    _scene_file(tmp_path)
+    capsys.readouterr()
+    args = ["--scene", "scenes/sample.yaml", "--out", "o", "--repo", str(tmp_path)]
+    assert sb.main([*args, "--target", "skavenblight", "--dry-run"]) == 2
+    assert "skavenblight" in capsys.readouterr().err  # refused for the target, not the scene
     for bad in ("../o", "/etc/o"):
         assert sb.main(["--scene", "x", "--out", bad, "--repo", str(tmp_path)]) == 2
 
@@ -550,8 +554,26 @@ def test_full_main_renders_resumes_and_reports(tmp_path):
     assert sb.main([*base, "--resume"], runner=Pool(tmp_path)) == 0
 
 
-@pytest.mark.parametrize("target", ["felix", "gaming+felix"])
-def test_full_main_with_felix_preflights_promotes_and_resumes(tmp_path, target):
+@pytest.mark.parametrize(
+    ("target", "host"), [("gaming+squig", "squig"), ("gaming+mbp", "mbp"), ("mbp+felix", "mbp")]
+)
+def test_dry_run_sample_command_takes_host_and_shot_from_one_queue(
+    tmp_path, capsys, monkeypatch, target, host
+):
+    """One shot leaves a host idle; the sample command must name the host that got the shot."""
+    _scene_file(tmp_path)
+    plan_shots = sb.plan_shots
+    monkeypatch.setattr(sb, "plan_shots", lambda *a: plan_shots(*a)[:1])
+    args = ["--scene", "scenes/sample.yaml", "--out", "out/s", "--repo", str(tmp_path)]
+    assert sb.main([*args, "--target", target, "--dry-run"]) == 0
+    cmd = json.loads(capsys.readouterr().out)["cmd"]
+    assert cmd[cmd.index("--target") + 1] == host
+    assert cmd[cmd.index("tools/render_scene.py") + 1] == host
+    assert "--free-gpu" not in cmd
+
+
+@pytest.mark.parametrize("target", ["felix", "gaming+felix", "squig", "mbp+squig", "gaming+squig"])
+def test_full_main_preflights_promotes_and_resumes(tmp_path, target):
     _scene_file(tmp_path)
     args = ["--scene", "scenes/sample.yaml", "--out", "out/s", "--repo", str(tmp_path)]
     args += ["--target", target]
@@ -562,8 +584,8 @@ def test_full_main_with_felix_preflights_promotes_and_resumes(tmp_path, target):
     assert finals and len(finals) == len(pool.calls)
     hosts = {json.loads((d / sb.RECEIPT).read_text())["host"] for d in finals}
     assert hosts <= set(sb.parse_target(target))
-    if target == "felix":
-        assert hosts == {"felix"}
+    if "+" not in target:
+        assert hosts == {target}
     again = Pool(tmp_path)
     assert sb.main([*args, "--resume"], runner=again) == 0
     assert again.calls == [] and again.sites == []

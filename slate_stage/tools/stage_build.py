@@ -931,8 +931,8 @@ def build_plan(
     est = estimate_cu(shots)
     hosts = [h for h in targets if h != "colab"]
     queues = dispatch.lpt_assign(shots, hosts, HOST_SEC_PER_FRAME) if hosts else {}
-    first = next((j for q in queues.values() for j in q), None)
-    host0 = next(iter(queues), "")
+    # Host and shot come from the same queue: the first host may have been given no shots.
+    host0, first = next(((h, q[0]) for h, q in queues.items() if q), ("", None))
     sample = job_argv(host0, first, repo, scene_rel, args.profile, res, sync=sync) if first else []
     return {
         "scene": str(args.scene), "out_dir": str(args.out), "profile": args.profile,

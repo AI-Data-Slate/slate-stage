@@ -57,7 +57,7 @@ script.md (locked) -> gen_voice.py (existing) -> stems + timings.json
                                    |
 scene.yaml (director file: cast, setups, beats, poses, emotion, camera, fx)  <- validated by schema
                                    |
-  stage_build.py (omarchy orchestrates) -> media-run --target gaming|mbp|felix|colab
+  stage_build.py (omarchy orchestrates) -> media-run --target gaming|mbp|felix|squig|colab
                                    |
         blender -b set.blend -P director.py -- scene.yaml   (bpy, deterministic)
           - preview: contact sheet + overhead blocking view (seconds)  -> vision QA
@@ -113,7 +113,8 @@ Routing (until SS-SET1 ticket 1 replaces these numbers):
   No video renders (owner rule).
 - squig: M5 Pro, always on, also serves local models; rendering comes first (Ian 2026-12-25). Render queue,
   `stage_build` (weighted level with mbp, `docs/HOSTS.md`), `render_scene.py` and `bench/batch.py`.
-  The queue takes its own lease. For everything else, claim `box-lease claim squig` first and release it after.
+  The queue takes its own lease. For everything else, hold the squig lease for the whole run
+  (`farm run <job> --lease squig -- <cmd>`, or claim, renew and release by hand: `docs/HOSTS.md`, Leases).
 - Colab: **no default use.** The T4 was slower than gaming and mbp on every profile (and slower than
   felix for Cycles); L4/G4 were unavailable (503). Spike cost 0.44 CU for about 11 GPU-minutes
   (~0.04 CU/min). Burst only when both hold: (a) an L4/G4 run of the `show` profile beats mbp, measured

@@ -17,7 +17,27 @@ VideoToolbox MP4. `eevee_fast` and `cycles_64` are not measured. This bench rate
 
 ## Render targets (`stage_build --target`)
 
-`--target` takes `mbp`, `gaming`, `felix`, `squig` or any `+` combination (`gaming+felix`, `mbp+gaming+squig`); the default stays `mbp+gaming`. `stage_build` takes no box lease, so claim each shared host first (`farm run --lease squig`); squig also serves local models. squig's weight is 0.23 s/frame, level with `mbp`: on the same EP18 scene_01 run at engine `0bb2044` (2026-12-25) it rendered 2,244 frames at 0.483 s/frame against mbp's 0.482, with matching frames (PSNR 89 dB or better on every shot). felix is a weighted overflow host: shots are assigned longest-first by projected finish time, with planning weights `mbp` 0.23, `gaming` 0.34 and `felix` 0.50 s/frame (`HOST_SEC_PER_FRAME`), so it takes less work than the faster hosts. Only the ratios matter. felix's weight comes from a like-for-like run of EP18 scene_01 (2,244 frames, `show`, 1920×1080, `stage_build` from media-worker, 2026-12-23): mbp 0.482 s/frame and felix 1.045 s/frame, so 0.23 × 1.045 / 0.482 = 0.50. Those figures include per-shot sync and Blender start-up; the `mbp` and `gaming` weights are unchanged. The table above is the older `bench/batch.py` scene and does not set these weights. The weight is not a size limit: once the others have enough queued, felix can be given a long shot. Every host in the target is preflighted when there is work to render, including one that ends up with no shots, so leave an unreachable host out of `--target`. Checkout, scene, input and output paths may use only letters, digits, space and `_.+@=,/-`, because they are passed to remote shells.
+`--target` takes `mbp`, `gaming`, `felix`, `squig` or any `+` combination (`gaming+felix`, `mbp+gaming+squig`); the default stays `mbp+gaming`. `stage_build` takes no box lease itself; see [Leases](#leases) before targeting squig. squig's weight is 0.23 s/frame, level with `mbp`: on the same EP18 scene_01 run at engine `0bb2044` (2026-12-25) it rendered 2,244 frames at 0.483 s/frame against mbp's 0.482, with matching frames (per-shot average PSNR 89 dB or better; lowest single frame 82 dB). felix is a weighted overflow host: shots are assigned longest-first by projected finish time, with planning weights `mbp` 0.23, `gaming` 0.34 and `felix` 0.50 s/frame (`HOST_SEC_PER_FRAME`), so it takes less work than the faster hosts. Only the ratios matter. felix's weight comes from a like-for-like run of EP18 scene_01 (2,244 frames, `show`, 1920×1080, `stage_build` from media-worker, 2026-12-23): mbp 0.482 s/frame and felix 1.045 s/frame, so 0.23 × 1.045 / 0.482 = 0.50. Those figures include per-shot sync and Blender start-up; the `mbp` and `gaming` weights are unchanged. The table above is the older `bench/batch.py` scene and does not set these weights. The weight is not a size limit: once the others have enough queued, felix can be given a long shot. Every host in the target is preflighted when there is work to render, including one that ends up with no shots, so leave an unreachable host out of `--target`. Checkout, scene, input and output paths may use only letters, digits, space and `_.+@=,/-`, because they are passed to remote shells.
+
+### Leases
+
+squig also serves local models, so hold its box-lease for the whole build. Do not pre-lease gaming: each gaming job runs with `--free-gpu`, which claims the gaming lease itself and fails if someone else (including you) already holds it.
+
+With `farm`, which claims, renews and releases the lease for you (`<job>` is a new lower-case job name; `<checkout>` is an absolute path under `~/lab` with its `.venv`):
+
+```sh
+farm run <job> --push <checkout> --cwd <checkout> --lease squig -- \
+  /usr/bin/env SLATE_LAB_ROOT=/home/ilintner/lab <checkout>/.venv/bin/python -u -m slate_stage.tools.stage_build \
+  --scene <scene.yaml> --out <out-dir> --target mbp+squig
+```
+
+By hand, claim before the build, renew before the 60-minute lease runs out (each renewal below sets 60 minutes from now) and release with the same ID afterwards, also when the build fails:
+
+```sh
+box-lease claim squig --reason "slate stage_build"   # prints lease_id
+box-lease renew squig --lease <lease_id> --ttl 60m   # repeat while the build runs
+box-lease release squig --lease <lease_id>
+```
 
 ## Reproduce
 
