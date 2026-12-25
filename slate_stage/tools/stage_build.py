@@ -1,7 +1,7 @@
-"""Build a whole scene on the media-run pool: shot jobs on mbp/gaming/felix/squig, atomic staging, resume.
+"""Build a scene on the media-run pool: shot jobs on mbp/gaming/felix/squig, staged, resumable.
 
     python -m slate_stage.tools.stage_build --scene scenes/ep09_s02.yaml --out out/ep09
-        [--target HOST[+HOST...]|colab] [--profile show] [--resolution WxH]   (mbp, gaming, felix, squig)
+        [--target HOST[+HOST...]|colab] [--profile show] [--resolution WxH] (mbp,gaming,felix,squig)
         [--dry-run] [--resume] [--jobs N] [--repo .]
     python -m slate_stage.tools.stage_build --merge-qa OUT_DIR [--json PATH]
 
