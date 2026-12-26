@@ -59,6 +59,6 @@ scene.yaml -> validate.py -> director.py (bpy) -> preview PNGs + scene.glb
 
 - omarchy: control plane, validation, orchestration, QA. No Blender.
 - skavenblight: unit tests via `skrun` only. No renders.
-- gaming / mbp / felix: real renders via `media-run`. Colab: burst lane (300 CU/month cap).
-- squig: render queue, `tools/render_scene.py` and `bench/batch.py` only (not `stage_build`). The queue
-  takes its own lease; a direct `media-run` needs a manual `box-lease claim squig`, released after.
+- gaming / mbp / felix / squig: real renders via `media-run`. Colab: burst lane (300 CU/month cap).
+- squig also serves local models: the render queue takes its own lease; any other run (`stage_build`,
+  `tools/render_scene.py`, `bench/batch.py`) holds the squig lease itself (`docs/HOSTS.md`, Leases).

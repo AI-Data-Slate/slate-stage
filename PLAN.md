@@ -13,7 +13,7 @@ Status: approved by Ian 2026-12-10 (Telegram). Program `~/lab/programs/slate-sta
   (gitignored) before post-processing; exceeding the cap needs Ian.
 - Colab rendering cap: **300 CU per calendar month** (balance 3,522 CU on 2026-12-10). Log every session
   (accelerator, minutes, CU before/after) in `budget/colab.jsonl`; stop VMs in `finally`.
-- Azure GPU: not used. squig: in the render pool (Ian 2026-12-25); claim it with `box-lease` first.
+- Azure GPU: not used. squig: in the render pool (Ian 2026-12-25); leased (`docs/HOSTS.md`, Leases).
 
 ## Agent rules (every card)
 - Read this PLAN.md first; once it exists, read ARCHITECTURE.md and extend shared modules.
@@ -57,7 +57,7 @@ script.md (locked) -> gen_voice.py (existing) -> stems + timings.json
                                    |
 scene.yaml (director file: cast, setups, beats, poses, emotion, camera, fx)  <- validated by schema
                                    |
-  stage_build.py (omarchy orchestrates) -> media-run --target gaming|mbp|felix|colab
+  stage_build.py (omarchy orchestrates) -> media-run --target gaming|mbp|felix|squig|colab
                                    |
         blender -b set.blend -P director.py -- scene.yaml   (bpy, deterministic)
           - preview: contact sheet + overhead blocking view (seconds)  -> vision QA
@@ -112,9 +112,9 @@ Routing (until SS-SET1 ticket 1 replaces these numbers):
 - skavenblight: Rhubarb 1.14.0, faster-whisper words, cues/performance builds, unit tests via `skrun`.
   No video renders (owner rule).
 - squig: M5 Pro, always on, also serves local models; rendering comes first (Ian 2026-12-25). Render queue,
-  `render_scene.py` and the `bench/batch.py` benchmark only; not a `stage_build` target until its rate
-  is measured. The queue takes its own lease. For a direct `media-run` (either script), claim
-  `box-lease claim squig` first and release it after.
+  `stage_build` (weighted level with mbp, `docs/HOSTS.md`), `render_scene.py` and `bench/batch.py`.
+  The queue takes its own lease. For everything else, hold the squig lease for the whole run
+  (`docs/HOSTS.md`, Leases).
 - Colab: **no default use.** The T4 was slower than gaming and mbp on every profile (and slower than
   felix for Cycles); L4/G4 were unavailable (503). Spike cost 0.44 CU for about 11 GPU-minutes
   (~0.04 CU/min). Burst only when both hold: (a) an L4/G4 run of the `show` profile beats mbp, measured

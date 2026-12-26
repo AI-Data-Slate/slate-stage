@@ -1,7 +1,7 @@
-"""Build a whole scene on the media-run pool: shot jobs on mbp/gaming/felix, atomic staging, resume.
+"""Build a scene on the media-run pool: shot jobs on mbp/gaming/felix/squig, staged, resumable.
 
     python -m slate_stage.tools.stage_build --scene scenes/ep09_s02.yaml --out out/ep09
-        [--target HOST[+HOST...]|colab] [--profile show] [--resolution WxH]   (mbp, gaming, felix)
+        [--target HOST[+HOST...]|colab] [--profile show] [--resolution WxH] (mbp,gaming,felix,squig)
         [--dry-run] [--resume] [--jobs N] [--repo .]
     python -m slate_stage.tools.stage_build --merge-qa OUT_DIR [--json PATH]
 
@@ -49,10 +49,10 @@ from slate_stage.tools.fsutil import atomic_write_text
 
 MAX_SCENE_S = 86_400.0  # a scene longer than a day is a typo, not a render
 MAX_FRAMES = 2_000_000
-HOSTS = ("mbp", "gaming", "felix")
+HOSTS = ("mbp", "gaming", "felix", "squig")
 # felix (M4) is weighted as a slow overflow host. The weight favors other hosts but caps nothing:
 # with enough work queued on them, LPT can still give felix a long shot.
-HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34, "felix": 0.50}
+HOST_SEC_PER_FRAME = {"mbp": 0.23, "gaming": 0.34, "felix": 0.50, "squig": 0.23}
 COLAB_CU_PER_FRAME = 0.002  # planning estimate only; colab is dry-run/mocked in this repo
 # Same contract as slice_render.SYNC_FILES: render_scene.py imports bench/batch.py and the set,
 # rig and Glass art live under cache/. Entries missing from the checkout are not synced.
@@ -931,8 +931,8 @@ def build_plan(
     est = estimate_cu(shots)
     hosts = [h for h in targets if h != "colab"]
     queues = dispatch.lpt_assign(shots, hosts, HOST_SEC_PER_FRAME) if hosts else {}
-    first = next((j for q in queues.values() for j in q), None)
-    host0 = next(iter(queues), "")
+    # Host and shot come from the same queue: the first host may have been given no shots.
+    host0, first = next(((h, q[0]) for h, q in queues.items() if q), ("", None))
     sample = job_argv(host0, first, repo, scene_rel, args.profile, res, sync=sync) if first else []
     return {
         "scene": str(args.scene), "out_dir": str(args.out), "profile": args.profile,
