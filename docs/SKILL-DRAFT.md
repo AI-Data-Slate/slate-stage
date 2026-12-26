@@ -109,7 +109,7 @@ lands; PLAN.md §4 is the routing source of truth.
 
 ## Review checklist (reviewer profile)
 - No Blender/render commands targeting omarchy or skavenblight. squig only via the render queue or a
-  run that holds its box-lease (`farm run --lease squig`, or a manual claim and release).
+  run that holds its box-lease for the whole run (`docs/HOSTS.md`, Leases).
 - New render code uses a named profile and verifies the device.
 - No full-res art, frames or `.blend` files added to git.
 - Files <= 400 LOC; `bpy` imports only under `blender/`.
